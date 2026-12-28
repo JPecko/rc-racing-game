@@ -22,6 +22,14 @@ import { esc, ordinal, pilot, safeColor, swatch } from './html';
  */
 
 const heatLabel = (c: Competition, heat: number) => `Manga ${heat + 1}/${c.config.heats}${heatReversed(c, heat) ? ' · sentido invertido' : ''}`;
+/** como se chegou à ordem de saída desta manga */
+function orderNote(c: Competition, heat: number): string {
+  const mode = c.config.startOrder ?? 'leaderLast';
+  if (mode === 'random') return 'sorteada';
+  if (heat === 0) return c.config.drawFirst ? 'sorteada' : '';
+  if (mode === 'fixed') return c.config.drawFirst ? 'a sorteada na 1.ª manga' : 'sempre a mesma';
+  return START_ORDER_LABELS[mode].toLowerCase();
+}
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 
 function timeOrDnf(r: RunResult | null | undefined): string {
@@ -72,7 +80,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
           : 'Ainda não há tempo a bater nesta manga'
     }</p>
     <table class="tbl">
-      <thead><tr><th class="num">#</th><th>Ordem de saída${heat > 0 ? ` <small class="muted">· ${esc(START_ORDER_LABELS[c.config.startOrder ?? 'leaderLast'].toLowerCase())}</small>` : ''}</th><th class="t">Tempo</th><th class="num">Lugar</th></tr></thead>
+      <thead><tr><th class="num">#</th><th>Ordem de saída${orderNote(c, heat) ? ` <small class="muted">· ${esc(orderNote(c, heat))}</small>` : ''}</th><th class="t">Tempo</th><th class="num">Lugar</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <p class="sub">Partida parada com contagem · conta o tempo total das ${lapsLabel(c.config.laps)} · ${ghosts}</p>

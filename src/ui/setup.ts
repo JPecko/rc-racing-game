@@ -32,6 +32,8 @@ export interface SetupState {
   reversed: boolean[];
   /** ordem de saída a partir da 2.ª manga */
   startOrder: StartOrder;
+  /** a 1.ª manga sai por sorteio */
+  drawFirst: boolean;
 }
 
 const KEY = 'rc.competition.setup';
@@ -53,6 +55,7 @@ export function defaultSetup(trackId: string): SetupState {
     ghosts: 'all',
     reversed: Array.from({ length: MAX_HEATS }, () => false),
     startOrder: 'leaderFirst',
+    drawFirst: false,
   };
 }
 
@@ -76,6 +79,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     ghosts: raw.ghosts && raw.ghosts in GHOST_MODE_LABELS ? raw.ghosts : d.ghosts,
     reversed: d.reversed.map((_, h) => raw.reversed?.[h] === true),
     startOrder: raw.startOrder && raw.startOrder in START_ORDER_LABELS ? raw.startOrder : d.startOrder,
+    drawFirst: raw.drawFirst === true,
   };
 }
 
@@ -109,6 +113,8 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
       ghosts: c.config.ghosts,
       reversed: c.config.reversed ?? [],
       startOrder: c.config.startOrder,
+      // com sorteio em cada manga a caixa não conta: fica como estava na configuração gravada
+      drawFirst: c.config.startOrder === 'random' ? base.drawFirst : c.config.drawFirst,
     },
     tracks,
   );
@@ -125,6 +131,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     ghosts: s.ghosts,
     reversed: s.reversed.slice(0, s.heats),
     startOrder: s.startOrder,
+    drawFirst: s.drawFirst,
   };
 }
 
@@ -165,6 +172,7 @@ export function renderSetup(
         <label title="A partir da 2.ª manga, pela classificação geral (na 1.ª é a ordem dos pilotos). Correr no fim dá uma ligeira vantagem.">Ordem de saída <select name="startOrder">${(Object.keys(START_ORDER_LABELS) as StartOrder[])
           .map((o) => `<option value="${o}">${esc(START_ORDER_LABELS[o])}</option>`)
           .join('')}</select></label>
+        <label class="check"><input type="checkbox" name="drawFirst" /> Sortear a 1.ª manga</label>
       </div>
       <div class="directions">
         <span>Sentido por manga</span>
@@ -191,6 +199,14 @@ export function renderSetup(
   ghostSel.value = state.ghosts;
   const orderSel = form.elements.namedItem('startOrder') as HTMLSelectElement;
   orderSel.value = state.startOrder;
+  const drawBox = form.elements.namedItem('drawFirst') as HTMLInputElement;
+  // com sorteio em cada manga, a 1.ª também é sorteada
+  const syncDraw = () => {
+    const all = state.startOrder === 'random';
+    drawBox.checked = all || state.drawFirst;
+    drawBox.disabled = all;
+  };
+  syncDraw();
 
   const limits: Record<string, [number, number]> = { laps: [1, MAX_LAPS], heats: [1, MAX_HEATS], count: [1, MAX_PLAYERS] };
 
@@ -273,6 +289,8 @@ export function renderSetup(
     state.trackId = trackSel.value;
     state.ghosts = ghostSel.value as GhostMode;
     state.startOrder = orderSel.value as StartOrder;
+    if (!drawBox.disabled) state.drawFirst = drawBox.checked;
+    syncDraw();
   });
 
   // Enter num nome passa ao nome seguinte; no último vai para "Começar competição"

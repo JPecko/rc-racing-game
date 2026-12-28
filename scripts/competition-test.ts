@@ -16,6 +16,7 @@ import {
   heatReversed,
   isFinished,
   migrateGhosts,
+  shuffled,
   pointsFor,
   recordRun,
   standings,
@@ -134,6 +135,38 @@ check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
   check('ordem: líder em último', mk('leaderLast') === 'Carla,Ana,Duarte,Bruno', mk('leaderLast'));
   check('ordem: sempre a mesma', mk('fixed') === 'Ana,Bruno,Carla,Duarte', mk('fixed'));
   check('ordem: sem opção (gravada antes) = líder em último', mk() === 'Carla,Ana,Duarte,Bruno', mk());
+}
+
+// sorteio da ordem
+{
+  // gerador determinístico (LCG) para os testes
+  const lcg = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const isPerm = (o: number[]) => o.length === 4 && [...o].sort().join() === '0,1,2,3';
+  const rng = lcg(7);
+  const r = createCompetition({ trackId: 't', trackName: 'P', players, laps: 1, heats: 4, ghosts: 'off', startOrder: 'random' }, rng);
+  const orders: string[] = [r.order.join()];
+  check('sorteio: 1.ª manga também sorteada', r.config.drawFirst === true && isPerm(r.order));
+  for (let h = 0; h < 3; h++) {
+    for (let k = 0; k < 4; k++) recordRun(r, run(60 + k), rng);
+    orders.push(r.order.join());
+  }
+  check('sorteio: cada manga é uma permutação', orders.every((o) => isPerm(o.split(',').map(Number))), orders.join(' | '));
+  check('sorteio: as ordens mudam entre mangas', new Set(orders).size > 1, orders.join(' | '));
+
+  const f = createCompetition({ trackId: 't', trackName: 'P', players, laps: 1, heats: 3, ghosts: 'off', startOrder: 'fixed', drawFirst: true }, lcg(3));
+  const first = f.order.join();
+  for (let h = 0; h < 2; h++) for (let k = 0; k < 4; k++) recordRun(f, run(60 + k));
+  check('sorteio só da 1.ª + sempre a mesma: mantém a ordem sorteada', f.order.join() === first && first !== '0,1,2,3', first);
+
+  const lf = createCompetition({ trackId: 't', trackName: 'P', players, laps: 1, heats: 2, ghosts: 'off', startOrder: 'leaderFirst', drawFirst: true }, lcg(11));
+  for (const t of [62, 60, 63, 61]) recordRun(lf, run(t));
+  const winner = heatClassification(lf, 0)[0].player.id;
+  check('sorteio só da 1.ª + líder primeiro: depois segue a classificação', lf.order[0] === winner);
+
+  // distribuição: com 4000 sorteios cada piloto sai primeiro ~25% das vezes
+  const firsts = [0, 0, 0, 0];
+  for (let k = 0; k < 4000; k++) firsts[shuffled([0, 1, 2, 3])[0]]++;
+  check('sorteio: justo (cada um ~25% em primeiro)', firsts.every((n) => n > 850 && n < 1150), firsts.join(' '));
 }
 
 // sentido por manga

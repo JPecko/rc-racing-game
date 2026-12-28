@@ -30,13 +30,27 @@ export const GHOST_MODE_LABELS: Record<GhostMode, string> = {
  * Ordem de saída a partir da 2.ª manga (na 1.ª é a ordem dos pilotos). Correr
  * no fim dá uma ligeira vantagem (já se sabe o tempo a bater).
  */
-export type StartOrder = 'leaderFirst' | 'leaderLast' | 'fixed';
+export type StartOrder = 'leaderFirst' | 'leaderLast' | 'fixed' | 'random';
 
 export const START_ORDER_LABELS: Record<StartOrder, string> = {
   leaderFirst: 'Líder primeiro',
   leaderLast: 'Líder em último',
   fixed: 'Sempre a mesma',
+  random: 'Sorteio (todas)',
 };
+
+/** gerador de números aleatórios em [0, 1) (os testes passam um determinístico) */
+export type Rng = () => number;
+
+/** baralha (Fisher-Yates) uma cópia da lista */
+export function shuffled<T>(list: readonly T[], rng: Rng = Math.random): T[] {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 /** cores por omissão dos pilotos (bem distintas entre si) */
 export const PLAYER_COLORS = ['#e8462a', '#2a7de8', '#3ddc84', '#f2c230', '#c77dff', '#ff8fb1', '#22d3ee', '#f5f5f5'];
@@ -61,6 +75,8 @@ export interface CompetitionConfig {
   reversed?: boolean[];
   /** ordem de saída a partir da 2.ª manga; em falta = líder em último (competições gravadas antes da opção) */
   startOrder?: StartOrder;
+  /** a 1.ª manga sai por sorteio (com 'random' é sempre) */
+  drawFirst?: boolean;
 }
 
 /** resultado de uma tentativa (uma manga de um piloto) */
@@ -111,7 +127,7 @@ export interface Competition {
 
 const clampInt = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v) || lo));
 
-export function createCompetition(config: CompetitionConfig): Competition {
+export function createCompetition(config: CompetitionConfig, rng: Rng = Math.random): Competition {
   const players = config.players.slice(0, MAX_PLAYERS).map((p, id) => ({
     id,
     name: p.name.trim() || `Piloto ${id + 1}`,
@@ -126,12 +142,14 @@ export function createCompetition(config: CompetitionConfig): Competition {
   };
   cfg.reversed = Array.from({ length: cfg.heats }, (_, h) => config.reversed?.[h] === true);
   cfg.startOrder = config.startOrder && config.startOrder in START_ORDER_LABELS ? config.startOrder : 'leaderLast';
+  cfg.drawFirst = cfg.startOrder === 'random' || config.drawFirst === true;
+  const ids = players.map((p) => p.id);
   return {
     version: 1,
     config: cfg,
     createdAt: Date.now(),
     heat: 0,
-    order: players.map((p) => p.id),
+    order: cfg.drawFirst ? shuffled(ids, rng) : ids,
     turn: 0,
     results: Array.from({ length: cfg.heats }, () => players.map(() => null)),
   };
@@ -172,7 +190,7 @@ export function pointsFor(position: number, players: number, dnf: boolean): numb
  * classificação geral com o líder primeiro, ou com o líder em último (já a
  * saber o tempo a bater), ou sempre a ordem dos pilotos.
  */
-export function recordRun(c: Competition, result: RunResult): void {
+export function recordRun(c: Competition, result: RunResult, rng: Rng = Math.random): void {
   const p = currentPlayer(c);
   if (!p) return;
   c.results[c.heat][p.id] = result;
@@ -180,13 +198,15 @@ export function recordRun(c: Competition, result: RunResult): void {
   if (c.turn < c.order.length) return;
   c.heat++;
   c.turn = 0;
-  if (!isFinished(c)) c.order = startOrderFor(c);
+  if (!isFinished(c)) c.order = startOrderFor(c, rng);
 }
 
 /** ordem de saída da manga seguinte, conforme a opção da competição */
-export function startOrderFor(c: Competition): number[] {
+export function startOrderFor(c: Competition, rng: Rng = Math.random): number[] {
   const mode = c.config.startOrder ?? 'leaderLast';
-  if (mode === 'fixed') return c.config.players.map((p) => p.id);
+  if (mode === 'random') return shuffled(c.config.players.map((p) => p.id), rng);
+  // "sempre a mesma": a da 1.ª manga (a da lista, ou a sorteada)
+  if (mode === 'fixed') return [...c.order];
   const byStanding = standings(c).map((s) => s.player.id);
   return mode === 'leaderFirst' ? byStanding : byStanding.reverse();
 }

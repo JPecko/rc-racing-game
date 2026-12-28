@@ -910,3 +910,25 @@ button:focus-visible,
   border: 1px solid rgba(242, 194, 48, 0.45);
   color: #f2c230;
 }
+
+/* caixa "Sortear a 1.ª manga" na configuração */
+.card label.check {
+  justify-content: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.card label.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.card label.check:has(input:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.setup-grid label {
+  white-space: nowrap;
+  gap: 10px;
+}
