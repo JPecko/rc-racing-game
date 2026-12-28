@@ -191,7 +191,7 @@ body {
 }
 
 /* cronómetro grande ao centro, em cima: tempo, posição e diferença */
-/* centro, em cima: mini mapa, cronómetro grande por baixo e as mensagens */
+/* centro, em cima: mini mapa e cronómetro grande lado a lado, mensagens por baixo */
 #hud-top {
   position: absolute;
   top: 12px;
@@ -200,6 +200,11 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 8px;
+}
+#hud-top .top-row {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
 }
 #hud-big {
@@ -232,7 +237,8 @@ body {
   font-size: 22px;
   font-weight: 700;
 }
-#hud-big .sub:empty {
+/* sem posição nem diferença (ex.: antes da primeira volta lançada): só o tempo */
+#hud-big .sub:not(:has(span:not(:empty))) {
   display: none;
 }
 #hud-big .delta {

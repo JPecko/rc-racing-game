@@ -10,8 +10,8 @@ export interface MapDot {
 }
 
 /** tamanho máximo do mini mapa (px CSS): pistas compridas ficam largas, as outras mais altas */
-const MAX_W = 300;
-const MAX_H = 190;
+const MAX_W = 280;
+const MAX_H = 150;
 const PAD = 12;
 
 /**
