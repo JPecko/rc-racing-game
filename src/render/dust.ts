@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import type { Surface } from '../physics/surfaces';
 
 const MAX = 700;
 
 /**
  * Partículas de pó levantadas pelas rodas quando deslizam ou aceleram.
- * Cada partícula guarda a cor do piso onde nasceu (pistas mistas), é iluminada de
- * forma simples (mais clara em cima, do lado do sol) e cresce/esbate-se ao subir.
+ * Cada partícula guarda a cor do piso onde nasceu (pistas mistas: cada roda levanta o
+ * pó do seu piso), é iluminada de forma simples (mais clara em cima, do lado do sol)
+ * e cresce/esbate-se ao subir.
  */
 export class Dust {
   readonly points: THREE.Points;
@@ -21,6 +23,8 @@ export class Dust {
   private readonly geo: THREE.BufferGeometry;
   private readonly mat: THREE.ShaderMaterial;
   private readonly color = new THREE.Color('#c49a74');
+  /** cor do pó de cada piso (para não converter a cor a cada partícula) */
+  private readonly surfaceColors = new Map<string, THREE.Color>();
 
   constructor() {
     this.geo = new THREE.BufferGeometry();
@@ -84,7 +88,13 @@ export class Dust {
     this.mat.uniforms.scale.value = h * 0.9;
   }
 
-  emit(x: number, y: number, z: number, vx: number, vz: number, amount: number): void {
+  /** `surface`: piso onde a partícula nasce (por omissão, a cor de `setColor`) */
+  emit(x: number, y: number, z: number, vx: number, vz: number, amount: number, surface?: Surface): void {
+    let color = this.color;
+    if (surface) {
+      color = this.surfaceColors.get(surface.id) ?? new THREE.Color(surface.dustColor);
+      this.surfaceColors.set(surface.id, color);
+    }
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     this.pos[i * 3] = x + (Math.random() - 0.5) * 0.04;
@@ -97,9 +107,9 @@ export class Dust {
     this.size[i] = 0.05 + Math.random() * 0.06;
     this.seed[i] = Math.random();
     const v = 0.9 + Math.random() * 0.2;
-    this.col[i * 3] = this.color.r * v;
-    this.col[i * 3 + 1] = this.color.g * v;
-    this.col[i * 3 + 2] = this.color.b * v;
+    this.col[i * 3] = color.r * v;
+    this.col[i * 3 + 1] = color.g * v;
+    this.col[i * 3 + 2] = color.b * v;
   }
 
   update(dt: number): void {

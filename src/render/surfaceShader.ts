@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { detailTexture } from './textures';
 
 /**
- * Remendo ("onBeforeCompile") para materiais de chão planos (relva e piso da pista):
+ * Remendo ("onBeforeCompile") para materiais de chão planos (o relvado à volta da pista):
  *  - detalhe em espaço do mundo a três escalas (grão, torrões, manchas), sem costuras
  *    nem dependência das UV
  *  - relevo fino: a normal é perturbada pelo gradiente do ruído (chão é horizontal,
@@ -10,6 +10,7 @@ import { detailTexture } from './textures';
  *  - rugosidade a variar com o tom do mapa (trajetória mais escura = terra mais
  *    compactada e ligeiramente brilhante)
  *  - riscas de corte da relva (opcional)
+ * O piso da pista usa `patchTrackSurfaceMaterial` (detalhe diferente por piso).
  */
 export interface SurfaceShaderOptions {
   /** amplitude do grão fino, médio e das manchas grandes (fração do albedo) */
@@ -107,4 +108,101 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
       );
   };
   mat.customProgramCacheKey = () => 'surface-v1';
+}
+
+/**
+ * Remendo do material do piso da pista. A cor (e, no alfa, a rugosidade) vem do
+ * mapa pintado ao longo da pista; `classMap` (mesmas UV) diz que piso há em cada
+ * ponto — RGBA = asfalto, alcatifa, relva, terra solta, o resto é terra batida — e
+ * o detalhe fino em espaço do mundo muda com ele:
+ *  - terra batida: grão e torrões, relevo marcado
+ *  - terra solta: grão mais forte e pedrinhas maiores, o relevo mais áspero
+ *  - asfalto: agregado fino (~5 mm), pouco relevo
+ *  - alcatifa: fibra muito fina e quase lisa, rolos de 2 m (eixo X do mundo) com juntas
+ *  - relva: folhas (ruído fino e contrastado) e tufos
+ */
+export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture): void {
+  const uniforms = {
+    uDetail: { value: sharedDetailTexture() },
+    uClassMap: { value: classMap },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSurfXZ;')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvSurfXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        varying vec2 vSurfXZ;
+        uniform sampler2D uDetail;
+        uniform sampler2D uClassMap;
+        float surfRough = 1.0;
+        float surfBump = 2.2;
+        // pesos: terra batida, terra solta, asfalto, alcatifa, relva
+        float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+        #ifdef USE_MAP
+        {
+          surfRough = sampledDiffuseColor.a;
+          vec4 cls = texture2D(uClassMap, vMapUv);
+          wAsph = cls.r; wCarp = cls.g; wGrass = cls.b; wLoose = cls.a;
+          wClay = max(0.0, 1.0 - cls.r - cls.g - cls.b - cls.a);
+        }
+        #endif
+        {
+          vec2 xz = vSurfXZ;
+          float dA = texture2D(uDetail, xz * 2.6).r - 0.5;
+          float dB = texture2D(uDetail, xz * 0.32 + 0.37).g - 0.5;
+          float dC = texture2D(uDetail, xz * 0.045 + 0.71).b - 0.5;
+          float dF = texture2D(uDetail, xz * 6.0 + 0.13).r - 0.5;
+          float dS = texture2D(uDetail, xz * 1.1 + 0.53).r - 0.5;
+          float k = wClay * (dA * 0.55 + dB * 0.28 + dC * 0.22)
+                  + wLoose * (dA * 0.7 + dS * 0.6 + dB * 0.3 + dC * 0.2)
+                  + wAsph * (dF * 0.5 + dA * 0.12 + dB * 0.06 + dC * 0.1)
+                  + wCarp * (dF * 0.3 + dA * 0.2 + dB * 0.06 + dC * 0.06)
+                  + wGrass * (dF * 0.5 + dA * 0.35 + dB * 0.2 + dC * 0.15);
+          // alcatifa: rolos de 2 m com a fibra deitada em sentidos alternados (tom
+          // ligeiramente diferente) e juntas finas entre eles
+          float roll = vSurfXZ.x / 2.0;
+          float seamD = abs(fract(roll) - 0.5) * 2.0; // 1 na junta
+          float seamW = fwidth(roll) * 2.0;
+          float seam = smoothstep(1.0 - max(0.006, seamW), 1.0, seamD) * (1.0 - smoothstep(0.02, 0.08, seamW));
+          k += wCarp * ((mod(floor(roll), 2.0) * 2.0 - 1.0) * 0.05 - seam * 0.35);
+          diffuseColor.rgb *= max(0.0, 1.0 + k);
+          surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(surfRough, 0.25, 1.0);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        {
+          // gradiente do ruído por diferenças finitas (1 texel), à escala de cada piso
+          float e = 1.0 / 256.0;
+          vec2 uA = vSurfXZ * 2.6;
+          float a0 = texture2D(uDetail, uA).r;
+          vec2 gA = vec2(a0 - texture2D(uDetail, uA + vec2(e, 0.0)).r, a0 - texture2D(uDetail, uA + vec2(0.0, e)).r);
+          vec2 uF = vSurfXZ * 6.0 + 0.13;
+          float f0 = texture2D(uDetail, uF).r;
+          vec2 gF = vec2(f0 - texture2D(uDetail, uF + vec2(e, 0.0)).r, f0 - texture2D(uDetail, uF + vec2(0.0, e)).r);
+          float coarse = wClay + wLoose + wGrass * 0.5;
+          vec2 g = (gA * coarse + gF * (1.0 - coarse)) * surfBump;
+          vec3 nW = normalize(vec3(g.x, 1.0, g.y));
+          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'track-surface-v2';
 }

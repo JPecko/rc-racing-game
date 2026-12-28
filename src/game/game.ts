@@ -600,9 +600,8 @@ export class Game {
 
   private emitDust(dt: number): void {
     const car = this.car;
-    const surface = this.surfaces.blended;
-    if (surface.dust <= 0) return;
-    this.dust.setColor(surface.dustColor);
+    // cada roda levanta o pó do piso que tem por baixo (nada na alcatifa)
+    if (this.surfaces.blended.dust <= 0) return;
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
     const p = car.params;
@@ -618,12 +617,13 @@ export class Game {
     for (let k = 0; k < n; k++) {
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
-        const intensity = (Math.max(0, w.slip - 0.5) * 0.8 + car.speed * 0.01) * surface.dust;
-        if (Math.random() > intensity * 0.5) continue;
+        const s = this.surfaces.wheels[i];
+        const intensity = (Math.max(0, w.slip - 0.5) * 0.8 + car.speed * 0.01) * s.dust;
+        if (intensity <= 0 || Math.random() > intensity * 0.5) continue;
         const [lx, ly] = wl[i];
         const x = car.x + lx * cos - ly * sin;
         const z = car.z - lx * sin - ly * cos;
-        this.dust.emit(x, 0.02, z, car.vx, car.vz, Math.min(1, intensity));
+        this.dust.emit(x, 0.02, z, car.vx, car.vz, Math.min(1, intensity), s);
       }
     }
   }
@@ -639,7 +639,7 @@ export class Game {
       if (pose) this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
     }
 
-    this.skidMarks.update(car, this.track.surfaceAt(this.carIndex));
+    this.skidMarks.update(car, this.surfaces.wheels);
 
     this.rig.update(dt, car);
     if (this.debugView) {

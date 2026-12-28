@@ -34,6 +34,7 @@ jobs:
       - run: npm run barrier-touch-test
       - run: npm run competition-test
       - run: npm run race-test
+      - run: npm run surface-test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
