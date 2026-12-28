@@ -20,6 +20,8 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
 - Câmaras: perseguição, palanque (como um piloto RC real) e vista de cima
+- Cenário com árvores e pedras digitalizadas (Poly Haven, CC0 — ver [ASSETS.md](ASSETS.md)),
+  instanciadas e com níveis de detalhe; se os modelos não carregarem, ficam as versões procedimentais
 
 ## Controlos
 
@@ -56,9 +58,11 @@ src/
   physics/   car.ts (dinâmica do carro), surfaces.ts (pisos), collision.ts
   track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas),
              racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
-  render/    cena Three.js: pista, carro, pó, câmaras
+  render/    cena Three.js: pista, carro, pó, câmaras; assets.ts (carregamento de glTF),
+             vegetation.ts (árvores e pedras digitalizadas)
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições
-scripts/     ferramentas de validação em Node
+scripts/     ferramentas de validação em Node; env-assets/ (pipeline dos modelos do cenário)
+public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 ```
 
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
