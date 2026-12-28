@@ -47,17 +47,9 @@ export class CameraRig {
     const k = this.snap ? 1 : 1 - Math.exp(-dt * 6);
 
     if (this.mode === 'chase') {
-      // olha um pouco para onde o carro vai, não só para onde aponta
-      const sp = car.speed;
-      const vxn = sp > 1 ? car.vx / sp : fx;
-      const vzn = sp > 1 ? car.vz / sp : fz;
-      const dx = fx * 0.6 + vxn * 0.4;
-      const dz = fz * 0.6 + vzn * 0.4;
-      const dist = 2.6 + sp * 0.04;
-      this.tmp.set(car.x - dx * dist, 1.55 + sp * 0.02, car.z - dz * dist);
-      this.pos.lerp(this.tmp, this.snap ? 1 : 1 - Math.exp(-dt * 5));
-      this.tmp.set(car.x + dx * 1.2, 0.1, car.z + dz * 1.2);
-      this.look.lerp(this.tmp, this.snap ? 1 : 1 - Math.exp(-dt * 10));
+      // rígida: sempre à mesma distância e altura, alinhada com a frente do carro
+      this.pos.set(car.x - fx * 2.6, 1.55, car.z - fz * 2.6);
+      this.look.set(car.x + fx * 1.2, 0.1, car.z + fz * 1.2);
       cam.fov = 58;
     } else if (this.mode === 'stand') {
       const [sx, sz] = this.track.def.driverStand ?? [0, -10];

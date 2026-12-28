@@ -43,6 +43,14 @@ export interface CarParams {
   tireB: number; // rigidez Pacejka
   tireC: number; // forma Pacejka
   tireMu: number; // atrito pico base (multiplicado pelo piso)
+  /** multiplicadores de grip por eixo (setup: mais grip atrás = carro mais estável) */
+  frontGrip: number;
+  rearGrip: number;
+  /**
+   * Estabilizador ("gyro" de direção, comum em RC): contra-brecagem automática
+   * proporcional à deriva da traseira. 0 = desligado.
+   */
+  gyroGain: number;
   dragCoef: number; // N/(m/s)²
   throttleRate: number; // 1/s, rampa do acelerador (teclado)
 }
@@ -58,7 +66,7 @@ export const BUGGY_1_10: CarParams = {
   halfLength: 0.215,
   halfWidth: 0.145,
   maxSteer: 0.5,
-  steerRate: 6.0,
+  steerRate: 4.0,
   steerSpeedFalloff: 14,
   motorForce: 26,
   topSpeed: 20,
@@ -72,6 +80,9 @@ export const BUGGY_1_10: CarParams = {
   tireB: 9,
   tireC: 1.5,
   tireMu: 1.0,
+  frontGrip: 1.0,
+  rearGrip: 1.25, // traseira com mais grip: o carro não se despista nas trocas rápidas de direção
+  gyroGain: 0,
   dragCoef: 0.012,
   throttleRate: 6,
 };
@@ -149,7 +160,9 @@ export class Car {
 
     // --- comandos (servo e rampa do acelerador) ---
     const steerMax = p.maxSteer / (1 + Math.max(0, Math.abs(u)) / p.steerSpeedFalloff);
-    const steerTarget = input.steer * steerMax;
+    // deriva do carro (β): ângulo entre a frente e a direção do movimento
+    const beta = Math.abs(u) > 1 ? Math.atan2(v, Math.abs(u)) : 0;
+    const steerTarget = clamp(input.steer * steerMax + p.gyroGain * beta, -p.maxSteer, p.maxSteer);
     const ds = steerTarget - this.steer;
     const maxDs = p.steerRate * dt;
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
@@ -212,7 +225,7 @@ export class Car {
       }
       // slip angle, com piso de velocidade para estabilidade a baixa velocidade
       const alpha = Math.atan2(wv, Math.max(Math.abs(wu), 1.2));
-      const fyMax = mu * fz;
+      const fyMax = mu * (front ? p.frontGrip : p.rearGrip) * fz;
       let fyw = -fyMax * Math.sin(C * Math.atan(B * alpha));
 
       // força longitudinal desta roda
@@ -328,6 +341,10 @@ export class Car {
     }
     return out;
   }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 function approach(cur: number, target: number, maxDelta: number): number {

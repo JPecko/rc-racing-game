@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run check-track
       - run: npm run bot-lap
+      - run: npm run slalom-test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

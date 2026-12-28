@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "check-track": "tsx scripts/check-track.ts",
     "sim-test": "tsx scripts/sim-test.ts",
-    "bot-lap": "tsx scripts/bot-lap.ts"
+    "bot-lap": "tsx scripts/bot-lap.ts",
+    "slalom-test": "tsx scripts/slalom-test.ts"
   },
   "repository": {
     "type": "git",

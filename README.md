@@ -39,6 +39,7 @@ npm run build        # build de produção em dist/
 npm run check-track  # valida a geometria da pista
 npm run sim-test     # testes de física sem gráficos
 npm run bot-lap      # piloto automático dá voltas (física + cronometragem)
+npm run slalom-test  # trocas rápidas de direção (estabilidade)
 ```
 
 ### Estrutura
