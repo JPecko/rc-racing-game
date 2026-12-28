@@ -24,7 +24,7 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   if (plan.container) g.add(buildContainer(plan.container));
   if (plan.tower) g.add(buildTower(b, plan.tower, track.def.name));
   g.add(buildFlags(b, plan.flags));
-  g.add(buildFence(b, plan, rnd));
+  g.add(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
   g.add(buildRocks(plan));
@@ -318,7 +318,7 @@ function buildFlags(b: Batch, flags: Frame[]): THREE.Object3D {
 }
 
 /** vedação de rede à volta da pista, com faixas publicitárias (fictícias) */
-function buildFence(b: Batch, plan: EnvPlan, rnd: () => number): THREE.Group {
+function buildFence(b: Batch, plan: EnvPlan, rnd: () => number, track: Track): THREE.Group {
   const g = new THREE.Group();
   const f = plan.fence;
   const H = 1.0;
@@ -360,10 +360,10 @@ function buildFence(b: Batch, plan: EnvPlan, rnd: () => number): THREE.Group {
       b.add(CYL.clone().scale(0.025, seg, 0.025), '#8d939b', { x: (x0 + x1) / 2, z: (z0 + z1) / 2, rot }, 0, H, 0, 'metal', 0, 0, Math.PI / 2);
       // faixas em ~1/3 dos troços
       if (rnd() < 0.34) {
-        const row = Math.floor(rnd() * BANNERS.length);
+        const row = Math.floor(rnd() * BANNER_ROWS);
         const bg = new THREE.BoxGeometry(seg - 0.12, 0.55, 0.012);
         const uv = bg.attributes.uv;
-        for (let i = 0; i < uv.count; i++) uv.setY(i, (row + uv.getY(i)) / BANNERS.length);
+        for (let i = 0; i < uv.count; i++) uv.setY(i, (row + uv.getY(i)) / BANNER_ROWS);
         bg.applyMatrix4(
           new THREE.Matrix4().compose(
             new THREE.Vector3((x0 + x1) / 2, 0.55, (z0 + z1) / 2),
@@ -394,28 +394,50 @@ function buildFence(b: Batch, plan: EnvPlan, rnd: () => number): THREE.Group {
     g.add(mesh);
   }
   if (banners.length) {
-    const mesh = new THREE.Mesh(mergeGeometries(banners)!, new THREE.MeshStandardMaterial({ map: bannerAtlas(), roughness: 0.75 }));
+    const mesh = new THREE.Mesh(mergeGeometries(banners)!, new THREE.MeshStandardMaterial({ map: bannerAtlas(track), roughness: 0.75 }));
     mesh.receiveShadow = true;
     g.add(mesh);
   }
   return g;
 }
 
-const BANNERS: [string, string, string, string?][] = [
-  ['RC CLUBE QUINTA DO PÓ', '#1d4f91', '#ffffff', 'TODO-O-TERRENO 1/10'],
-  ['PNEUS PITÃO', '#f2b705', '#151515', 'aderência em qualquer terra'],
-  ['OFICINA DO ZÉ', '#c8302a', '#ffffff', 'motores · baterias · afinações'],
-  ['TERRA BATIDA', '#222222', '#ffb21e', 'campeonato regional'],
-];
+/** número de faixas diferentes na vedação (linhas do atlas) */
+const BANNER_ROWS = 4;
 
-function bannerAtlas(): THREE.Texture {
+/**
+ * Faixas da vedação, a condizer com a pista: o nome do clube vem do nome da
+ * pista e a modalidade/campeonato do piso que domina a volta.
+ */
+function bannersFor(track: Track): [string, string, string, string?][] {
+  const count = new Map<string, { name: string; n: number }>();
+  for (let i = 0; i < track.count; i++) {
+    const s = track.surfaceAt(i);
+    const e = count.get(s.id) ?? { name: s.name, n: 0 };
+    e.n++;
+    count.set(s.id, e);
+  }
+  const [mainId, main] = [...count.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+  const mixed = main.n < track.count * 0.6;
+  const onRoad = mainId === 'asphalt' || mainId === 'carpet';
+  const discipline = mixed ? 'TODOS OS PISOS 1/10' : onRoad ? 'ESTRADA 1/10' : 'TODO-O-TERRENO 1/10';
+  const championship = mixed ? 'TODOS OS PISOS' : main.name.toUpperCase();
+  return [
+    [`RC CLUBE ${track.def.name.toUpperCase()}`, '#1d4f91', '#ffffff', discipline],
+    ['PNEUS PITÃO', '#f2b705', '#151515', onRoad && !mixed ? 'aderência em qualquer piso' : 'aderência em qualquer terra'],
+    ['OFICINA DO ZÉ', '#c8302a', '#ffffff', 'motores · baterias · afinações'],
+    [championship, '#222222', '#ffb21e', 'campeonato regional'],
+  ];
+}
+
+function bannerAtlas(track: Track): THREE.Texture {
+  const BANNERS = bannersFor(track);
   const W = 1024;
   const RH = 128;
-  const c = makeCanvas(W, RH * BANNERS.length);
+  const c = makeCanvas(W, RH * BANNER_ROWS);
   const ctx = c.getContext('2d')!;
   BANNERS.forEach(([text, bg, fg, sub], i) => {
     // linha 0 da textura (v=0) fica em baixo por causa do flipY
-    const y = (BANNERS.length - 1 - i) * RH;
+    const y = (BANNER_ROWS - 1 - i) * RH;
     ctx.fillStyle = bg;
     ctx.fillRect(0, y, W, RH);
     ctx.fillStyle = fg;

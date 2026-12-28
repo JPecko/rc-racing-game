@@ -143,7 +143,7 @@ export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, 
 
 const isMain = process.argv[1]?.includes('keyboard-lap');
 if (isMain) {
-  const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv[2] ?? '{}') };
+  const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') };
   const res = (['travar', 'levantar', 'rails'] as const).map((s) => {
     const r = keyboardLap(s, params);
     console.log(

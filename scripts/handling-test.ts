@@ -177,7 +177,7 @@ export function handlingReport(params: CarParams, print = false): HandlingReport
 
 const isMain = process.argv[1]?.includes('handling-test');
 if (isMain) {
-  const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv[2] ?? '{}') };
+  const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') };
   const r = handlingReport(params, true);
   const fails: string[] = [];
   // a travar a curvar a traseira deve soltar-se (pedido do dono do jogo), mas o carro
