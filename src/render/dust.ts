@@ -1,55 +1,83 @@
 import * as THREE from 'three';
 
-const MAX = 600;
+const MAX = 700;
 
-/** Partículas de pó levantadas pelas rodas quando deslizam ou aceleram. */
+/**
+ * Partículas de pó levantadas pelas rodas quando deslizam ou aceleram.
+ * Cada partícula guarda a cor do piso onde nasceu (pistas mistas), é iluminada de
+ * forma simples (mais clara em cima, do lado do sol) e cresce/esbate-se ao subir.
+ */
 export class Dust {
   readonly points: THREE.Points;
   private readonly pos = new Float32Array(MAX * 3);
   private readonly vel = new Float32Array(MAX * 3);
+  private readonly col = new Float32Array(MAX * 3);
   private readonly life = new Float32Array(MAX);
   private readonly maxLife = new Float32Array(MAX);
   private readonly alpha = new Float32Array(MAX);
   private readonly size = new Float32Array(MAX);
+  private readonly seed = new Float32Array(MAX);
   private next = 0;
   private readonly geo: THREE.BufferGeometry;
   private readonly mat: THREE.ShaderMaterial;
+  private readonly color = new THREE.Color('#c49a74');
 
   constructor() {
     this.geo = new THREE.BufferGeometry();
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.geo.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1));
     this.geo.setAttribute('size', new THREE.BufferAttribute(this.size, 1));
+    this.geo.setAttribute('pcolor', new THREE.BufferAttribute(this.col, 3));
+    this.geo.setAttribute('seed', new THREE.BufferAttribute(this.seed, 1));
     this.mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { color: { value: new THREE.Color('#c49a74') }, scale: { value: 600 } },
+      uniforms: { scale: { value: 600 }, light: { value: 1.25 } },
       vertexShader: /* glsl */ `
         attribute float alpha;
         attribute float size;
+        attribute float seed;
+        attribute vec3 pcolor;
         varying float vAlpha;
+        varying float vSeed;
+        varying vec3 vColor;
         uniform float scale;
         void main() {
           vAlpha = alpha;
+          vSeed = seed;
+          vColor = pcolor;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = size * scale / -mv.z;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 color;
+        uniform float light;
         varying float vAlpha;
+        varying float vSeed;
+        varying vec3 vColor;
         void main() {
-          float d = length(gl_PointCoord - 0.5);
+          vec2 p = gl_PointCoord - 0.5;
+          float d = length(p);
           if (d > 0.5) discard;
-          gl_FragColor = vec4(color, vAlpha * smoothstep(0.5, 0.1, d));
+          // nuvem irregular: lóbulos que variam por partícula
+          float a = atan(p.y, p.x);
+          float lobes = 0.08 * sin(a * 3.0 + vSeed * 6.28) + 0.05 * sin(a * 5.0 - vSeed * 11.0);
+          float m = smoothstep(0.5 + lobes * 0.5, 0.05, d + lobes);
+          // iluminação barata: topo (p.y < 0 em gl_PointCoord) mais claro
+          float shade = mix(1.08, 0.78, gl_PointCoord.y);
+          vec3 c = vColor * light * shade;
+          gl_FragColor = vec4(c, vAlpha * m);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
     this.points = new THREE.Points(this.geo, this.mat);
     this.points.frustumCulled = false;
   }
 
+  /** cor das próximas partículas (a do piso sob o carro) */
   setColor(c: string): void {
-    this.mat.uniforms.color.value.set(c);
+    this.color.set(c);
   }
 
   setViewportHeight(h: number): void {
@@ -65,8 +93,13 @@ export class Dust {
     this.vel[i * 3] = vx * 0.25 + (Math.random() - 0.5) * 0.6;
     this.vel[i * 3 + 1] = 0.3 + Math.random() * 0.5 * amount;
     this.vel[i * 3 + 2] = vz * 0.25 + (Math.random() - 0.5) * 0.6;
-    this.maxLife[i] = this.life[i] = 0.6 + Math.random() * 0.8;
-    this.size[i] = 0.05 + Math.random() * 0.05;
+    this.maxLife[i] = this.life[i] = 0.7 + Math.random() * 1.0;
+    this.size[i] = 0.05 + Math.random() * 0.06;
+    this.seed[i] = Math.random();
+    const v = 0.9 + Math.random() * 0.2;
+    this.col[i * 3] = this.color.r * v;
+    this.col[i * 3 + 1] = this.color.g * v;
+    this.col[i * 3 + 2] = this.color.b * v;
   }
 
   update(dt: number): void {
@@ -79,16 +112,18 @@ export class Dust {
       this.life[i] -= dt;
       const k = Math.max(0, this.life[i] / this.maxLife[i]);
       this.vel[i * 3] *= drag;
-      this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 0.15 * dt;
+      this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag - 0.12 * dt;
       this.vel[i * 3 + 2] *= drag;
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] = Math.max(0.01, this.pos[i * 3 + 1] + this.vel[i * 3 + 1] * dt);
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      this.size[i] += dt * 0.25;
-      this.alpha[i] = 0.45 * k * Math.min(1, (this.maxLife[i] - this.life[i]) * 10);
+      this.size[i] += dt * 0.32;
+      this.alpha[i] = 0.4 * k * k * Math.min(1, (this.maxLife[i] - this.life[i]) * 10);
     }
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.alpha.needsUpdate = true;
     this.geo.attributes.size.needsUpdate = true;
+    this.geo.attributes.pcolor.needsUpdate = true;
+    this.geo.attributes.seed.needsUpdate = true;
   }
 }
