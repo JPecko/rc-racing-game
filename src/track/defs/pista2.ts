@@ -2,10 +2,12 @@ import type { TrackDef } from '../track';
 
 /**
  * Circuito do Pavilhão: pista de clube 1/10 de estrada, em asfalto
- * (~44 × 38 m, volta de ~185 m, 3,4 m de largura). Mais corrida e fluida do
- * que a terra batida, com um troço técnico em alcatifa: o "pavilhão" coberto
- * no meio do recinto, onde ficam o gancho e a chicane. Curvas principais à
- * direita, palanque ao lado da reta da meta (numeração como em `npm run check-track`):
+ * (~44 × 38 m, volta de ~190 m, 3,4 m de largura). Mais corrida do que a
+ * terra batida, com três retas que acabam em travagens fortes e um troço
+ * técnico em alcatifa: o "pavilhão" coberto no meio do recinto, onde ficam o
+ * gancho e a chicane. Com o grip do asfalto quem só levanta o pé ainda curva
+ * nas curvas médias, por isso são as travagens no fim das retas que separam
+ * quem trava bem (numeração como em `npm run check-track`):
  *
  *  1. Reta da meta longa (~30 m) → travagem forte para o gancho à direita (T1),
  *     de raio largo: quem trava a direito e solta o travão a entrar ganha a saída
@@ -17,11 +19,11 @@ import type { TrackDef } from '../track';
  *  4. Saída do pavilhão para o asfalto mesmo antes do carrossel (T5), uma curva
  *     longa à direita de raio constante (~5,5 m): o grip cai à entrada, por isso
  *     trava-se já no asfalto e segura-se o carro numa linha redonda, a acelerar com calma
- *  5. Reta de trás curta → "S" rápido direita-esquerda (T6–T7), só a levantar o pé
- *  6. Curva rápida à direita, de raio largo (~10 m), para a lateral (T8): a linha
- *     do "S" decide a velocidade com que se entra
- *  7. Última curva à direita (T9), de raio médio, para a reta da meta: sair
- *     bem daqui vale a reta inteira
+ *  5. Reta de trás com uma dobra rápida a meio (de pé no fundo) → travagem
+ *     mais forte da volta para um ângulo reto apertado à direita (T6): quem
+ *     chega depressa demais bate de frente na barreira
+ *  6. Reta lateral → última curva à direita (T7), apertada, para a reta da meta:
+ *     travar bem aqui e sair limpo vale a reta inteira
  *
  * Corretores automáticos no interior das curvas apertadas. Alcatifa desde o
  * fim da contra-reta (antes do T2) até à saída da chicane.
@@ -34,8 +36,8 @@ export const PISTA_2: TrackDef = {
   driverStand: [0, -6],
   kerbs: 'auto',
   zones: [
-    // o pavilhão: alcatifa desde ~4 m antes do T2 até à saída da chicane (T4)
-    { from: 0.29, to: 0.495, surface: 'carpet' },
+    // o pavilhão: alcatifa desde ~3 m antes do T2 até à saída da chicane (T4)
+    { from: 0.288, to: 0.488, surface: 'carpet' },
   ],
   points: [
     // reta da meta (para +x)
@@ -63,18 +65,22 @@ export const PISTA_2: TrackDef = {
     [13.5, 23.3],
     // T5: carrossel de raio constante
     ...arco(16, 28.85, 5.55, -90, 90),
-    // reta de trás e "S" rápido (T6–T7): dois arcos de 10 m encadeados
+    // reta de trás, com uma dobra rápida (dois arcos de 15 m encadeados)
     [13.5, 34.4],
     [9, 34.4],
-    ...arco(5, 24.4, 10, 90, 125),
-    ...arco(-6.47, 40.78, 10, -55, -90).slice(1),
-    // T8: curva rápida de raio largo
-    ...arco(-9, 20.78, 10, 90, 180),
-    // lateral e T9, a última curva
+    ...arco(5, 19.4, 15, 90, 108),
+    ...arco(-4.27, 47.93, 15, -72, -90).slice(1),
+    [-8, 32.93],
+    [-13, 32.93],
+    // T6: ângulo reto apertado no fim da reta de trás
+    ...arco(-15.5, 29.43, 3.5, 90, 180),
+    // reta lateral e T7, a última curva
+    [-19, 26],
+    [-19, 21],
     [-19, 14.5],
-    [-19, 8.5],
-    ...arco(-13, 6, 6, 180, 270),
-    [-10.5, 0],
+    [-19, 7.5],
+    ...arco(-14.5, 4.5, 4.5, 180, 270),
+    [-12, 0],
   ],
 };
 
