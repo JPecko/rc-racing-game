@@ -182,6 +182,78 @@ body {
   text-shadow: 0 1px 2px #000;
 }
 
+/* competição: título da tentativa (manga · piloto) com a cor do carro */
+.race-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.race-title[hidden] {
+  display: none;
+}
+.race-title i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+/* competição: contagem 3-2-1, "JÁ!" e tempo final, grandes ao centro */
+#hud-countdown {
+  position: absolute;
+  top: 30%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+#hud-countdown[hidden] {
+  display: none;
+}
+#hud-countdown .big {
+  font-size: 120px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffb02e;
+}
+#hud-countdown.go .big {
+  color: var(--good);
+}
+#hud-countdown.finish .big {
+  font-size: 64px;
+  color: var(--fg);
+}
+#hud-countdown .sub {
+  margin-top: 8px;
+  font-size: 16px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+/* competição: nome por cima de cada fantasma */
+.ghost-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  background: rgba(18, 20, 24, 0.55);
+  border-left: 3px solid;
+  border-radius: 3px;
+  opacity: 0.85;
+}
+.ghost-label[hidden] {
+  display: none;
+}
+
 .overlay {
   position: fixed;
   inset: 0;

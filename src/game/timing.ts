@@ -20,9 +20,9 @@ export class LapTimer {
   sectorTimes: number[] = [];
   private lastIndex = -1;
   private nextSector = 1;
-  private readonly track: Track;
+  private readonly track: Pick<Track, 'count'>;
 
-  constructor(track: Track) {
+  constructor(track: Pick<Track, 'count'>) {
     this.track = track;
   }
 

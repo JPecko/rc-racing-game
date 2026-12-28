@@ -39,3 +39,71 @@ export class DeltaRef {
     return this.time[lo] + (this.time[hi] - this.time[lo]) * k;
   }
 }
+
+/**
+ * Distância de corrida (m) desde a meta, contando só as voltas que contam:
+ * negativa na grelha (antes da primeira passagem pela meta), depois
+ * voltas contadas × perímetro + distância na volta. Uma passagem pela meta
+ * que não conta faz a distância recuar uma volta (a volta tem de ser refeita).
+ */
+export function raceDistance(trackLength: number, lapsDone: number, started: boolean, lapDistance: number): number {
+  if (!started) return lapDistance > trackLength / 2 ? lapDistance - trackLength : lapDistance;
+  return lapsDone * trackLength + lapDistance;
+}
+
+/**
+ * Referência para a diferença em corrida (competição): para cada distância de
+ * corrida, quanto tempo o fantasma (tentativa gravada desde o verde) demorou a
+ * lá chegar. As voltas do fantasma (ghost.sectors = tempos das voltas
+ * contadas) dizem quantas voltas já tinha em cada instante.
+ */
+export class RaceDeltaRef {
+  private readonly dist: number[] = [];
+  private readonly time: number[] = [];
+
+  constructor(track: Track, ghost: GhostLap) {
+    const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+    const L = track.length;
+    const ends: number[] = [];
+    let acc = 0;
+    for (const t of ghost.sectors) ends.push((acc += t));
+    let hint = -1;
+    let prevD = -1;
+    let started = false;
+    let laps = 0;
+    let maxD = -Infinity;
+    for (let f = 0; f < ghost.frames.length / 4; f++) {
+      const t = f * GHOST_DT;
+      track.query(ghost.frames[f * 4], ghost.frames[f * 4 + 1], hint, q);
+      hint = q.index;
+      const d = q.distance;
+      // primeira passagem pela meta: a distância salta do fim da volta para o início
+      if (!started && prevD > L * 0.8 && d < L * 0.2) started = true;
+      prevD = d;
+      while (laps < ends.length && ends[laps] <= t) laps++;
+      let rd = raceDistance(L, laps, started, d);
+      // tempos das voltas arredondados (gravação): a volta pode "fechar" uns
+      // centésimos antes de o fantasma passar a meta — nunca salta uma volta
+      if (rd - maxD > L / 2 && maxD > -Infinity) rd -= L;
+      if (rd <= maxD) continue;
+      maxD = rd;
+      this.dist.push(rd);
+      this.time.push(t);
+    }
+  }
+
+  /** instante em que o fantasma passou a distância de corrida `distance` (null fora da gravação) */
+  timeAt(distance: number): number | null {
+    const ds = this.dist;
+    if (ds.length < 2 || distance < ds[0] || distance > ds[ds.length - 1]) return null;
+    let lo = 0;
+    let hi = ds.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (ds[mid] <= distance) lo = mid;
+      else hi = mid;
+    }
+    const k = (distance - ds[lo]) / (ds[hi] - ds[lo] || 1);
+    return this.time[lo] + (this.time[hi] - this.time[lo]) * k;
+  }
+}

@@ -24,12 +24,91 @@ export class Hud {
     camera: $('hud-camera'),
     wrongWay: $('hud-wrongway'),
     sectors: $('hud-sectors'),
+    bestLabel: $('hud-best-label'),
+    raceTitle: $('hud-race-title'),
+    raceColor: $('hud-race-color'),
+    raceLabel: $('hud-race-label'),
+    countdown: $('hud-countdown'),
+    ghostLabels: $('hud-ghost-labels'),
   };
+  private labels: HTMLElement[] = [];
+  private countdownText = '';
   private toastTimer = 0;
 
   setCurrent(t: number, running: boolean, valid: boolean): void {
     this.el.current.textContent = running ? formatTime(t) : 'Volta lançada';
     this.el.current.classList.toggle('invalid', running && !valid);
+  }
+
+  /** competição: cronómetro da corrida (desde o verde) */
+  setRaceTime(t: number): void {
+    this.el.current.textContent = formatTime(t);
+    this.el.current.classList.remove('invalid');
+  }
+
+  /** competição: diferença para o fantasma mais rápido, pela distância de corrida */
+  setGap(d: number | null, who: string): void {
+    if (d == null) {
+      this.el.delta.textContent = '';
+      return;
+    }
+    this.el.delta.textContent = `${formatDelta(d)} · ${who}`;
+    this.el.delta.className = d <= 0 ? 'delta good' : 'delta bad';
+  }
+
+  /** competição: volta em curso, ex.: "2/5" */
+  setLapOf(n: number, total: number): void {
+    this.el.lap.textContent = `${n}/${total}`;
+  }
+
+  /**
+   * Liga/desliga o HUD da competição: título (manga e piloto, com a cor do
+   * carro) e a linha "Melhor" passa a ser a melhor volta da tentativa.
+   */
+  setRaceMode(on: boolean, label = '', color = ''): void {
+    this.el.raceTitle.hidden = !on;
+    this.el.raceLabel.textContent = label;
+    this.el.raceColor.style.background = color;
+    this.el.bestLabel.textContent = on ? 'Melhor volta' : 'Melhor';
+    document.getElementById('hud')?.classList.toggle('race', on);
+    if (!on) {
+      this.setCountdown(null);
+      this.setGhostLabels([]);
+    }
+  }
+
+  /** mensagem grande ao centro (contagem, "JÁ!", tempo final); null esconde */
+  setCountdown(text: string | null, kind = '', sub = ''): void {
+    const key = text == null ? '' : `${kind}|${text}|${sub}`;
+    if (key === this.countdownText) return;
+    this.countdownText = key;
+    const el = this.el.countdown;
+    el.hidden = text == null;
+    if (text == null) return;
+    el.className = kind;
+    el.innerHTML = `<span class="big">${text}</span>${sub ? `<span class="sub">${sub}</span>` : ''}`;
+  }
+
+  /** etiquetas com o nome por cima dos fantasmas dos adversários */
+  setGhostLabels(ghosts: { name: string; color: string }[]): void {
+    this.el.ghostLabels.replaceChildren();
+    this.labels = ghosts.map((g) => {
+      const el = document.createElement('div');
+      el.className = 'ghost-label';
+      el.textContent = g.name;
+      el.style.borderColor = g.color;
+      el.hidden = true;
+      this.el.ghostLabels.appendChild(el);
+      return el;
+    });
+  }
+
+  /** posiciona a etiqueta `i` em píxeis do ecrã (null esconde) */
+  placeGhostLabel(i: number, x: number | null, y = 0): void {
+    const el = this.labels[i];
+    if (!el) return;
+    el.hidden = x == null;
+    if (x != null) el.style.transform = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px) translate(-50%, -100%)`;
   }
 
   setDelta(d: number | null): void {
