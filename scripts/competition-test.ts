@@ -1,0 +1,117 @@
+/**
+ * Lógica do modo Competição (sem gráficos): pontos por manga ao estilo RC,
+ * empates, DNF, ordem de saída, classificação geral e fantasmas.
+ *
+ *   npm run competition-test
+ */
+import {
+  addRaceGhost,
+  createCompetition,
+  currentPlayer,
+  emptyGhosts,
+  ghostsForRun,
+  heatClassification,
+  heatComplete,
+  isFinished,
+  pointsFor,
+  recordRun,
+  standings,
+  type Competition,
+  type RunResult,
+} from '../src/game/competition';
+import type { GhostLap } from '../src/game/ghost';
+
+let failures = 0;
+function check(name: string, ok: boolean, detail = ''): void {
+  console.log(`${ok ? 'OK  ' : 'FALHA'} ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!ok) failures++;
+}
+
+const run = (time: number | null, laps: number[] = []): RunResult => ({
+  time,
+  laps,
+  bestLap: laps.length ? Math.min(...laps) : null,
+});
+
+const players = ['Ana', 'Bruno', 'Carla', 'Duarte'].map((name, id) => ({ id, name, color: '#ffffff' }));
+const make = (heats = 3, ghosts: 'all' | 'best' | 'off' = 'all'): Competition =>
+  createCompetition({ trackId: 't', trackName: 'Pista', players, laps: 3, heats, ghosts });
+
+// pontos ao estilo RC
+check('pontos: 1.º de 4 = 4', pointsFor(1, 4, false) === 4);
+check('pontos: 4.º de 4 = 1', pointsFor(4, 4, false) === 1);
+check('pontos: DNF = 0', pointsFor(2, 4, true) === 0);
+
+// manga 1: ordem da configuração
+const c = make();
+check('manga 1 começa pela Ana', currentPlayer(c)?.name === 'Ana');
+recordRun(c, run(62.1, [21, 20.5, 20.6])); // Ana
+recordRun(c, run(60.0, [20, 20, 20])); // Bruno
+check('manga 1 ainda não acabou', !heatComplete(c, 0) && c.heat === 0);
+recordRun(c, run(null)); // Carla desiste
+recordRun(c, run(61.0004, [20.3, 20.4, 20.3])); // Duarte
+check('manga 1 acabou', heatComplete(c, 0) && c.heat === 1);
+
+const h1 = heatClassification(c, 0);
+check(
+  'classificação da manga 1',
+  h1.map((e) => `${e.player.name}:${e.position}:${e.points}`).join(' ') === 'Bruno:1:4 Duarte:2:3 Ana:3:2 Carla:4:0',
+  h1.map((e) => `${e.player.name}:${e.position}:${e.points}`).join(' '),
+);
+
+// manga 2: o líder sai em último (ordem inversa da geral)
+check('manga 2: ordem inversa da geral', c.order.map((id) => players[id].name).join(',') === 'Carla,Ana,Duarte,Bruno', c.order.join(','));
+
+// empate ao milésimo na manga 2: Ana e Duarte partilham o 1.º lugar
+recordRun(c, run(63)); // Carla
+recordRun(c, run(59.5004, [19.8, 19.9, 19.8])); // Ana
+recordRun(c, run(59.5001, [19.8, 19.9, 19.8])); // Duarte
+recordRun(c, run(61)); // Bruno
+const h2 = heatClassification(c, 1);
+check(
+  'empate ao milésimo partilha o lugar e os pontos',
+  h2.map((e) => `${e.player.name}:${e.position}:${e.points}`).join(' ') === 'Ana:1:4 Duarte:1:4 Bruno:3:2 Carla:4:1',
+  h2.map((e) => `${e.player.name}:${e.position}:${e.points}`).join(' '),
+);
+
+// geral depois de 2 mangas: Duarte 7, Bruno 6, Ana 6, Carla 1; Bruno e Ana empatam a 6, Bruno ganhou uma, Ana também → 2.ºs: nenhum; 3.ºs: Bruno 1, Ana 1; melhor tempo: Ana 59.5 < Bruno 60
+const g = standings(c);
+check(
+  'geral com desempates',
+  g.map((s) => `${s.player.name}:${s.position}:${s.points}`).join(' ') === 'Duarte:1:7 Ana:2:6 Bruno:3:6 Carla:4:1',
+  g.map((s) => `${s.player.name}:${s.position}:${s.points}`).join(' '),
+);
+check('vitórias contadas', g.find((s) => s.player.name === 'Ana')?.wins === 1 && g.find((s) => s.player.name === 'Duarte')?.wins === 1);
+check('melhor volta da Ana', g.find((s) => s.player.name === 'Ana')?.bestLap === 19.8);
+
+// manga 3 e fim
+for (let k = 0; k < 4; k++) recordRun(c, run(60 + k));
+check('competição acabou', isFinished(c) && currentPlayer(c) == null);
+recordRun(c, run(1));
+check('depois do fim não grava mais nada', c.results.length === 3 && c.heat === 3);
+check('JSON ida e volta', JSON.stringify(JSON.parse(JSON.stringify(c))) === JSON.stringify(c));
+
+// limites e nomes vazios
+const odd = createCompetition({ trackId: 't', trackName: 'P', players: [{ id: 9, name: '  ', color: '' }], laps: 0, heats: 99, ghosts: 'off' });
+check('nome vazio fica "Piloto 1"', odd.config.players[0].name === 'Piloto 1' && odd.config.players[0].id === 0);
+check('voltas/mangas dentro dos limites', odd.config.laps === 1 && odd.config.heats === 10);
+recordRun(odd, run(10));
+check('um só piloto: passa à manga 2', odd.heat === 1 && currentPlayer(odd)?.id === 0);
+
+// fantasmas
+const ghost = (name: string, time: number): GhostLap => ({ trackId: 't', carName: name, color: '#fff', time, sectors: [], frames: [] });
+const gs = emptyGhosts();
+addRaceGhost(gs, 0, ghost('Ana', 62));
+addRaceGhost(gs, 1, ghost('Bruno', 60));
+addRaceGhost(gs, 0, ghost('Ana', 59));
+const all = make(2, 'all');
+check('modo todos: os outros pilotos, não o próprio', ghostsForRun(all, gs, 0).map((x) => x.carName).join() === 'Bruno');
+check('modo todos: a última da Ana para o Bruno', ghostsForRun(all, gs, 1)[0]?.time === 59);
+check('modo melhor: só o mais rápido', ghostsForRun(make(2, 'best'), gs, 1).map((x) => x.time).join() === '59');
+check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
+
+if (failures) {
+  console.log(`\n${failures} falha(s)`);
+  process.exit(1);
+}
+console.log('\nTudo OK');

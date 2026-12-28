@@ -17,6 +17,7 @@ import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type Ghos
 import { DeltaRef } from './deltaRef';
 import { Hud, type LapRecord } from './hud';
 import type { PlayerSettings } from './settings';
+import type { GameMode, RunOutcome, RunSpec } from './run';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -176,6 +177,34 @@ export class Game {
     this.paused = true;
     this.onPause();
   }
+
+  /** modo atual: contra-relógio livre ou tentativa de manga da competição */
+  get mode(): GameMode {
+    return 'timeAttack';
+  }
+
+  /**
+   * Competição: começa uma tentativa de manga (carro parado na grelha, contagem
+   * 3-2-1, cronómetro desde o verde). `onDone` é chamado uma vez, quando acaba
+   * as voltas ou desiste (abortRun). TODO: por implementar.
+   */
+  startRun(spec: RunSpec, onDone: (outcome: RunOutcome) => void): void {
+    void spec;
+    void onDone;
+    throw new Error('startRun por implementar');
+  }
+
+  /** continua depois da pausa (os dois modos) */
+  resume(): void {
+    this.paused = false;
+    this.lastFrame = performance.now();
+  }
+
+  /** competição: desiste da tentativa atual (DNF) e chama o onDone de startRun. TODO: por implementar. */
+  abortRun(): void {}
+
+  /** volta ao contra-relógio (ao sair da competição). TODO: por implementar. */
+  exitRace(): void {}
 
   restart(): void {
     this.laps.length = 0;

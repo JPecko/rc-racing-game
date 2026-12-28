@@ -1,0 +1,311 @@
+import type { GhostLap } from './ghost';
+
+/**
+ * Modo Competição: vários pilotos no mesmo computador, cada um corre sozinho
+ * contra o relógio, à vez. Uma competição tem N mangas de V voltas; em cada
+ * manga todos os pilotos fazem uma tentativa (partida parada com contagem) e
+ * conta o tempo total das V voltas.
+ *
+ * Pontos por manga ao estilo RC: o 1.º recebe tantos pontos quantos os
+ * pilotos, cada lugar abaixo recebe menos um; desistência (DNF) dá 0.
+ *
+ * Este módulo é só lógica (sem DOM nem Three.js), para se poder testar em Node.
+ */
+
+export const MAX_PLAYERS = 8;
+export const MAX_LAPS = 20;
+export const MAX_HEATS = 10;
+
+/** fantasmas dos adversários durante a tentativa */
+export type GhostMode = 'all' | 'best' | 'off';
+
+export const GHOST_MODE_LABELS: Record<GhostMode, string> = {
+  all: 'Todos os adversários',
+  best: 'Só o melhor tempo',
+  off: 'Desligados',
+};
+
+/** cores por omissão dos pilotos (bem distintas entre si) */
+export const PLAYER_COLORS = ['#e8462a', '#2a7de8', '#3ddc84', '#f2c230', '#c77dff', '#ff8fb1', '#22d3ee', '#f5f5f5'];
+
+export interface Player {
+  /** índice do piloto na competição (0..n-1) */
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface CompetitionConfig {
+  trackId: string;
+  trackName: string;
+  players: Player[];
+  /** voltas por manga */
+  laps: number;
+  /** número de mangas */
+  heats: number;
+  ghosts: GhostMode;
+}
+
+/** resultado de uma tentativa (uma manga de um piloto) */
+export interface RunResult {
+  /** tempo total desde o verde até ao fim da última volta (s); null = desistiu (DNF) */
+  time: number | null;
+  /** tempo de cada volta completada (s) */
+  laps: number[];
+  /** melhor volta da tentativa (s) */
+  bestLap: number | null;
+}
+
+export interface HeatEntry {
+  player: Player;
+  result: RunResult;
+  /** lugar na manga (1 = primeiro); empates ao milésimo partilham o lugar */
+  position: number;
+  points: number;
+}
+
+export interface Standing {
+  player: Player;
+  points: number;
+  /** lugar em cada manga já corrida por este piloto (null = ainda não correu) */
+  positions: (number | null)[];
+  wins: number;
+  /** melhor tempo total numa manga (desempate final) */
+  bestTime: number | null;
+  /** melhor volta de toda a competição */
+  bestLap: number | null;
+  /** lugar na classificação geral */
+  position: number;
+}
+
+export interface Competition {
+  version: 1;
+  config: CompetitionConfig;
+  createdAt: number;
+  /** manga atual (0..heats-1); igual a heats quando acabou */
+  heat: number;
+  /** ordem de saída da manga atual (ids dos pilotos) */
+  order: number[];
+  /** quantos pilotos da manga atual já correram */
+  turn: number;
+  /** results[manga][id do piloto] */
+  results: (RunResult | null)[][];
+}
+
+const clampInt = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v) || lo));
+
+export function createCompetition(config: CompetitionConfig): Competition {
+  const players = config.players.slice(0, MAX_PLAYERS).map((p, id) => ({
+    id,
+    name: p.name.trim() || `Piloto ${id + 1}`,
+    color: p.color || PLAYER_COLORS[id % PLAYER_COLORS.length],
+  }));
+  if (players.length === 0) throw new Error('A competição precisa de pelo menos um piloto');
+  const cfg: CompetitionConfig = {
+    ...config,
+    players,
+    laps: clampInt(config.laps, 1, MAX_LAPS),
+    heats: clampInt(config.heats, 1, MAX_HEATS),
+  };
+  return {
+    version: 1,
+    config: cfg,
+    createdAt: Date.now(),
+    heat: 0,
+    order: players.map((p) => p.id),
+    turn: 0,
+    results: Array.from({ length: cfg.heats }, () => players.map(() => null)),
+  };
+}
+
+export function isFinished(c: Competition): boolean {
+  return c.heat >= c.config.heats;
+}
+
+/** piloto que corre a seguir (null se a competição acabou) */
+export function currentPlayer(c: Competition): Player | null {
+  if (isFinished(c)) return null;
+  return c.config.players[c.order[c.turn]];
+}
+
+/** a manga `heat` já foi corrida por todos? */
+export function heatComplete(c: Competition, heat: number): boolean {
+  return c.results[heat]?.every((r) => r != null) ?? false;
+}
+
+export function pointsFor(position: number, players: number, dnf: boolean): number {
+  return dnf ? 0 : Math.max(0, players - position + 1);
+}
+
+/**
+ * Guarda o resultado do piloto atual e avança a vez. Quando todos correram a
+ * manga, passa à seguinte, com a ordem de saída invertida pela classificação
+ * geral (o líder sai em último, já a saber o tempo a bater).
+ */
+export function recordRun(c: Competition, result: RunResult): void {
+  const p = currentPlayer(c);
+  if (!p) return;
+  c.results[c.heat][p.id] = result;
+  c.turn++;
+  if (c.turn < c.order.length) return;
+  c.heat++;
+  c.turn = 0;
+  if (!isFinished(c)) c.order = standings(c).map((s) => s.player.id).reverse();
+}
+
+/** classificação de uma manga, só com quem já correu (mais rápido primeiro, DNF no fim) */
+export function heatClassification(c: Competition, heat: number): HeatEntry[] {
+  const n = c.config.players.length;
+  const entries = c.config.players
+    .map((player) => ({ player, result: c.results[heat]?.[player.id] }))
+    .filter((e): e is { player: Player; result: RunResult } => e.result != null)
+    .sort((a, b) => cmpTime(a.result.time, b.result.time) || a.player.id - b.player.id);
+  const out: HeatEntry[] = [];
+  entries.forEach((e, i) => {
+    const prev = out[i - 1];
+    const tied = prev && e.result.time != null && ms(prev.result.time) === ms(e.result.time);
+    const position = tied ? prev.position : i + 1;
+    out.push({ ...e, position, points: pointsFor(position, n, e.result.time == null) });
+  });
+  return out;
+}
+
+/**
+ * Classificação geral: pontos; desempate por mais vitórias, depois mais
+ * segundos lugares, etc.; por fim o melhor tempo total numa manga.
+ */
+export function standings(c: Competition): Standing[] {
+  const n = c.config.players.length;
+  const table: Standing[] = c.config.players.map((player) => ({
+    player,
+    points: 0,
+    positions: [],
+    wins: 0,
+    bestTime: null,
+    bestLap: null,
+    position: 0,
+  }));
+  for (let h = 0; h < c.config.heats; h++) {
+    const cls = heatClassification(c, h);
+    for (const s of table) {
+      const e = cls.find((x) => x.player.id === s.player.id);
+      s.positions.push(e ? e.position : null);
+      if (!e) continue;
+      s.points += e.points;
+      if (e.position === 1 && e.result.time != null) s.wins++;
+      s.bestTime = minOrNull(s.bestTime, e.result.time);
+      s.bestLap = minOrNull(s.bestLap, e.result.bestLap);
+    }
+  }
+  const cmp = (a: Standing, b: Standing): number => {
+    if (a.points !== b.points) return b.points - a.points;
+    for (let pos = 1; pos <= n; pos++) {
+      const ca = countPos(a, pos);
+      const cb = countPos(b, pos);
+      if (ca !== cb) return cb - ca;
+    }
+    return cmpTime(a.bestTime, b.bestTime);
+  };
+  table.sort((a, b) => cmp(a, b) || a.player.id - b.player.id);
+  table.forEach((s, i) => (s.position = i > 0 && cmp(table[i - 1], s) === 0 ? table[i - 1].position : i + 1));
+  return table;
+}
+
+/* ---------- gravação (localStorage) ---------- */
+
+const KEY = 'rc.competition';
+const GHOSTS_KEY = 'rc.competition.ghosts';
+
+export function saveCompetition(c: Competition): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(c));
+  } catch {
+    /* sem espaço: ignora */
+  }
+}
+
+export function loadCompetition(): Competition | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    const c = raw ? (JSON.parse(raw) as Competition) : null;
+    return c?.version === 1 ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCompetition(): void {
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(GHOSTS_KEY);
+}
+
+/**
+ * Fantasmas da competição: a última tentativa completa de cada piloto e a
+ * tentativa mais rápida de todas. Guardam-se à parte da competição (são
+ * grandes) e com menos casas decimais; se não couberem, ficam só em memória.
+ */
+export interface RaceGhosts {
+  /** última tentativa completa de cada piloto, por id */
+  latest: Record<number, GhostLap>;
+  best: GhostLap | null;
+}
+
+export function emptyGhosts(): RaceGhosts {
+  return { latest: {}, best: null };
+}
+
+export function loadRaceGhosts(): RaceGhosts {
+  try {
+    const raw = localStorage.getItem(GHOSTS_KEY);
+    return raw ? (JSON.parse(raw) as RaceGhosts) : emptyGhosts();
+  } catch {
+    return emptyGhosts();
+  }
+}
+
+export function saveRaceGhosts(g: RaceGhosts): void {
+  try {
+    localStorage.setItem(GHOSTS_KEY, JSON.stringify(g, (_k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
+  } catch {
+    /* sem espaço: os fantasmas ficam só nesta sessão */
+  }
+}
+
+/** junta a tentativa (completa) de um piloto aos fantasmas da competição */
+export function addRaceGhost(g: RaceGhosts, playerId: number, ghost: GhostLap): void {
+  g.latest[playerId] = ghost;
+  if (!g.best || ghost.time < g.best.time) g.best = ghost;
+}
+
+/** fantasmas a mostrar na tentativa do piloto `playerId`, conforme o modo escolhido */
+export function ghostsForRun(c: Competition, g: RaceGhosts, playerId: number): GhostLap[] {
+  if (c.config.ghosts === 'off') return [];
+  if (c.config.ghosts === 'best') return g.best ? [g.best] : [];
+  return Object.entries(g.latest)
+    .filter(([id]) => Number(id) !== playerId)
+    .map(([, ghost]) => ghost);
+}
+
+/* ---------- auxiliares ---------- */
+
+function ms(t: number | null): number | null {
+  return t == null ? null : Math.round(t * 1000);
+}
+
+/** compara tempos (null = DNF fica no fim) */
+function cmpTime(a: number | null, b: number | null): number {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  return (ms(a) ?? 0) - (ms(b) ?? 0);
+}
+
+function minOrNull(a: number | null, b: number | null): number | null {
+  if (a == null) return b;
+  if (b == null) return a;
+  return Math.min(a, b);
+}
+
+function countPos(s: Standing, pos: number): number {
+  return s.positions.filter((p) => p === pos).length;
+}
