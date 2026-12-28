@@ -6,13 +6,16 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 
 ## Estado atual (v0.1)
 
-- Contra-relógio com um carro, numa pista de exemplo em terra batida ("Quinta do Pó")
+- Contra-relógio com um carro, numa pista de exemplo em terra batida ("Quinta do Pó"):
+  reta longa para um gancho, chicane, duplo ápice, "S" rápido, curva de raio decrescente
 - Buggy 1/10 4WD com física própria:
   - pneus com Magic Formula de Pacejka simplificada e círculo de atrito combinado
   - transferência de carga longitudinal e lateral, filtrada como suspensão
   - tração 4WD repartida, travão, marcha-atrás tipo ESC, servo de direção com velocidade limitada
-  - colisões com as barreiras por impulsos (o carro roda ao bater)
-- Sistema de pisos (terra batida, terra solta, alcatifa, asfalto, relva), preparado para pistas mistas
+  - colisões com as barreiras por impulsos sequenciais em 8 pontos do chassis (o carro roda ao bater,
+    perde velocidade a raspar, não treme encostado e nunca sai da pista)
+- Sistema de pisos (terra batida, terra solta, alcatifa, asfalto, relva, corretores) com piso por roda:
+  zonas ao longo da volta ou só numa faixa lateral, e corretores automáticos no interior das curvas
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
@@ -38,7 +41,8 @@ npm run dev          # servidor local em http://localhost:5173
 npm run build        # build de produção em dist/
 npm run check-track  # valida a geometria da pista
 npm run sim-test     # testes de física sem gráficos
-npm run bot-lap      # piloto automático dá voltas (física + cronometragem)
+npm run bot-lap      # piloto automático (trajetória ideal + perfil de velocidade com travagens)
+npm run collision-test # colisões com as barreiras (impactos, raspões, fuzz)
 npm run slalom-test  # trocas rápidas de direção (estabilidade)
 ```
 
@@ -47,7 +51,8 @@ npm run slalom-test  # trocas rápidas de direção (estabilidade)
 ```
 src/
   physics/   car.ts (dinâmica do carro), surfaces.ts (pisos), collision.ts
-  track/     track.ts (geometria, consultas), tracks.ts (definições de pistas)
+  track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas),
+             racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
   render/    cena Three.js: pista, carro, pó, câmaras
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições
 scripts/     ferramentas de validação em Node

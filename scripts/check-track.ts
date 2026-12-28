@@ -14,6 +14,14 @@ const clearance = SAMPLE_TRACK.width + 1.5;
 let ok = true;
 
 console.log(`Pista "${SAMPLE_TRACK.name}": ${track.length.toFixed(1)} m, ${n} amostras`);
+{
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    x0 = Math.min(x0, track.px[i]); x1 = Math.max(x1, track.px[i]);
+    z0 = Math.min(z0, track.pz[i]); z1 = Math.max(z1, track.pz[i]);
+  }
+  console.log(`Área (com barreiras): ${(x1 - x0 + track.def.width).toFixed(1)} × ${(z1 - z0 + track.def.width).toFixed(1)} m`);
+}
 
 // raio de curvatura mínimo
 let minR = Infinity;
@@ -56,8 +64,60 @@ if (worst < clearance) {
   ok = false;
 }
 
+// lista de curvas (troços com raio < 12 m)
+const corners: { from: number; to: number; apex: number; minR: number; turn: number }[] = [];
+{
+  const kc = 1 / 12;
+  let i0 = 0;
+  while (i0 < n && Math.abs(track.curvature[i0]) >= kc) i0++;
+  for (let k = 0; k < n; k++) {
+    const i = (i0 + k) % n;
+    if (Math.abs(track.curvature[i]) < kc) continue;
+    const sign = Math.sign(track.curvature[i]);
+    let len = 0;
+    let turn = 0;
+    let apex = i;
+    while (len < n && Math.sign(track.curvature[(i + len) % n]) === sign && Math.abs(track.curvature[(i + len) % n]) >= kc) {
+      const j = (i + len) % n;
+      turn += track.curvature[j] * (track.length / n);
+      if (Math.abs(track.curvature[j]) > Math.abs(track.curvature[apex])) apex = j;
+      len++;
+    }
+    if (Math.abs(turn) > 0.25) corners.push({ from: i, to: (i + len) % n, apex, minR: 1 / Math.abs(track.curvature[apex]), turn });
+    k += len - 1;
+  }
+}
+console.log('Curvas:');
+corners.forEach((c, k) =>
+  console.log(
+    `  T${k + 1}: ${track.dist[c.from].toFixed(1)}–${track.dist[c.to].toFixed(1)} m, ${c.turn > 0 ? 'esquerda' : 'direita '} ${Math.abs((c.turn * 180) / Math.PI).toFixed(0).padStart(3)}°, raio mín ${c.minR.toFixed(2)} m`,
+  ),
+);
+console.log(`Corretores: ${track.kerbs.length} (${track.kerbs.map((k) => `${track.dist[k.from].toFixed(0)}–${track.dist[k.to].toFixed(0)} m ${k.side > 0 ? 'E' : 'D'}`).join(', ')})`);
+for (const z of SAMPLE_TRACK.zones ?? []) console.log(`Zona ${z.surface}: ${(z.from * track.length).toFixed(1)}–${(z.to * track.length).toFixed(1)} m`);
+
+// palanque: fora da pista, mas perto (vê-se tudo)
+if (SAMPLE_TRACK.driverStand) {
+  const [sx, sz] = SAMPLE_TRACK.driverStand;
+  const sq = track.query(sx, sz, -1, { index: 0, lateral: 0, distance: 0 });
+  let far = 0;
+  for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(track.px[i] - sx, track.pz[i] - sz));
+  console.log(`Palanque a ${(Math.abs(sq.lateral) - track.halfWidth).toFixed(1)} m da barreira; ponto mais distante a ${far.toFixed(1)} m`);
+  if (Math.abs(sq.lateral) < track.halfWidth + 1.5) {
+    console.log('  ✗ palanque demasiado perto da pista');
+    ok = false;
+  }
+}
+
 // mapa ASCII
 let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+const stand = SAMPLE_TRACK.driverStand;
+if (stand) {
+  minX = Math.min(minX, stand[0]);
+  maxX = Math.max(maxX, stand[0]);
+  minZ = Math.min(minZ, stand[1]);
+  maxZ = Math.max(maxZ, stand[1]);
+}
 for (let i = 0; i < n; i++) {
   minX = Math.min(minX, track.px[i]);
   maxX = Math.max(maxX, track.px[i]);
@@ -71,7 +131,20 @@ const grid = Array.from({ length: rows }, () => Array(cols).fill(' '));
 for (let i = 0; i < n; i++) {
   const c = Math.floor((track.px[i] - minX + 2) * scale);
   const r = Math.floor((track.pz[i] - minZ + 2) * scale * 0.5);
-  if (grid[r] && c >= 0 && c < cols) grid[r][c] = i < 10 ? 'S' : '#';
+  if (grid[r] && c >= 0 && c < cols) grid[r][c] = i < 10 ? 'S' : track.kerbSideAt(i) !== 0 ? 'k' : '#';
+}
+const cell = (x: number, z: number): [number, number] => [Math.floor((z - minZ + 2) * scale * 0.5), Math.floor((x - minX + 2) * scale)];
+corners.forEach((c, k) => {
+  // etiqueta no interior da curva
+  const side = Math.sign(track.curvature[c.apex]);
+  const off = track.halfWidth + 1.2;
+  const [r, col] = cell(track.px[c.apex] + track.leftX(c.apex) * off * side, track.pz[c.apex] + track.leftZ(c.apex) * off * side);
+  const label = String(k + 1);
+  for (let m = 0; m < label.length; m++) if (grid[r] && grid[r][col + m] === ' ') grid[r][col + m] = label[m];
+});
+if (SAMPLE_TRACK.driverStand) {
+  const [r, col] = cell(SAMPLE_TRACK.driverStand[0], SAMPLE_TRACK.driverStand[1]);
+  if (grid[r]) grid[r][col] = 'P';
 }
 console.log(grid.map((r) => r.join('')).join('\n'));
 console.log(ok ? '✓ pista válida' : '✗ pista com problemas');

@@ -15,11 +15,51 @@ export interface TrackDef {
   /** largura da pista em metros (de barreira a barreira) */
   width: number;
   defaultSurface: SurfaceId;
-  /** zonas de piso diferente, em fração da volta (0..1) */
-  zones?: { from: number; to: number; surface: SurfaceId }[];
+  /**
+   * Zonas de piso diferente, em fração da volta (0..1). Opcionalmente só numa
+   * faixa lateral (`latMin`..`latMax`, metros a partir do eixo, + = esquerda),
+   * para pistas com partes mistas lado a lado.
+   */
+  zones?: TrackZone[];
+  /**
+   * Corretores ("kerbs") no lado de dentro das curvas. 'auto' coloca-os onde
+   * o raio do eixo for menor do que `KERB_AUTO_RADIUS`; também se podem dar
+   * à mão, em fração da volta, com o lado (1 = esquerda, -1 = direita).
+   */
+  kerbs?: 'auto' | { from: number; to: number; side: 1 | -1 }[];
   /** onde fica o palanque dos pilotos (para a câmara "palanque") */
   driverStand?: [number, number];
 }
+
+export interface TrackZone {
+  from: number;
+  to: number;
+  surface: SurfaceId;
+  latMin?: number;
+  latMax?: number;
+}
+
+/** troço de corretor, em índices de amostra (to exclusivo, pode dar a volta) */
+export interface KerbSpan {
+  from: number;
+  to: number;
+  /** 1 = lado esquerdo do sentido de corrida, -1 = direito */
+  side: 1 | -1;
+}
+
+export interface LateralZone {
+  /** índices de amostra (to exclusivo, pode dar a volta) */
+  from: number;
+  to: number;
+  latMin: number;
+  latMax: number;
+  surface: Surface;
+}
+
+/** largura dos corretores (m), medida da barreira para dentro */
+export const KERB_WIDTH = 0.32;
+/** raio (m) abaixo do qual a geração automática põe corretor no interior */
+export const KERB_AUTO_RADIUS = 6.5;
 
 export interface TrackQuery {
   index: number;
@@ -43,7 +83,16 @@ export class Track {
   readonly dist: Float64Array;
   readonly count: number;
   readonly length: number;
+  /** curvatura com sinal (1/m), positiva = curva à esquerda */
+  readonly curvature: Float64Array;
+  /** corretores, para física e para o renderer */
+  readonly kerbs: KerbSpan[];
   private readonly surfaceIdx: Surface[];
+  /** lado do corretor por amostra: 0 = nenhum, 1 = esquerda, -1 = direita */
+  private readonly kerbSide: Int8Array;
+  /** zonas com faixa lateral, em índices de amostra (tratadas por ponto em surfaceAtPoint; o renderer desenha-as) */
+  readonly lateralZones: LateralZone[] = [];
+  private readonly sq: TrackQuery = { index: 0, lateral: 0, distance: 0 };
 
   constructor(def: TrackDef) {
     this.def = def;
@@ -89,20 +138,116 @@ export class Track {
       this.tz[i] = dz / l;
     }
 
-    // 3) piso por amostra
+    // 3) curvatura com sinal (ângulo entre tangentes a ±1 m / 2 m)
+    this.curvature = new Float64Array(n);
+    const w = Math.max(1, Math.round(1 / step));
+    for (let i = 0; i < n; i++) {
+      const a = (i - w + n) % n;
+      const b = (i + w) % n;
+      const cross = this.tx[a] * this.tz[b] - this.tz[a] * this.tx[b];
+      const dot = this.tx[a] * this.tx[b] + this.tz[a] * this.tz[b];
+      // esquerda = (tz, -tx): rodar para a esquerda faz cross < 0
+      this.curvature[i] = -Math.atan2(cross, dot) / (2 * w * step);
+    }
+
+    // 4) piso por amostra (zonas sem faixa lateral)
     const def0 = SURFACES[def.defaultSurface];
     this.surfaceIdx = new Array(n).fill(def0);
     for (const z of def.zones ?? []) {
+      if (z.latMin != null || z.latMax != null) {
+        this.lateralZones.push({
+          from: Math.floor(z.from * n),
+          to: Math.floor(z.to * n),
+          latMin: z.latMin ?? -Infinity,
+          latMax: z.latMax ?? Infinity,
+          surface: SURFACES[z.surface],
+        });
+        continue;
+      }
       for (let i = 0; i < n; i++) {
         const f = i / n;
         const inside = z.from <= z.to ? f >= z.from && f < z.to : f >= z.from || f < z.to;
         if (inside) this.surfaceIdx[i] = SURFACES[z.surface];
       }
     }
+
+    // 5) corretores
+    this.kerbs = def.kerbs === 'auto' ? this.autoKerbs() : (def.kerbs ?? []).map((k) => ({ from: Math.floor(k.from * n), to: Math.floor(k.to * n), side: k.side }));
+    this.kerbSide = new Int8Array(n);
+    for (const k of this.kerbs) {
+      for (let i = k.from; i !== k.to; i = (i + 1) % n) this.kerbSide[i] = k.side;
+    }
   }
 
+  /** piso da faixa central na amostra `index` (ignora corretores e zonas laterais) */
   surfaceAt(index: number): Surface {
     return this.surfaceIdx[((index % this.count) + this.count) % this.count];
+  }
+
+  /**
+   * Piso num ponto qualquer do mundo (ex.: debaixo de uma roda). Considera
+   * zonas laterais e corretores. `hint` como em `query`; devolve também a
+   * consulta feita em `out`, se for dada, para reaproveitar.
+   */
+  surfaceAtPoint(x: number, z: number, hint: number, out: TrackQuery = this.sq): Surface {
+    const q = this.query(x, z, hint, out);
+    return this.surfaceAtLateral(q.index, q.lateral);
+  }
+
+  /** piso na amostra `index`, a `lateral` metros do eixo (+ = esquerda) */
+  surfaceAtLateral(index: number, lateral: number): Surface {
+    const n = this.count;
+    const i = ((index % n) + n) % n;
+    const side = this.kerbSide[i];
+    if (side !== 0 && lateral * side > this.halfWidth - KERB_WIDTH) return SURFACES.kerb;
+    for (let k = this.lateralZones.length - 1; k >= 0; k--) {
+      const z = this.lateralZones[k];
+      const inside = z.from <= z.to ? i >= z.from && i < z.to : i >= z.from || i < z.to;
+      if (inside && lateral >= z.latMin && lateral <= z.latMax) return z.surface;
+    }
+    return this.surfaceIdx[i];
+  }
+
+  /** lado do corretor na amostra (0 = sem corretor) */
+  kerbSideAt(index: number): -1 | 0 | 1 {
+    return this.kerbSide[((index % this.count) + this.count) % this.count] as -1 | 0 | 1;
+  }
+
+  /** corretores no interior das curvas apertadas, com um pouco de folga antes e depois */
+  private autoKerbs(): KerbSpan[] {
+    const n = this.count;
+    const step = this.length / n;
+    const kMin = 1 / KERB_AUTO_RADIUS;
+    const side = new Int8Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = this.curvature[i];
+      if (Math.abs(k) >= kMin) side[i] = k > 0 ? 1 : -1;
+    }
+    // estender 0,6 m para cada lado
+    const ext = Math.round(0.6 / step);
+    const grown = new Int8Array(side);
+    for (let i = 0; i < n; i++) {
+      if (side[i] === 0) continue;
+      for (let d = -ext; d <= ext; d++) {
+        const j = (i + d + n) % n;
+        if (grown[j] === 0) grown[j] = side[i];
+      }
+    }
+    // agrupar em troços
+    const spans: KerbSpan[] = [];
+    let s0 = 0;
+    while (s0 < n && grown[s0] !== 0) s0++; // começar fora de um corretor
+    if (s0 === n) return [];
+    for (let k = 0; k < n; k++) {
+      const i = (s0 + k) % n;
+      if (grown[i] === 0) continue;
+      const sd = grown[i] as 1 | -1;
+      let len = 0;
+      while (len < n && grown[(i + len) % n] === sd) len++;
+      if (len * step >= 1) spans.push({ from: i, to: (i + len) % n, side: sd });
+      k += len - 1;
+    }
+    return spans;
   }
 
   /** vetor "esquerda" da pista na amostra i (perpendicular à tangente) */

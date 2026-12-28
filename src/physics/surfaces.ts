@@ -21,7 +21,7 @@ export interface Surface {
   dustColor: string;
 }
 
-export type SurfaceId = 'clay' | 'looseDirt' | 'carpet' | 'asphalt' | 'grass';
+export type SurfaceId = 'clay' | 'looseDirt' | 'carpet' | 'asphalt' | 'grass' | 'kerb';
 
 export const SURFACES: Record<SurfaceId, Surface> = {
   clay: {
@@ -78,5 +78,17 @@ export const SURFACES: Record<SurfaceId, Surface> = {
     dust: 0.2,
     color: '#4f7a3a',
     dustColor: '#6f8f4f',
+  },
+  /** corretor de plástico com relevo, no interior das curvas: menos grip e trepida */
+  kerb: {
+    id: 'kerb',
+    name: 'Corretor',
+    grip: 0.95,
+    stiffness: 1.1,
+    slideRatio: 0.72,
+    rolling: 0.06,
+    dust: 0.1,
+    color: '#c8352e',
+    dustColor: '#b89a80',
   },
 };

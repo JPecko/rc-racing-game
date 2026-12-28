@@ -12,7 +12,8 @@
     "check-track": "tsx scripts/check-track.ts",
     "sim-test": "tsx scripts/sim-test.ts",
     "bot-lap": "tsx scripts/bot-lap.ts",
-    "slalom-test": "tsx scripts/slalom-test.ts"
+    "slalom-test": "tsx scripts/slalom-test.ts",
+    "collision-test": "tsx scripts/collision-test.ts"
   },
   "repository": {
     "type": "git",
