@@ -20,6 +20,15 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
+- Quatro pistas com formatos e pisos diferentes:
+  - Quinta do Pó (terra batida e terra solta): o retângulo clássico de clube, ~47 × 34 m
+  - Circuito do Pavilhão (asfalto e alcatifa): em L, ~61 × 49 m; retas compridas a acabar em ganchos,
+    "bus stop" e "S" em alcatifa no braço curto; palanque e boxes no cotovelo do L
+  - Lameiro do Moinho (relva): em forma de rim, ~79 × 46 m; reta da meta de ~60 m, curvas largas e um
+    só gancho, à esquerda, no entalhe do lado de baixo
+  - Grand Slam (todos os pisos), descrita abaixo
+- Traçados desenhados como dados: pontos de uma spline, ou um polígono de cantos arredondados (vértice
+  e raio da curva, `cantos` em `src/track/defs/shapes.ts`)
 - Grand Slam: pista grande (~394 m, mais do dobro da Quinta do Pó) com todos os pisos por secções e um
   cruzamento em dois níveis (figura de 8): a volta passa por cima de si própria numa ponte com rampas
   (declive máx ~12%) e, do outro lado, por baixo dela num túnel. Perfil de altura nos dados da pista
@@ -59,14 +68,14 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 npm install
 npm run dev          # servidor local em http://localhost:5173
 npm run build        # build de produção em dist/
-npm run check-track  # valida a geometria da pista
+npm run check-track  # valida a geometria das pistas e desenha o mapa (--track=<id> para uma só)
 npm run sim-test     # testes de física sem gráficos
 npm run bot-lap      # piloto automático (trajetória ideal + perfil de velocidade com travagens)
 npm run collision-test # colisões com as barreiras (impactos, raspões, fuzz)
 npm run slalom-test  # trocas rápidas de direção (estabilidade)
 npm run brake-test   # travagem, trail braking e ESC
 npm run handling-test # travar a curvar, curvas lentas/rápidas, slalom
-npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
+npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails (--track=<id>, --lat=<m/s²>)
 npm run barrier-touch-test # toques leves só abanam; embates fortes fazem rodar
 npm run surface-test # pisos: aderência, travagem e velocidade em cada um (ordem e valores)
 npm run crossing-test # ponte e túnel: o carro fica no seu nível, rampas, reposição, câmara no túnel
@@ -77,7 +86,7 @@ npm run crossing-test # ponte e túnel: o carro fica no seu nível, rampas, repo
 ```
 src/
   physics/   car.ts (dinâmica do carro), surfaces.ts (pisos), collision.ts
-  track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas),
+  track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas), defs/ (uma pista por ficheiro, shapes.ts),
              racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
   render/    cena Three.js: pista, carro, pó, câmaras; bridge.ts (ponte e túnel); assets.ts (carregamento de glTF),
              vegetation.ts (árvores e pedras digitalizadas),
