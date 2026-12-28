@@ -13,6 +13,8 @@ import {
   heatClassification,
   heatComplete,
   heatCourseId,
+  heatTrack,
+  singleTrack,
   heatReversed,
   isFinished,
   migrateGhosts,
@@ -196,6 +198,29 @@ check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
   // formato antigo dos fantasmas gravados
   const m = migrateGhosts({ latest: { 0: ghost('Ana', 61), 1: ghost('Bruno', 59) }, best: ghost('Bruno', 59) });
   check('migração dos fantasmas antigos', m.latest['0@t']?.time === 61 && m.latest['1@t']?.time === 59 && m.best['t']?.time === 59);
+}
+
+// pista por manga
+{
+  const base = { trackId: 'a', trackName: 'A', players: players.slice(0, 2), laps: 1, ghosts: 'all' as const };
+  const t = createCompetition({ ...base, heats: 4, heatTracks: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] });
+  check('pista: uma por manga, as que faltam seguem a anterior', t.config.heatTracks?.map((x) => x.id).join() === 'a,b,b,b');
+  check('pista: percurso da manga', heatTrack(t, 1).name === 'B' && heatCourseId(t, 1) === 'b' && heatCourseId(t, 0) === 'a');
+  check('pista: várias pistas', !singleTrack(t) && singleTrack(createCompetition({ ...base, heats: 2 })));
+  const tr = createCompetition({ ...base, heats: 2, heatTracks: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], reversed: [false, true] });
+  check('pista: pista e sentido juntos', heatCourseId(tr, 1) === 'b~inv');
+  const old = make(2);
+  delete old.config.heatTracks;
+  check('pista: competição antiga (sem campo) corre toda na mesma pista', heatTrack(old, 1).id === 't' && singleTrack(old));
+
+  // fantasmas: só da pista da manga
+  const gs = emptyGhosts();
+  addRaceGhost(gs, 1, { ...ghost('Bruno', 58), trackId: 'a' });
+  recordRun(tr, run(60));
+  recordRun(tr, run(58));
+  check('pista: manga noutra pista sem fantasmas da anterior', ghostsForRun(tr, gs, 0).length === 0);
+  addRaceGhost(gs, 1, { ...ghost('Bruno', 40), trackId: 'b~inv' });
+  check('pista: fantasma da mesma pista e sentido', ghostsForRun(tr, gs, 0).map((x) => x.time).join() === '40');
 }
 
 if (failures) {

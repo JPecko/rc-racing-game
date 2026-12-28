@@ -9,10 +9,11 @@ import {
   type CompetitionConfig,
   type GhostMode,
   type StartOrder,
+  heatTrack,
 } from '../game/competition';
 import { esc, safeColor } from './html';
 
-/** pista que se pode escolher na competição (por agora só há uma) */
+/** pista que se pode escolher na competição */
 export interface TrackOption {
   id: string;
   name: string;
@@ -20,7 +21,10 @@ export interface TrackOption {
 
 /** o que o ecrã de configuração edita; guarda-se para a próxima competição */
 export interface SetupState {
+  /** pista da 1.ª manga (igual a `tracks[0]`) */
   trackId: string;
+  /** pista de cada manga; sempre MAX_HEATS entradas */
+  tracks: string[];
   /** quantos pilotos entram */
   count: number;
   /** sempre MAX_PLAYERS entradas: quem baixa de 4 para 2 pilotos e volta a 4 não perde os nomes */
@@ -48,6 +52,7 @@ const defaultName = (i: number) => `Piloto ${i + 1}`;
 export function defaultSetup(trackId: string): SetupState {
   return {
     trackId,
+    tracks: Array.from({ length: MAX_HEATS }, () => trackId),
     count: 2,
     players: Array.from({ length: MAX_PLAYERS }, (_, i) => ({ name: defaultName(i), color: PLAYER_COLORS[i % PLAYER_COLORS.length] })),
     laps: 3,
@@ -70,8 +75,17 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
       color: r?.color && safeColor(r.color) === r.color ? r.color : p.color,
     };
   });
+  const known = (id: unknown): id is string => typeof id === 'string' && tracks.some((t) => t.id === id);
+  const trackId = known(raw.trackId) ? raw.trackId : d.trackId;
+  // configurações gravadas antes da pista por manga: todas na pista que havia
+  const heatTracks: string[] = [];
+  for (let h = 0; h < MAX_HEATS; h++) {
+    const t = raw.tracks?.[h];
+    heatTracks.push(known(t) ? t : h === 0 || !raw.tracks ? trackId : heatTracks[h - 1]);
+  }
   return {
-    trackId: tracks.some((t) => t.id === raw.trackId) ? (raw.trackId as string) : d.trackId,
+    trackId: heatTracks[0],
+    tracks: heatTracks,
     count: clamp(raw.count, 1, MAX_PLAYERS, d.count),
     players,
     laps: clamp(raw.laps, 1, MAX_LAPS, d.laps),
@@ -106,6 +120,8 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
   return normalize(
     {
       trackId: c.config.trackId,
+      // mangas a mais na configuração gravada ficam com a pista da última manga da competição
+      tracks: Array.from({ length: MAX_HEATS }, (_, h) => heatTrack(c, Math.min(h, c.config.heats - 1)).id),
       count: c.config.players.length,
       players,
       laps: c.config.laps,
@@ -121,10 +137,12 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
 }
 
 export function configFromSetup(s: SetupState, tracks: TrackOption[]): CompetitionConfig {
-  const track = tracks.find((t) => t.id === s.trackId) ?? tracks[0];
+  const byId = (id: string) => tracks.find((t) => t.id === id) ?? tracks[0];
+  const heatTracks = s.tracks.slice(0, s.heats).map((id) => ({ id: byId(id).id, name: byId(id).name }));
   return {
-    trackId: track.id,
-    trackName: track.name,
+    trackId: heatTracks[0].id,
+    trackName: heatTracks[0].name,
+    heatTracks,
     players: s.players.slice(0, s.count).map((p, id) => ({ id, name: p.name.trim() || defaultName(id), color: p.color })),
     laps: s.laps,
     heats: s.heats,
@@ -156,6 +174,7 @@ export function renderSetup(
   tracks: TrackOption[],
   on: { start: (s: SetupState) => void; back: () => void },
 ): void {
+  const trackOptions = tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
   root.innerHTML = `
     <form class="setup" novalidate>
       <header class="screen-head">
@@ -163,7 +182,7 @@ export function renderSetup(
         <h2>Competição</h2>
       </header>
       <div class="setup-grid">
-        <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+        <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>
         <label>Fantasmas <select name="ghosts">${(Object.keys(GHOST_MODE_LABELS) as GhostMode[])
           .map((g) => `<option value="${g}">${esc(GHOST_MODE_LABELS[g])}</option>`)
           .join('')}</select></label>
@@ -174,11 +193,8 @@ export function renderSetup(
           .join('')}</select></label>
         <label class="check"><input type="checkbox" name="drawFirst" /> Sortear a 1.ª manga</label>
       </div>
-      <div class="directions">
-        <span>Sentido por manga</span>
-        <span class="dir-chips" role="group" aria-label="Sentido de cada manga"></span>
-        <small class="muted">→ normal · ← invertido</small>
-      </div>
+      <div class="heats-head"><span>Mangas</span><small class="muted">pista e sentido de cada manga · → normal · ← invertido</small></div>
+      <div class="heat-rows" role="group" aria-label="Pista e sentido de cada manga"></div>
       <div class="players-head"><span>Pilotos</span>${stepper('count', state.count, 'Número de pilotos')}</div>
       <div class="players"></div>
       <p class="sub summary"></p>
@@ -193,8 +209,13 @@ export function renderSetup(
   const ghostSel = form.elements.namedItem('ghosts') as HTMLSelectElement;
   const playersEl = form.querySelector('.players') as HTMLElement;
   const summary = form.querySelector('.summary') as HTMLElement;
-  const dirChips = form.querySelector('.dir-chips') as HTMLElement;
-  trackSel.value = state.trackId;
+  const heatRows = form.querySelector('.heat-rows') as HTMLElement;
+  // seletor de cima: a pista de todas as mangas, ou "Várias pistas" se forem diferentes
+  const syncTrackSel = () => {
+    const used = state.tracks.slice(0, state.heats);
+    trackSel.value = used.every((id) => id === used[0]) ? used[0] : '';
+  };
+  syncTrackSel();
   trackSel.disabled = tracks.length < 2;
   ghostSel.value = state.ghosts;
   const orderSel = form.elements.namedItem('startOrder') as HTMLSelectElement;
@@ -217,7 +238,8 @@ export function renderSetup(
       ` · pontos por manga ${pointsScale(n)} (desistência 0)` +
       (state.reversed.slice(0, state.heats).some(Boolean)
         ? ` · ${state.reversed.slice(0, state.heats).filter(Boolean).length} invertida(s)`
-        : '');
+        : '') +
+      (new Set(state.tracks.slice(0, state.heats)).size > 1 ? ` · ${new Set(state.tracks.slice(0, state.heats)).size} pistas` : '');
     for (const s of form.querySelectorAll<HTMLElement>('.stepper')) {
       const k = s.dataset.k as 'laps' | 'heats' | 'count';
       const [lo, hi] = limits[k];
@@ -227,15 +249,21 @@ export function renderSetup(
     }
   };
 
-  // uma ficha por manga: clicar troca o sentido dessa manga
-  const renderDirections = () => {
-    dirChips.innerHTML = state.reversed
+  // uma linha por manga: pista (seletor) e sentido (clicar na ficha troca-o)
+  const renderHeats = () => {
+    heatRows.classList.toggle('two-cols', state.heats > 5);
+    heatRows.innerHTML = state.reversed
       .slice(0, state.heats)
       .map(
-        (rev, h) =>
-          `<button type="button" class="dir-chip${rev ? ' rev' : ''}" data-h="${h}" aria-pressed="${rev}" title="Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'} (clica para trocar)">${h + 1} ${rev ? '←' : '→'}</button>`,
+        (rev, h) => `<div class="heat-row">
+          <span class="num">${h + 1}</span>
+          <select data-heat="${h}" aria-label="Pista da manga ${h + 1}"${tracks.length < 2 ? ' disabled' : ''}>${trackOptions}</select>
+          <button type="button" class="dir-chip${rev ? ' rev' : ''}" data-h="${h}" aria-pressed="${rev}" title="Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'} (clica para trocar)">${rev ? '← invertido' : '→ normal'}</button>
+        </div>`,
       )
       .join('');
+    for (const sel of heatRows.querySelectorAll<HTMLSelectElement>('select')) sel.value = state.tracks[Number(sel.dataset.heat)];
+    syncTrackSel();
   };
 
   const renderPlayers = () => {
@@ -264,16 +292,19 @@ export function renderSetup(
     if (btn.dataset.h != null) {
       const h = Number(btn.dataset.h);
       state.reversed[h] = !state.reversed[h];
-      renderDirections();
+      renderHeats();
       return updateSummary();
     }
     const step = btn.closest<HTMLElement>('.stepper');
     if (!step || !btn.dataset.d) return;
     const k = step.dataset.k as 'laps' | 'heats' | 'count';
     const [lo, hi] = limits[k];
+    const before = state[k];
     state[k] = Math.max(lo, Math.min(hi, state[k] + Number(btn.dataset.d)));
+    // manga nova: na pista da anterior
+    if (k === 'heats' && state.heats > before) state.tracks[state.heats - 1] = state.tracks[state.heats - 2];
     if (k === 'count') renderPlayers();
-    if (k === 'heats') renderDirections();
+    if (k === 'heats') renderHeats();
     updateSummary();
   });
 
@@ -285,8 +316,18 @@ export function renderSetup(
       else p.name = t.value;
     }
   });
-  form.addEventListener('change', () => {
-    state.trackId = trackSel.value;
+  form.addEventListener('change', (e) => {
+    const t = e.target as HTMLElement;
+    if (t === trackSel && trackSel.value) {
+      state.tracks.fill(trackSel.value);
+      renderHeats();
+    } else if (t instanceof HTMLSelectElement && t.dataset.heat != null) {
+      const h = Number(t.dataset.heat);
+      state.tracks[h] = t.value;
+      syncTrackSel();
+    }
+    state.trackId = state.tracks[0];
+    updateSummary();
     state.ghosts = ghostSel.value as GhostMode;
     state.startOrder = orderSel.value as StartOrder;
     if (!drawBox.disabled) state.drawFirst = drawBox.checked;
@@ -311,6 +352,6 @@ export function renderSetup(
   });
 
   renderPlayers();
-  renderDirections();
+  renderHeats();
   updateSummary();
 }

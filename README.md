@@ -37,8 +37,9 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
   dentro do túnel
 - Pista nos dois sentidos: no sentido invertido a meta fica no mesmo sítio e a volta faz-se ao contrário
   (contra-relógio com melhor volta e fantasma próprios; na competição escolhe-se o sentido de cada manga)
-- Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhe-se a pista, 1–8 pilotos com nome e cor,
-  voltas por manga (1–20), número de mangas (1–10) e o sentido de cada manga. Em cada manga cada piloto corre sozinho, com partida parada
+- Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhem-se 1–8 pilotos com nome e cor,
+  voltas por manga (1–20), número de mangas (1–10) e a pista e o sentido de cada manga (uma competição pode
+  passar por várias pistas; os fantasmas só servem na mesma pista e no mesmo sentido). Em cada manga cada piloto corre sozinho, com partida parada
   e contagem 3-2-1, e conta o tempo total das voltas. Pontos ao estilo RC (o 1.º recebe tantos pontos quantos os
   pilotos, cada lugar abaixo menos um, desistência 0). Ordem de saída a partir da 2.ª manga pela
   classificação geral: líder primeiro (por omissão), líder em último, sempre a mesma, ou sorteio em
@@ -107,7 +108,7 @@ Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, 
 
 ## Próximos passos
 
-- Corrida com oponentes (IA) e várias pistas à escolha na competição
+- Corrida com oponentes (IA)
 - Editor de pistas com zonas de pisos diferentes
 - Saltos (o relevo já existe: rampas e ponte)
 - Som do motor

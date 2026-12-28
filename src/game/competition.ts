@@ -62,9 +62,18 @@ export interface Player {
   color: string;
 }
 
+/** pista de uma manga (o nome vai junto, para os ecrãs não dependerem do registo de pistas) */
+export interface HeatTrack {
+  id: string;
+  name: string;
+}
+
 export interface CompetitionConfig {
+  /** pista da 1.ª manga (e de todas, nas competições gravadas antes de haver pista por manga) */
   trackId: string;
   trackName: string;
+  /** pista de cada manga; em falta = `trackId` */
+  heatTracks?: HeatTrack[];
   players: Player[];
   /** voltas por manga */
   laps: number;
@@ -141,6 +150,15 @@ export function createCompetition(config: CompetitionConfig, rng: Rng = Math.ran
     heats: clampInt(config.heats, 1, MAX_HEATS),
   };
   cfg.reversed = Array.from({ length: cfg.heats }, (_, h) => config.reversed?.[h] === true);
+  // manga sem pista: fica com a da manga anterior (a 1.ª, com `trackId`)
+  const heatTracks: HeatTrack[] = [];
+  for (let h = 0; h < cfg.heats; h++) {
+    const t = config.heatTracks?.[h];
+    heatTracks.push(t?.id ? { id: t.id, name: t.name || t.id } : (heatTracks[h - 1] ?? { id: config.trackId, name: config.trackName }));
+  }
+  cfg.heatTracks = heatTracks;
+  cfg.trackId = heatTracks[0].id;
+  cfg.trackName = heatTracks[0].name;
   cfg.startOrder = config.startOrder && config.startOrder in START_ORDER_LABELS ? config.startOrder : 'leaderLast';
   cfg.drawFirst = cfg.startOrder === 'random' || config.drawFirst === true;
   const ids = players.map((p) => p.id);
@@ -160,9 +178,21 @@ export function heatReversed(c: Competition, heat: number): boolean {
   return c.config.reversed?.[heat] === true;
 }
 
-/** percurso (pista + sentido) da manga: os fantasmas só servem no mesmo sentido */
+/** pista da manga `heat` */
+export function heatTrack(c: Competition, heat: number): HeatTrack {
+  return c.config.heatTracks?.[heat] ?? { id: c.config.trackId, name: c.config.trackName };
+}
+
+/** a competição corre-se toda na mesma pista? */
+export function singleTrack(c: Competition): boolean {
+  const first = heatTrack(c, 0).id;
+  for (let h = 1; h < c.config.heats; h++) if (heatTrack(c, h).id !== first) return false;
+  return true;
+}
+
+/** percurso (pista + sentido) da manga: os fantasmas só servem na mesma pista e no mesmo sentido */
 export function heatCourseId(c: Competition, heat: number): string {
-  return courseId(c.config.trackId, heatReversed(c, heat));
+  return courseId(heatTrack(c, heat).id, heatReversed(c, heat));
 }
 
 export function isFinished(c: Competition): boolean {

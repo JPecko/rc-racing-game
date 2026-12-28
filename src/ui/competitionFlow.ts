@@ -6,6 +6,7 @@ import {
   emptyGhosts,
   ghostsForRun,
   heatReversed,
+  heatTrack,
   isFinished,
   loadCompetition,
   loadRaceGhosts,
@@ -93,7 +94,7 @@ export class CompetitionFlow {
     const c = this.comp;
     if (!c) return '';
     if (isFinished(c)) return 'Competição terminada';
-    return `Manga ${c.heat + 1}/${c.config.heats} · a seguir: ${currentPlayer(c)?.name ?? ''}`;
+    return `Manga ${c.heat + 1}/${c.config.heats} · ${heatTrack(c, c.heat).name} · a seguir: ${currentPlayer(c)?.name ?? ''}`;
   }
 
   /** "Continuar competição" no menu */
@@ -237,7 +238,7 @@ export class CompetitionFlow {
     if (!c || !p) return;
     if (!game) return this.handover('O cenário ainda está a carregar… tenta daqui a pouco.');
     // a competição pode ser noutra pista que não a carregada
-    const def = trackById(c.config.trackId);
+    const def = trackById(heatTrack(c, c.heat).id);
     if (def && game.trackId !== def.id) game.loadTrack(def);
     const token = ++this.runToken;
     this.hide();

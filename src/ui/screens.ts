@@ -5,7 +5,9 @@ import {
   heatClassification,
   heatComplete,
   heatReversed,
+  heatTrack,
   isFinished,
+  singleTrack,
   standings,
   type Competition,
   type Player,
@@ -65,12 +67,13 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
         : 'Ainda sem fantasmas';
   return `
     <header class="screen-head">
-      <p class="eyebrow">${heatLabel(c, heat)} · ${lapsLabel(c.config.laps)} · ${esc(c.config.trackName)}</p>
+      <p class="eyebrow">${heatLabel(c, heat)} · ${lapsLabel(c.config.laps)} · ${esc(heatTrack(c, heat).name)}</p>
     </header>
     <div class="turn" style="--c:${safeColor(p.color)}">
       ${swatch(p.color, 'big')}
       <div><small>Vez de</small><strong>${esc(p.name)}</strong></div>
     </div>
+    ${heat > 0 && c.turn === 0 && heatTrack(c, heat).id !== heatTrack(c, heat - 1).id ? `<p class="dir-warn">Pista nova nesta manga: ${esc(heatTrack(c, heat).name)}</p>` : ''}
     ${heatReversed(c, heat) ? '<p class="dir-warn">← Sentido invertido: a volta faz-se ao contrário, com a meta no mesmo sítio</p>' : ''}
     <p class="target">${
       leader
@@ -168,7 +171,7 @@ export function resultHtml(c: Competition, heat: number, player: Player, result:
       : `Próximo piloto · ${esc(next?.name ?? '')}`;
   return `
     <header class="screen-head">
-      <p class="eyebrow">${heatLabel(c, heat)} · ${esc(c.config.trackName)}</p>
+      <p class="eyebrow">${heatLabel(c, heat)} · ${esc(heatTrack(c, heat).name)}</p>
     </header>
     <div class="attempt${complete ? ' compact' : ''}" style="--c:${safeColor(player.color)}">
       <div class="who">${swatch(player.color, 'big')}<strong>${esc(player.name)}</strong></div>
@@ -204,7 +207,7 @@ export function finalHtml(c: Competition): string {
     .join('');
   return `
     <header class="screen-head">
-      <p class="eyebrow">${esc(c.config.trackName)} · ${c.config.heats} ${c.config.heats === 1 ? 'manga' : 'mangas'} de ${lapsLabel(c.config.laps)}</p>
+      <p class="eyebrow">${singleTrack(c) ? esc(c.config.trackName) : `${new Set(c.config.heatTracks?.map((t) => t.id)).size} pistas`} · ${c.config.heats} ${c.config.heats === 1 ? 'manga' : 'mangas'} de ${lapsLabel(c.config.laps)}</p>
       <h2>Classificação final</h2>
     </header>
     <div class="podium">${podium}</div>

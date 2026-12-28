@@ -243,6 +243,7 @@ async function init(): Promise<void> {
     const s = loadSetup(TRACKS);
     // &track=<id>: noutra pista
     s.trackId = taTrack().id;
+    s.tracks.fill(s.trackId);
     s.count = 1;
     s.players[0] = { name: settings.name, color: settings.color };
     s.laps = Number(race) || 3;
