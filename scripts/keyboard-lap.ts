@@ -11,7 +11,8 @@
  *  - levantar: nunca trava, só levanta o pé
  *  - rails:    acelerador sempre a fundo; as barreiras é que abrandam e viram o carro
  *
- * Objetivo: travar tem de ser claramente mais rápido do que usar os rails.
+ * Objetivo: travar tem de ser claramente mais rápido do que usar os rails
+ * (> 1 s na mediana das voltas; a melhor volta é instável, ver `median`).
  */
 import { BUGGY_1_10, Car, type CarInput, type CarParams } from '../src/physics/car';
 import { applySlope } from '../src/physics/slope';
@@ -26,6 +27,12 @@ export type Strategy = 'travar' | 'levantar' | 'rails';
 
 export interface KeyboardLapResult {
   best: number;
+  /**
+   * mediana das voltas válidas: o critério do teste. A melhor volta é instável
+   * (a simulação é caótica: uma diferença de 1e-9 na massa, ou de arredondamento
+   * entre máquinas, chega para "levantar" ter uma volta de sorte)
+   */
+  median: number;
   laps: number;
   hits: number; // impactos > 1 m/s por volta
   hardHits: number; // impactos > 4 m/s por volta
@@ -60,6 +67,7 @@ export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, 
   let steerKey = 0;
   let laps = 0;
   let best = Infinity;
+  const times: number[] = [];
   let hits = 0;
   let hardHits = 0;
   let resets = 0;
@@ -135,12 +143,18 @@ export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, 
     for (const e of ev) {
       if (e.type === 'lap') {
         laps++;
-        if (e.valid) best = Math.min(best, e.time);
+        if (e.valid) {
+          best = Math.min(best, e.time);
+          times.push(e.time);
+        }
       }
     }
   }
   const per = Math.max(1, laps);
-  return { best, laps, hits: hits / per, hardHits: hardHits / per, resets };
+  times.sort((a, b) => a - b);
+  const m = times.length;
+  const median = m === 0 ? Infinity : m % 2 ? times[(m - 1) / 2] : (times[m / 2 - 1] + times[m / 2]) / 2;
+  return { best, median, laps, hits: hits / per, hardHits: hardHits / per, resets };
 }
 
 const isMain = process.argv[1]?.includes('keyboard-lap');
@@ -151,18 +165,18 @@ if (isMain) {
   const res = (['travar', 'levantar', 'rails'] as const).map((s) => {
     const r = keyboardLap(s, params, lat);
     console.log(
-      `  ${s.padEnd(9)} melhor volta ${formatTime(r.best)}  (${r.laps} voltas, ${r.hits.toFixed(1)} toques/volta, ${r.hardHits.toFixed(1)} fortes, ${r.resets} vezes preso)`,
+      `  ${s.padEnd(9)} mediana ${formatTime(r.median)}  melhor ${formatTime(r.best)}  (${r.laps} voltas, ${r.hits.toFixed(1)} toques/volta, ${r.hardHits.toFixed(1)} fortes, ${r.resets} vezes preso)`,
     );
     return r;
   });
   const [brake, lift, rails] = res;
-  const gainRails = rails.best - brake.best;
-  const gainLift = lift.best - brake.best;
+  const gainRails = rails.median - brake.median;
+  const gainLift = lift.median - brake.median;
   console.log(
     `  travar ganha ${isFinite(gainLift) ? gainLift.toFixed(2) + ' s' : 'muito'} a quem nunca trava e ${isFinite(gainRails) ? gainRails.toFixed(2) + ' s' : 'muito'} a quem usa os rails`,
   );
   if (!(gainLift > 1.0) || !(gainRails > 1.0)) {
-    console.log('  ✗ bater nas barreiras compensa (ou quase): travar tem de ganhar por > 1 s');
+    console.log('  ✗ bater nas barreiras compensa (ou quase): travar tem de ganhar por > 1 s (mediana das voltas)');
     process.exit(1);
   }
   console.log('  ✓ bater nas barreiras não compensa');
