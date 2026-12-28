@@ -8,6 +8,8 @@ import { patchTrackSurfaceMaterial } from './surfaceShader';
 import { bannerTexture, canvasTexture, clamp255, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildTrackFeatures } from './trackFeatures';
 import { buildCrossings } from './bridge';
+import { FX } from './fx/settings';
+import { POM_MACRO, POM_MACRO_MAX } from './fx/pomShader';
 
 const BARRIER_R = 0.07;
 
@@ -167,8 +169,17 @@ function blurCols(src: Float32Array, W: number, H: number, r: number): Float32Ar
  *    juntas e o tom alternado dos rolos vêm do shader
  *  - relva: cortada às riscas claras/escuras, linhas de cal junto às barreiras para a
  *    pista se distinguir do relvado, e a trajetória gasta a mostrar a terra
+ *
+ * Com `relief` (relevo do piso, `FX.pom`) pinta também a profundidade macro (m abaixo
+ * do topo, 1 = `POM_MACRO_MAX`) a condizer com a cor: sulco da trajetória e regos dos
+ * pneus na terra, terra solta empurrada para os lados, trajetória do asfalto um pouco
+ * cavada, relva calcada.
  */
-function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; classes: THREE.DataTexture } {
+function surfaceMaps(
+  track: Track,
+  edge: number,
+  relief = false,
+): { color: THREE.DataTexture; classes: THREE.DataTexture; relief: THREE.DataTexture | null } {
   const W = Math.min(4096, Math.ceil((track.length * 16) / 64) * 64);
   const H = 128;
   const n = track.count;
@@ -230,6 +241,9 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
 
   const color = new Uint8Array(W * H * 4);
   const classes = new Uint8Array(W * H * 4);
+  const depth = relief ? new Uint8Array(W * H) : null;
+  // profundidade macro do piso no texel (m), de cada classe; só com `relief`
+  let dep = 0;
   const out = [0, 0, 0];
   let rough = 1;
   const set = (c: [number, number, number], v: number) => {
@@ -256,7 +270,7 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
       const gn = tile(grain, s, L, 32) - 0.5;
       const mt = tile(mottle, s, L, 12) - 0.5;
       const p = y * W + x;
-      let r = 0, g = 0, b = 0, ro = 0;
+      let r = 0, g = 0, b = 0, ro = 0, de = 0;
       for (const c of used) {
         const w = weights[c][p];
         if (w < 0.004) continue;
@@ -271,6 +285,12 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
             v += gravel * (0.06 + (rnd() < 0.08 ? (rnd() - 0.3) * 0.35 : 0));
             set(clay, v);
             rough = clamp01(0.95 - (0.5 - Math.pow(v, 2.2)) * 0.7);
+            if (depth) {
+              // sulco compactado e regos dos pneus (mais fundos que a cor deixa ver)
+              const rut = g2(o - 0.125, 0.04) + g2(o + 0.125, 0.04) + 0.5 * (g2(o - 0.3, 0.045) + g2(o + 0.05, 0.035));
+              dep = 0.004 + 0.003 * g2(o, 0.45) + 0.006 * rut + mt * 0.004 - gravel * 0.002;
+              dep = Math.min(POM_MACRO.clay, Math.max(0, dep));
+            }
             break;
           }
           case Look.Loose: {
@@ -284,6 +304,12 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
             // na trajetória vê-se a base compactada, mais escura
             mix(clay, 0.78 + gn * 0.1, 0.5 * g2(o, 0.34));
             rough = 1;
+            if (depth) {
+              // montes de terra empurrada (mais altos) dos lados da trajetória, cavada ao meio
+              const berm = g2(o - 0.62, 0.22) + g2(o + 0.62, 0.22);
+              dep = 0.01 - 0.008 * berm + 0.005 * g2(o, 0.36) + 0.004 * (g2(o - 0.125, 0.045) + g2(o + 0.125, 0.045)) + mt * 0.006;
+              dep = Math.min(POM_MACRO.loose, Math.max(0, dep));
+            }
             break;
           }
           case Look.Asphalt: {
@@ -295,6 +321,8 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
             v += 0.14 * smoothstep(hw - 0.75, hw - 0.2, aL) * (0.5 + rnd());
             set(asphalt, v);
             rough = 0.84 - rub * 0.7;
+            // trajetória ligeiramente cavada pelo uso
+            if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45));
             // linha branca pintada
             const ln = smoothstep(0.034, 0.018, Math.abs(aL - (hw - 0.2))) * (0.85 + gn * 0.3);
             if (ln > 0) {
@@ -310,6 +338,7 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
             const worn = 0.7 * g2(o, 0.4) + 0.2 * g2(o, 1.0);
             mix(carpetWorn, v * 0.9, worn);
             rough = 1;
+            dep = 0;
             break;
           }
           case Look.Grass: {
@@ -319,6 +348,8 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
             // trajetória gasta: relva rala, vê-se a terra
             mix(soil, 0.95 + gn * 0.2, 0.55 * g2(o, 0.3) + 0.15 * g2(o, 0.85));
             rough = 0.88;
+            // relva calcada na trajetória, tufos irregulares fora dela
+            if (depth) dep = Math.min(POM_MACRO.grass, Math.max(0, 0.002 + 0.004 * g2(o, 0.32) + mt * 0.004));
             // linhas de cal (um pouco falhadas)
             const ln = smoothstep(0.04, 0.022, Math.abs(aL - (hw - 0.15))) * clamp01(0.7 + gn * 1.2);
             if (ln > 0) mix(chalk, 0.95, ln * 0.9);
@@ -329,6 +360,7 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
         g += out[1] * w;
         b += out[2] * w;
         ro += rough * w;
+        de += dep * w;
         const ch = CLASS_CHANNEL[c];
         if (ch >= 0) classes[p * 4 + ch] = Math.round(w * 255);
       }
@@ -338,6 +370,7 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
       color[p * 4 + 1] = clamp255(g * sh * 255);
       color[p * 4 + 2] = clamp255(b * sh * 255);
       color[p * 4 + 3] = clamp255(ro * 255);
+      if (depth) depth[p] = clamp255(Math.round((de / POM_MACRO_MAX) * 255));
     }
   }
   const mk = (data: Uint8Array, srgb: boolean) => {
@@ -352,7 +385,17 @@ function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; cl
     t.needsUpdate = true;
     return t;
   };
-  return { color: mk(color, true), classes: mk(classes, false) };
+  let reliefTex: THREE.DataTexture | null = null;
+  if (depth) {
+    reliefTex = new THREE.DataTexture(depth, W, H, THREE.RedFormat);
+    reliefTex.wrapS = THREE.RepeatWrapping;
+    reliefTex.wrapT = THREE.ClampToEdgeWrapping;
+    reliefTex.magFilter = THREE.LinearFilter;
+    reliefTex.minFilter = THREE.LinearMipmapLinearFilter;
+    reliefTex.generateMipmaps = true;
+    reliefTex.needsUpdate = true;
+  }
+  return { color: mk(color, true), classes: mk(classes, false), relief: reliefTex };
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -368,6 +411,8 @@ function buildSurface(track: Track): THREE.Mesh {
   const pos = new Float32Array((n + 1) * 2 * 3);
   const uv = new Float32Array((n + 1) * 2 * 2);
   const nrm = new Float32Array((n + 1) * 2 * 3);
+  // tangente da pista (XZ) por vértice: o relevo (FX.pom) usa-a para passar metros a UV
+  const dir = FX.pom ? new Float32Array((n + 1) * 2 * 2) : null;
   for (let k = 0; k <= n; k++) {
     const i = k % n;
     const lx = track.leftX(i);
@@ -383,6 +428,10 @@ function buildSurface(track: Track): THREE.Mesh {
       const t = (k * 2 + side) * 2;
       uv[t] = s / track.length;
       uv[t + 1] = side;
+      if (dir) {
+        dir[t] = track.tx[i];
+        dir[t + 1] = track.tz[i];
+      }
     }
   }
   const idx: number[] = [];
@@ -394,14 +443,19 @@ function buildSurface(track: Track): THREE.Mesh {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  if (dir) geo.setAttribute('pomDir', new THREE.BufferAttribute(dir, 2));
   geo.setIndex(idx);
-  const maps = surfaceMaps(track, hw);
+  const maps = surfaceMaps(track, hw, FX.pom);
   const mat = new THREE.MeshStandardMaterial({
     map: maps.color,
     roughness: 1,
     side: THREE.DoubleSide,
   });
-  patchTrackSurfaceMaterial(mat, maps.classes);
+  patchTrackSurfaceMaterial(
+    mat,
+    maps.classes,
+    maps.relief ? { macro: maps.relief, length: track.length, width: hw * 2 } : undefined,
+  );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
