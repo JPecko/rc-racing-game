@@ -281,3 +281,26 @@ button.primary:hover {
 button[hidden] {
   display: none;
 }
+button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+/* aviso enquanto os modelos do cenário carregam */
+.card .loading {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.75;
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+.card .loading[hidden] {
+  display: none;
+}
+@keyframes pulse {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 0.9;
+  }
+}

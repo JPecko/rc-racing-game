@@ -9,6 +9,7 @@ import { Dust } from '../render/dust';
 import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
 import { SkidMarks } from '../render/skidMarks';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
+import { updateEnvironmentLod } from '../render/vegetation';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
 import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type GhostLap, type GhostPose } from './ghost';
@@ -369,6 +370,8 @@ export class Game {
     const along = Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti];
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
 
+    // nível de detalhe das árvores digitalizadas, pela distância à câmara
+    updateEnvironmentLod(this.rig.camera);
     this.renderer.render(this.scene, this.rig.camera);
     // ?stats: chamadas de desenho e triângulos (inclui a passagem de sombras), a cada 120 frames
     if (this.logStats && this.renderer.info.render.frame % 120 === 1) {

@@ -3,12 +3,16 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import type { Track } from '../track/track';
 import { type EnvPlan, type Frame, toWorld } from './layout';
 import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
+import { buildRocks, buildScannedTrees } from './vegetation';
 
 /**
  * Recinto do clube: palanque com pilotos, boxes com tendas, contentor, torre de
  * cronometragem, bandeiras, vedação com faixas, pilhas de pneus, árvores e
  * colinas ao longe. Os objetos são agrupados por material e fundidos (poucas
- * chamadas de desenho); árvores e pneus são instanciados.
+ * chamadas de desenho); árvores, pedras e pneus são instanciados.
+ *
+ * Árvores e pedras vêm de modelos digitalizados (vegetation.ts) quando estes
+ * carregaram; senão ficam as árvores procedimentais e pedras simples.
  */
 export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   const g = new THREE.Group();
@@ -22,7 +26,8 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   g.add(buildFlags(b, plan.flags));
   g.add(buildFence(b, plan, rnd));
   g.add(buildTires(plan));
-  g.add(buildTrees(plan));
+  g.add(buildScannedTrees(plan) ?? buildTrees(plan));
+  g.add(buildRocks(plan));
   g.add(buildHills(plan));
   g.add(b.build());
   return g;
@@ -479,7 +484,7 @@ function buildTires(plan: EnvPlan): THREE.Object3D {
   return mesh;
 }
 
-/** árvores instanciadas: pinheiros (cones) e folhosas (bolas irregulares) */
+/** árvores procedimentais (recurso se o modelo digitalizado não carregar): pinheiros (cones) e folhosas */
 function buildTrees(plan: EnvPlan): THREE.Group {
   const g = new THREE.Group();
   const pines = plan.trees.filter((t) => t.pine);
@@ -511,7 +516,7 @@ function buildTrees(plan: EnvPlan): THREE.Group {
   const col = new THREE.Color();
   const place = (mesh: THREE.InstancedMesh, list: typeof plan.trees, base: string, offset: number) => {
     list.forEach((t, i) => {
-      q.setFromAxisAngle(up, t.tint * 20);
+      q.setFromAxisAngle(up, t.rot);
       m.compose(new THREE.Vector3(t.x, 0, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + t.tint * 0.3), t.s));
       mesh.setMatrixAt(i, m);
       col.set(base).offsetHSL((t.tint - 0.5) * 0.05, (t.tint - 0.5) * 0.15, (t.tint - 0.5) * 0.08);

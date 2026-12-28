@@ -43,6 +43,35 @@ export interface TreeSpot {
   s: number;
   pine: boolean;
   tint: number;
+  /** índice em TREE_MODELS */
+  model: number;
+  /** rotação em Y */
+  rot: number;
+}
+
+/**
+ * Árvores digitalizadas (public/assets/env/trees.glb), medidas à escala 1: centro
+ * da copa relativo à base do tronco, raio da copa e altura total. Servem para pintar
+ * no chão a sombra de cada árvore no sítio certo (o modelo procedimental de recurso
+ * usa as mesmas proporções).
+ */
+export const TREE_MODELS: { name: string; conifer: boolean; crown: [number, number, number]; r: number; h: number; scale: number }[] = [
+  { name: 'olive_a', conifer: false, crown: [0.03, 3.1, -0.17], r: 2.3, h: 5.0, scale: 1.0 },
+  { name: 'olive_b', conifer: false, crown: [0.07, 2.4, 0.92], r: 1.9, h: 3.4, scale: 1.15 },
+  { name: 'fir_a', conifer: true, crown: [0, 3.4, 0], r: 2.1, h: 8.7, scale: 0.8 },
+  { name: 'fir_b', conifer: true, crown: [0, 2.4, 0], r: 1.9, h: 5.75, scale: 1.0 },
+];
+
+export interface RockSpot {
+  x: number;
+  z: number;
+  /** maior dimensão horizontal pretendida (m) */
+  size: number;
+  rot: number;
+  /** pedra grande (penedo) ou pequena (berma) */
+  boulder: boolean;
+  /** variante (escolhida no momento de construir, módulo do nº de modelos) */
+  variant: number;
 }
 
 export interface EnvPlan {
@@ -67,6 +96,8 @@ export interface EnvPlan {
   /** cantos do retângulo da vedação e aberturas (pontos onde não há rede) */
   fence: { minX: number; maxX: number; minZ: number; maxZ: number; gaps: { x: number; z: number; r: number }[] };
   trees: TreeSpot[];
+  /** pedras decorativas, sempre fora das barreiras (a física não as conhece) */
+  rocks: RockSpot[];
   blobs: Blob[];
   pads: Pad[];
   paths: { pts: [number, number][]; width: number; alpha: number }[];
@@ -131,6 +162,7 @@ export function planEnvironment(track: Track): EnvPlan {
     tires: [],
     fence: { minX: minX - 4.5, maxX: maxX + 4.5, minZ: minZ - 4.5, maxZ: maxZ + 4.5, gaps: [] },
     trees: [],
+    rocks: [],
     blobs: [],
     pads: [],
     paths: [],
@@ -231,7 +263,7 @@ export function planEnvironment(track: Track): EnvPlan {
     plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + r) ||
     (x > f.minX - 2 && x < f.maxX + 2 && z > f.minZ - 2 && z < f.maxZ + 2);
   const near = plan.trees;
-  for (let tries = 0; tries < 900 && near.length < 75; tries++) {
+  for (let tries = 0; tries < 1100 && near.length < 90; tries++) {
     // ponto num anel retangular entre 6 m e 30 m fora da vedação
     const a = rnd() * Math.PI * 2;
     const d = 8 + rnd() * rnd() * 26;
@@ -245,19 +277,147 @@ export function planEnvironment(track: Track): EnvPlan {
     // não tapar a vista do palanque para a pista nem as boxes
     if (blocked(x, z, 3.5)) continue;
     if (plan.stand && Math.hypot(x - sx, z - sz) < 16) continue;
-    near.push({ x, z, s: 0.8 + rnd() * 0.8, pine: rnd() < 0.55, tint: rnd() });
+    near.push(treeSpot(x, z, 0.8 + rnd() * 0.8, rnd() < 0.55, rnd));
   }
+  // sombras pintadas: a copa (elipse alongada na direção da sombra), deslocada com a
+  // rotação de cada árvore, e o tronco
   for (const t of near) {
-    const [bx, bz] = shadowOffset(3.2 * t.s);
-    const r = (t.pine ? 1.3 : 1.9) * t.s;
-    plan.blobs.push({ x: t.x + bx * 0.9, z: t.z + bz * 0.9, rx: r, rz: r, rot: 0, alpha: 0.45 });
+    const m = TREE_MODELS[t.model];
+    const sc = t.s * m.scale;
+    const c = Math.cos(t.rot);
+    const sn = Math.sin(t.rot);
+    const ox = (m.crown[0] * c + m.crown[2] * sn) * sc;
+    const oz = (-m.crown[0] * sn + m.crown[2] * c) * sc;
+    const [bx, bz] = shadowOffset(m.crown[1] * sc);
+    const along = Math.atan2(bz, bx);
+    const r = m.r * sc;
+    // conífera: sombra em cone (mais comprida); folhosa: copa redonda
+    const len = m.conifer ? r * 0.75 + Math.hypot(...shadowOffset(m.h * sc)) * 0.35 : r * 1.25;
+    plan.blobs.push({ x: t.x + ox + bx, z: t.z + oz + bz, rx: len, rz: r * (m.conifer ? 0.75 : 0.95), rot: -along, alpha: m.conifer ? 0.5 : 0.42 });
+    plan.blobs.push({ x: t.x, z: t.z, rx: 0.5 * sc, rz: 0.5 * sc, rot: 0, alpha: 0.35 });
   }
   for (let k = 0; k < 170; k++) {
     const a = (k / 170) * Math.PI * 2 + rnd() * 0.03;
     const r = radius + 42 + rnd() * 40;
     const x = cx + Math.cos(a) * r;
     const z = cz + Math.sin(a) * r;
-    near.push({ x, z, s: 1.4 + rnd() * 1.3, pine: rnd() < 0.5, tint: rnd() });
+    near.push(treeSpot(x, z, 1.4 + rnd() * 1.3, rnd() < 0.5, rnd));
   }
+
+  planRocks(track, plan, edgeDist, mulberry32(11));
   return plan;
+}
+
+function treeSpot(x: number, z: number, s: number, pine: boolean, rnd: () => number): TreeSpot {
+  const tint = rnd();
+  const variant = rnd() < 0.5 ? 0 : 1;
+  const model = (pine ? 2 : 0) + variant;
+  return { x, z, s, pine, tint, model, rot: rnd() * Math.PI * 2 };
+}
+
+/**
+ * Pedras: pequenas nas bermas (por fora das barreiras, mais nas curvas, onde os
+ * pilotos cortam), penedos junto à vedação, nos cantos das boxes e no meio das árvores.
+ */
+function planRocks(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number) => number, rnd: () => number): void {
+  const hw = track.halfWidth;
+  const rocks = plan.rocks;
+  const f = plan.fence;
+  const near = (x: number, z: number, r: number) =>
+    plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + r) ||
+    plan.tires.some((t) => Math.hypot(x - t.x, z - t.z) < 0.6 + r) ||
+    plan.flags.some((t) => Math.hypot(x - t.x, z - t.z) < 0.6 + r) ||
+    (plan.tower != null && Math.hypot(x - plan.tower.x, z - plan.tower.z) < 1.6 + r) ||
+    rocks.some((o) => Math.hypot(x - o.x, z - o.z) < (o.size + r * 2) * 0.55);
+  const inFence = (x: number, z: number, m: number) => x > f.minX - m && x < f.maxX + m && z > f.minZ - m && z < f.maxZ + m;
+  const add = (x: number, z: number, size: number, boulder: boolean) => {
+    rocks.push({ x, z, size, rot: rnd() * Math.PI * 2, boulder, variant: Math.floor(rnd() * 1000) });
+    // sombra de contacto (as pedras não projetam sombras em tempo real)
+    const [bx, bz] = shadowOffset(size * 0.22);
+    plan.blobs.push({ x: x + bx, z: z + bz, rx: size * 0.62, rz: size * 0.55, rot: rnd() * 3, alpha: 0.55 });
+  };
+
+  // curvatura com sinal por amostra (+ = curva à esquerda)
+  const n = track.count;
+  const ds = track.length / n;
+  const curv = (i: number) => {
+    const a = (i - 3 + n) % n;
+    const b = (i + 3) % n;
+    return ((track.tx[b] - track.tx[a]) * track.leftX(i) + (track.tz[b] - track.tz[a]) * track.leftZ(i)) / (6 * ds);
+  };
+  // bermas: grupos de 1–3 pedras a cada ~4 m, sobretudo por fora das curvas
+  const step = Math.max(1, Math.round(4 / ds));
+  for (let i = 0; i < n; i += step) {
+    const k = curv(i);
+    const outside = k > 0 ? -1 : 1;
+    if (Math.abs(k) < 0.04 && rnd() < 0.6) continue;
+    const side = Math.abs(k) > 0.04 && rnd() < 0.8 ? outside : rnd() < 0.5 ? 1 : -1;
+    const count = 1 + Math.floor(rnd() * rnd() * 3);
+    for (let c = 0; c < count; c++) {
+      const size = 0.16 + rnd() * rnd() * 0.45;
+      const off = hw + 0.45 + size * 0.5 + rnd() * rnd() * 2.2;
+      const j = (i + Math.round((rnd() - 0.5) * 6)) % n;
+      const x = track.px[j] + track.leftX(j) * off * side + (rnd() - 0.5) * 0.3;
+      const z = track.pz[j] + track.leftZ(j) * off * side + (rnd() - 0.5) * 0.3;
+      // longe de qualquer troço da pista (nunca ao alcance do carro) e dentro da vedação
+      if (edgeDist(x, z) < 0.35 + size * 0.6 || !inFence(x, z, -0.4) || near(x, z, size * 0.5)) continue;
+      add(x, z, size, false);
+    }
+  }
+
+  // penedos encostados à vedação, por fora (não nas aberturas nem atrás do palanque)
+  const perim = 2 * (f.maxX - f.minX + f.maxZ - f.minZ);
+  for (let k = 0; k < 40 && rocks.filter((r) => r.boulder).length < 14; k++) {
+    let t = rnd() * perim;
+    let x: number;
+    let z: number;
+    const out = 0.9 + rnd() * 2.5;
+    const w = f.maxX - f.minX;
+    const h = f.maxZ - f.minZ;
+    if (t < w) [x, z] = [f.minX + t, f.minZ - out];
+    else if ((t -= w) < h) [x, z] = [f.maxX + out, f.minZ + t];
+    else if ((t -= h) < w) [x, z] = [f.maxX - t, f.maxZ + out];
+    else [x, z] = [f.minX - out, f.maxZ - (t - w)];
+    const size = 0.7 + rnd() * 0.9;
+    if (f.gaps.some((g) => Math.hypot(x - g.x, z - g.z) < g.r + 3) || near(x, z, size * 0.5)) continue;
+    if (edgeDist(x, z) < 1.5) continue;
+    add(x, z, size, true);
+    // pedras pequenas à volta do penedo
+    for (let c = 0; c < 2; c++) {
+      const a = rnd() * Math.PI * 2;
+      const d = size * 0.6 + 0.2 + rnd() * 0.4;
+      const sx = x + Math.cos(a) * d;
+      const sz = z + Math.sin(a) * d;
+      const ss = 0.18 + rnd() * 0.25;
+      if (!near(sx, sz, ss * 0.5) && !inFence(sx, sz, 0.3)) add(sx, sz, ss, false);
+    }
+  }
+
+  // cantos do chão das boxes
+  if (plan.stand && plan.pits.length) {
+    for (const lx of [-15.5, 15.5, -14.5, 14.8]) {
+      for (const lz of [-11.5, -4.6]) {
+        if (rnd() < 0.45) continue;
+        const [x, z] = toWorld(plan.stand, lx + (rnd() - 0.5) * 1.5, lz + (rnd() - 0.5) * 1.0);
+        const size = 0.35 + rnd() * 0.5;
+        if (edgeDist(x, z) < 1.5 || near(x, z, size * 0.5)) continue;
+        add(x, z, size, size > 0.6);
+      }
+    }
+  }
+
+  // penedos no meio das árvores (fora da vedação)
+  for (let k = 0, placed = 0; k < 60 && placed < 24; k++) {
+    const t = plan.trees[Math.floor(rnd() * Math.min(plan.trees.length, 90))];
+    if (!t) break;
+    const a = rnd() * Math.PI * 2;
+    const d = 2.5 + rnd() * 4;
+    const x = t.x + Math.cos(a) * d;
+    const z = t.z + Math.sin(a) * d;
+    const size = 0.5 + rnd() * 1.2;
+    if (inFence(x, z, 1) || near(x, z, size * 0.5)) continue;
+    if (plan.stand && Math.hypot(x - plan.stand.x, z - plan.stand.z) < 14) continue;
+    add(x, z, size, true);
+    placed++;
+  }
 }
