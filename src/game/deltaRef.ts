@@ -95,6 +95,23 @@ export class RaceDeltaRef {
     }
   }
 
+  /** distância de corrida do fantasma no instante `t` (antes do início: a da grelha; depois do fim: a final) */
+  distanceAt(t: number): number {
+    const ts = this.time;
+    if (ts.length === 0) return -Infinity;
+    if (t <= ts[0]) return this.dist[0];
+    if (t >= ts[ts.length - 1]) return this.dist[ts.length - 1];
+    let lo = 0;
+    let hi = ts.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (ts[mid] <= t) lo = mid;
+      else hi = mid;
+    }
+    const k = (t - ts[lo]) / (ts[hi] - ts[lo] || 1);
+    return this.dist[lo] + (this.dist[hi] - this.dist[lo]) * k;
+  }
+
   /** instante em que o fantasma passou a distância de corrida `distance` (null fora da gravação) */
   timeAt(distance: number): number | null {
     const ds = this.dist;

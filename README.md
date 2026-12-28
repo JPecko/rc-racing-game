@@ -18,6 +18,9 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
   zonas ao longo da volta ou só numa faixa lateral, e corretores automáticos no interior das curvas;
   cada piso tem aspeto próprio (as zonas laterais também se veem) e o pó e as marcas seguem o piso de cada roda
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
+- HUD: cronómetro grande ao centro (tempo, diferença e, na competição, posição na manga); mini mapa da
+  pista com uma bolinha da cor de cada carro (o jogador e os fantasmas); na competição, torre de tempos
+  com a posição em tempo real e a diferença para cada adversário
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
 - Quatro pistas com formatos e pisos diferentes:
@@ -60,6 +63,7 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 | R | Repor o carro na pista (anula a volta) |
 | C | Mudar de câmara |
 | G | Ligar/desligar fantasma |
+| M | Mostrar/esconder o mini mapa |
 | Esc / P | Pausa (na competição: continuar, desistir da manga ou sair para o menu) |
 | Enter | Nos menus: correr / continuar |
 

@@ -16,7 +16,8 @@ import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
 import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type GhostLap, type GhostPose } from './ghost';
 import { DeltaRef, RaceDeltaRef, raceDistance } from './deltaRef';
-import { Hud, type LapRecord } from './hud';
+import { Hud, type LapRecord, type TowerRow } from './hud';
+import { Minimap, type MapDot } from './minimap';
 import type { PlayerSettings } from './settings';
 import type { GameMode, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
@@ -41,7 +42,11 @@ interface RaceGhost {
   mesh: CarMesh;
   /** índice do fantasma na pista (para a altura: fica no seu nível no cruzamento) */
   hint: { index: number };
+  /** distância de corrida do fantasma em cada instante (posição e diferenças na torre) */
+  ref: RaceDeltaRef;
 }
+
+const MINIMAP_KEY = 'rc.hud.minimap';
 
 /**
  * Sessão de jogo com um carro: contra-relógio (volta lançada, fantasma da
@@ -99,6 +104,8 @@ export class Game {
   private readonly raceLaps: LapRecord[] = [];
   private readonly raceEvents: RaceEvent[] = [];
   private readonly labelPos = new THREE.Vector3();
+  private readonly minimap = new Minimap(document.getElementById('hud-minimap') as HTMLCanvasElement);
+  private readonly dots: MapDot[] = [];
   private readonly q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
   private readonly ghostPose: GhostPose = { x: 0, z: 0, yaw: 0, steer: 0 };
   private carIndex = -1;
@@ -174,7 +181,14 @@ export class Game {
 
     this.best = loadGhost(courseId(this.track.def.id, this.taReversed));
     this.applyBest();
+    this.minimap.setTrack(this.track);
+    this.minimap.setVisible(localStorage.getItem(MINIMAP_KEY) !== 'off');
 
+    this.keys.on(['KeyM'], () => {
+      this.minimap.setVisible(!this.minimap.isVisible);
+      localStorage.setItem(MINIMAP_KEY, this.minimap.isVisible ? 'on' : 'off');
+      this.hud.toast(this.minimap.isVisible ? 'Mapa ligado' : 'Mapa desligado');
+    });
     this.keys.on(['KeyR'], () => {
       if (this.paused) return;
       if (!this.race) return this.resetCar(true);
@@ -227,6 +241,7 @@ export class Game {
     this.scene.add(this.trackScene);
     excludeClutterFromReflections(this.scene);
     this.rig.track = this.track;
+    this.minimap.setTrack(this.track);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
     this.best = loadGhost(courseId(def.id, this.taReversed));
     this.applyBest();
@@ -316,10 +331,10 @@ export class Game {
       mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
       this.scene.add(mesh.root);
-      this.raceGhosts.push({ lap, mesh, hint: { index: -1 } });
+      this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.reversed) });
     }
-    const fastest = spec.ghosts.reduce<GhostLap | null>((a, g) => (a == null || g.time < a.time ? g : a), null);
-    this.gapRef = fastest ? { ref: new RaceDeltaRef(this.track, fastest, this.race.reversed), ghost: fastest } : null;
+    const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
+    this.gapRef = fastest ? { ref: fastest.ref, ghost: fastest.lap } : null;
 
     this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
     this.hud.setGhostLabels(spec.ghosts.map((g) => ({ name: g.carName, color: g.color })));
@@ -685,10 +700,12 @@ export class Game {
       this.carMesh.root.position.y = this.hopY;
     }
 
+    this.dots.length = 0;
     if (this.ghostMesh && this.best) {
       const pose = !this.race && this.showGhost && this.timer.running ? ghostPoseAt(this.best, this.timer.lapTime, this.ghostPose) : null;
       this.ghostMesh.setVisible(pose != null);
       if (pose) {
+        this.dots.push({ x: pose.x, z: pose.z, color: this.best.color });
         this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
         if (this.track.hasElevation) {
           const gq = this.ghostGround(pose.x, pose.z, this.ghostHint);
@@ -734,6 +751,8 @@ export class Game {
       }
       this.hud.setDelta(delta);
     }
+    this.dots.push({ x: car.x, z: car.z, color: this.race ? this.runSpec!.player.color : this.settings.color, me: true });
+    this.minimap.draw(this.dots);
     const ti = this.carIndex;
     const along = (Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti]) * directionSign(this.reversed);
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
@@ -771,7 +790,10 @@ export class Game {
     const h = window.innerHeight;
     const live = this.showGhost && race.phase !== 'countdown';
     this.raceGhosts.forEach((g, i) => {
-      const pose = live ? ghostPoseAt(g.lap, race.time, this.ghostPose) : null;
+      // no mapa os adversários aparecem sempre, mesmo com os fantasmas escondidos (G)
+      const onMap = race.phase !== 'countdown' ? ghostPoseAt(g.lap, race.time, this.ghostPose) : null;
+      if (onMap) this.dots.push({ x: onMap.x, z: onMap.z, color: g.lap.color });
+      const pose = live ? onMap : null;
       g.mesh.setVisible(pose != null);
       if (!pose) return this.hud.placeGhostLabel(i, null);
       g.mesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
@@ -798,17 +820,41 @@ export class Game {
     this.hud.setLapOf(race.currentLap, race.laps);
     this.hud.setSectors(race.phase === 'racing' ? race.sectorTimes : [], null);
 
-    // diferença para o fantasma mais rápido, pela distância de corrida (− = à frente)
-    let gap: number | null = null;
+    // diferença para cada fantasma, pela distância de corrida (− = à frente)
+    this.track.query(car.x, car.z, this.carIndex, this.q);
+    const myDist = raceDistance(this.track.length, race.lapsDone, race.started, progressDistance(this.track.length, this.q, race.reversed));
+    const myTime = race.result?.time ?? null;
+    const gapTo = (g: { ref: RaceDeltaRef; lap: GhostLap }): number | null => {
+      if (myTime != null) return myTime - g.lap.time;
+      if (race.phase !== 'racing' || race.time <= 0.5) return null;
+      const at = g.ref.timeAt(myDist);
+      return at == null ? null : race.time - at;
+    };
     const ref = this.gapRef;
-    if (ref && race.result?.time != null) {
-      gap = race.result.time - ref.ghost.time;
-    } else if (ref && race.phase === 'racing' && race.time > 0.5) {
-      this.track.query(car.x, car.z, this.carIndex, this.q);
-      const at = ref.ref.timeAt(raceDistance(this.track.length, race.lapsDone, race.started, progressDistance(this.track.length, this.q, race.reversed)));
-      if (at != null) gap = race.time - at;
+    this.hud.setGap(ref ? gapTo({ ref: ref.ref, lap: ref.ghost }) : null, ref?.ghost.carName ?? '');
+
+    // torre de tempos: posição na manga pela distância de corrida no mesmo instante
+    // (quem já acabou fica à frente de quem ainda corre, por tempo total)
+    if (this.raceGhosts.length === 0) {
+      this.hud.setTower(null);
+      this.hud.setPosition(null);
+      return;
     }
-    this.hud.setGap(gap, ref?.ghost.carName ?? '');
+    const spec = this.runSpec!;
+    const entries = [
+      { row: { name: spec.player.name, color: spec.player.color, me: true, gap: null, done: myTime != null } as TowerRow, time: myTime, dist: myDist },
+      ...this.raceGhosts.map((g) => {
+        const done = race.time >= g.lap.time;
+        return {
+          row: { name: g.lap.carName, color: g.lap.color, me: false, gap: gapTo(g), done } as TowerRow,
+          time: done ? g.lap.time : null,
+          dist: g.ref.distanceAt(race.time),
+        };
+      }),
+    ];
+    entries.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.dist - a.dist));
+    this.hud.setTower(entries.map((e) => e.row));
+    this.hud.setPosition(entries.findIndex((e) => e.row.me) + 1, entries.length);
   }
 
   private msMain = 0;

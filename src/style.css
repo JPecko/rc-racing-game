@@ -182,6 +182,136 @@ body {
   text-shadow: 0 1px 2px #000;
 }
 
+/* cronómetro grande ao centro, em cima: tempo, posição e diferença */
+#hud-big {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 18px 8px;
+  background: var(--panel);
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+  font-variant-numeric: tabular-nums;
+}
+#hud-big[hidden] {
+  display: none;
+}
+#hud-big-time {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+#hud-big-time.invalid {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+#hud-big .sub {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-height: 1.2em;
+  font-size: 22px;
+  font-weight: 700;
+}
+#hud-big .sub:empty {
+  display: none;
+}
+#hud-big .delta {
+  font-size: 22px;
+}
+#hud-big-pos {
+  color: #ffb02e;
+}
+/* o tempo e a diferença estão no cronómetro grande: o painel da esquerda fica com o detalhe */
+.timing .row.big {
+  display: none;
+}
+/* as mensagens passam para baixo do cronómetro grande */
+#hud-toast {
+  top: 104px;
+}
+
+/* canto direito: mini mapa e, na competição, a torre de tempos */
+#hud-side {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+#hud-minimap {
+  display: block;
+  background: var(--panel);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+}
+#hud-minimap[hidden] {
+  display: none;
+}
+#hud-tower {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px;
+  min-width: 200px;
+  background: var(--panel);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+#hud-tower[hidden] {
+  display: none;
+}
+#hud-tower li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.7;
+}
+#hud-tower li .p {
+  width: 1.2em;
+  text-align: right;
+  opacity: 0.6;
+}
+#hud-tower li i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
+}
+#hud-tower li .n {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#hud-tower li .g {
+  min-width: 4.5em;
+  text-align: right;
+}
+#hud-tower li.me {
+  font-weight: 800;
+}
+#hud-tower li.me i {
+  box-shadow: 0 0 0 2px #fff;
+}
+#hud-tower li .good {
+  color: var(--good);
+}
+#hud-tower li .bad {
+  color: var(--bad);
+}
+#hud-tower li.done .g {
+  opacity: 0.7;
+}
+
 /* competição: título da tentativa (manga · piloto) com a cor do carro */
 .race-title {
   display: flex;

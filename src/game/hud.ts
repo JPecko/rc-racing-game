@@ -1,4 +1,17 @@
 import { formatDelta, formatTime } from './timing';
+import { esc, safeColor } from '../ui/html';
+
+/** uma linha da torre de tempos (competição) */
+export interface TowerRow {
+  name: string;
+  color: string;
+  /** o jogador */
+  me: boolean;
+  /** diferença do jogador para este adversário (s; − = o jogador vai à frente); null = sem referência */
+  gap: number | null;
+  /** já acabou a manga */
+  done: boolean;
+}
 
 export interface LapRecord {
   lap: number;
@@ -30,7 +43,12 @@ export class Hud {
     raceLabel: $('hud-race-label'),
     countdown: $('hud-countdown'),
     ghostLabels: $('hud-ghost-labels'),
+    bigTime: $('hud-big-time'),
+    bigPos: $('hud-big-pos'),
+    bigDelta: $('hud-big-delta'),
+    tower: $('hud-tower'),
   };
+  private towerKey = '';
   private labels: HTMLElement[] = [];
   private countdownText = '';
   private toastTimer = 0;
@@ -38,22 +56,52 @@ export class Hud {
   setCurrent(t: number, running: boolean, valid: boolean): void {
     this.el.current.textContent = running ? formatTime(t) : 'Volta lançada';
     this.el.current.classList.toggle('invalid', running && !valid);
+    this.el.bigTime.textContent = formatTime(running ? t : 0);
+    this.el.bigTime.classList.toggle('invalid', running && !valid);
+  }
+
+  /** posição na manga ao lado do cronómetro grande, ex.: "P2/4" (null esconde) */
+  setPosition(pos: number | null, of = 0): void {
+    this.el.bigPos.textContent = pos == null ? '' : `P${pos}/${of}`;
+  }
+
+  /** torre de tempos da competição: pilotos por posição na manga; null esconde */
+  setTower(rows: TowerRow[] | null): void {
+    const html =
+      rows == null
+        ? ''
+        : rows
+            .map((r, i) => {
+              const g = r.me ? '' : r.gap == null ? '<span class="muted">—</span>' : `<span class="${r.gap <= 0 ? 'good' : 'bad'}">${formatDelta(r.gap).slice(0, -1)}</span>`;
+              return `<li class="${r.me ? 'me' : ''}${r.done ? ' done' : ''}"><span class="p">${i + 1}</span><i style="background:${safeColor(r.color)}"></i><span class="n">${esc(r.name)}</span><span class="g">${g}</span></li>`;
+            })
+            .join('');
+    // só mexe no DOM quando muda (a diferença muda ao centésimo)
+    if (html === this.towerKey) return;
+    this.towerKey = html;
+    this.el.tower.hidden = rows == null;
+    this.el.tower.innerHTML = html;
   }
 
   /** competição: cronómetro da corrida (desde o verde) */
   setRaceTime(t: number): void {
     this.el.current.textContent = formatTime(t);
     this.el.current.classList.remove('invalid');
+    this.el.bigTime.textContent = formatTime(t);
+    this.el.bigTime.classList.remove('invalid');
   }
 
   /** competição: diferença para o fantasma mais rápido, pela distância de corrida */
   setGap(d: number | null, who: string): void {
     if (d == null) {
       this.el.delta.textContent = '';
+      this.el.bigDelta.textContent = '';
       return;
     }
     this.el.delta.textContent = `${formatDelta(d)} · ${who}`;
     this.el.delta.className = d <= 0 ? 'delta good' : 'delta bad';
+    this.el.bigDelta.textContent = `${formatDelta(d)} ${who}`;
+    this.el.bigDelta.className = d <= 0 ? 'delta good' : 'delta bad';
   }
 
   /** competição: volta em curso, ex.: "2/5" */
@@ -74,6 +122,8 @@ export class Hud {
     if (!on) {
       this.setCountdown(null);
       this.setGhostLabels([]);
+      this.setTower(null);
+      this.setPosition(null);
     }
   }
 
@@ -114,10 +164,13 @@ export class Hud {
   setDelta(d: number | null): void {
     if (d == null) {
       this.el.delta.textContent = '';
+      this.el.bigDelta.textContent = '';
       return;
     }
     this.el.delta.textContent = formatDelta(d);
     this.el.delta.className = d <= 0 ? 'delta good' : 'delta bad';
+    this.el.bigDelta.textContent = formatDelta(d);
+    this.el.bigDelta.className = d <= 0 ? 'delta good' : 'delta bad';
   }
 
   setLast(t: number | null): void {
