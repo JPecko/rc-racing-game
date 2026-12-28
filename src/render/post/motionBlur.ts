@@ -247,8 +247,9 @@ function meshesOf(root: THREE.Object3D): THREE.Mesh[] {
   return out;
 }
 
-/** mesma forma que a raiz do carro do jogador: N filhos, dos quais 3 rodas instanciadas ×4 */
+/** raiz de um carro fantasma (marcada em CarMesh; sem marca, pela forma da raiz do jogador) */
 function isCarRoot(o: THREE.Object3D, player: THREE.Object3D): boolean {
+  if (typeof o.userData.carGhost === 'boolean') return o.userData.carGhost;
   if (o.children.length !== player.children.length) return false;
   let wheels = 0;
   for (const c of o.children) if ((c as THREE.InstancedMesh).isInstancedMesh && (c as THREE.InstancedMesh).count === 4) wheels++;

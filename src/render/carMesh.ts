@@ -42,6 +42,8 @@ export class CarMesh {
   private readonly spin = [0, 0, 0, 0];
 
   constructor(params: CarParams, color: string, ghost = false, number = '7') {
+    // marca para os efeitos de ecrã (desfocagem: os fantasmas têm movimento próprio)
+    this.root.userData.carGhost = ghost;
     const geo = buildBuggy(params);
     this.geometries.push(geo.paint, geo.carbon, geo.sprung, geo.unsprung, geo.tyre, geo.rim, geo.upright);
 
