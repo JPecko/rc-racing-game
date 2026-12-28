@@ -57,6 +57,7 @@ src/
   track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas),
              racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
   render/    cena Three.js: pista, carro, pó, câmaras
+             car/ (buggy 1/10 detalhado gerado por código, pintura com verniz e flocos metálicos)
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições
 scripts/     ferramentas de validação em Node
 ```
