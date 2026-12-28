@@ -50,6 +50,13 @@ export interface CarParams {
    */
   steerInputRate: number;
   steerInputFalloff: number; // m/s
+  /**
+   * 1/s, rampa do comando quando volta ao centro (largar a tecla): mais rápida do
+   * que a de virar — o carro endireita logo, como o volante de mola do rádio.
+   */
+  steerReturnRate: number;
+  /** rad/s, servo a voltar ao centro (as rodas endireitam mais depressa do que viram) */
+  steerReturnServo: number;
   motorForce: number; // N, força máxima nas rodas a 0 km/h
   topSpeed: number; // m/s, onde a força do motor chega a 0
   brakeForce: number; // N
@@ -105,6 +112,13 @@ export interface CarParams {
    */
   gyroGain: number;
   /**
+   * Gyro de guinada do recetor (rad de direção por rad/s de guinada), como os
+   * AVC/TSM dos rádios RC: o ganho é máximo com o stick ao centro e cai a zero com
+   * o stick a fundo — nunca luta contra o piloto, mas quando ele larga a direção o
+   * carro deixa de rodar e endireita.
+   */
+  yawGyroGain: number;
+  /**
    * Amortecimento da deriva, como os estabilizadores dos recetores RC (AVC/TSM):
    * contra-brecagem proporcional a dβ/dt (rad por rad/s). Não mexe na deriva
    * constante (o carro continua a escorregar), só trava a rotação brusca que a
@@ -133,6 +147,8 @@ export const BUGGY_1_10: CarParams = {
   steerLimitMargin: 1.8,
   steerInputRate: 10,
   steerInputFalloff: 14,
+  steerReturnRate: 25,
+  steerReturnServo: 10,
   motorForce: 26,
   topSpeed: 20,
   brakeForce: 20,
@@ -157,6 +173,7 @@ export const BUGGY_1_10: CarParams = {
   frontStiffness: 1,
   rearStiffness: 1.3, // pneus traseiros mais largos: respondem mais depressa e seguram a traseira
   gyroGain: 0,
+  yawGyroGain: 0.15,
   stabilityGain: 0, // desligado: lutava contra o piloto ao travar e virar
   dragCoef: 0.012,
   throttleRate: 6,
@@ -266,7 +283,9 @@ export class Car {
     // --- comandos (servo e rampa do acelerador) ---
     const steerMax = this.steerLimit(u, surface);
     // comando do rádio com "velocidade de direção" (mais lenta a alta velocidade)
-    const inRate = p.steerInputRate / (1 + Math.abs(u) / p.steerInputFalloff);
+    // a voltar ao centro (a largar, ou a meio de inverter) usa a rampa de retorno
+    const returning = Math.abs(input.steer) < Math.abs(this.steerCmd) || input.steer * this.steerCmd < 0;
+    const inRate = (returning ? p.steerReturnRate : p.steerInputRate) / (1 + Math.abs(u) / p.steerInputFalloff);
     this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
     // deriva do carro (β): ângulo entre a frente e a direção do movimento
     const beta = Math.abs(u) > 1 ? Math.atan2(v, Math.abs(u)) : 0;
@@ -275,13 +294,19 @@ export class Car {
     // o carro não se despista e a correção só atrapalhava nos ganchos).
     const stabFade = clamp((u - 2) / 6, 0, 1);
     const betaRate = stabFade > 0 ? (this.ayRaw / u - r) * stabFade : 0;
+    // gyro de guinada: ganho total com o stick ao centro, nenhum com o stick a fundo
+    // (conta a posição pedida pelo piloto, não a rampa: ao virar não atrasa a entrada)
+    const hands = 1 - Math.abs(input.steer);
+    const yawGyro = u > 2 ? -p.yawGyroGain * r * hands * hands * Math.min(1, (u - 2) / 4) : 0;
     const steerTarget = clamp(
-      this.steerCmd * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate,
+      this.steerCmd * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate + yawGyro,
       -p.maxSteer,
       p.maxSteer,
     );
     const ds = steerTarget - this.steer;
-    const maxDs = p.steerRate * dt;
+    // servo: mais rápido quando as rodas vão para o centro
+    const toCentre = ds * this.steer < 0;
+    const maxDs = (toCentre ? p.steerReturnServo : p.steerRate) * dt;
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
     // o travão sobe com a rampa e solta-se depressa

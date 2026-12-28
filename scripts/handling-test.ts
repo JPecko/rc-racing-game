@@ -105,6 +105,18 @@ export function yawResponse(params: CarParams, kmh: number): number {
   return r;
 }
 
+/**
+ * Largar a direção sem acelerador: vira a fundo 0.5 s, larga e mede quanto o rumo
+ * ainda muda até o carro deixar de rodar (|guinada| < 0.15 rad/s). Graus.
+ */
+export function releaseOvershoot(params: CarParams, kmh: number): number {
+  const c = launch(params, kmh, SURFACES.clay);
+  for (let s = 0; s < 0.5; s += dt) c.step(dt, { throttle: 0, brake: 0, steer: 1 }, SURFACES.clay);
+  const y0 = c.yaw;
+  for (let s = 0; s < 1.5 && Math.abs(c.yawRate) >= 0.15; s += dt) c.step(dt, { throttle: 0, brake: 0, steer: 0 }, SURFACES.clay);
+  return Math.abs(c.yaw - y0) * DEG;
+}
+
 export interface HandlingReport {
   brakeTurnRatio: number; // pior razão trajetória(travar)/trajetória(levantar)
   brakeTurnBeta: number; // pior deriva a travar e virar
@@ -115,6 +127,7 @@ export interface HandlingReport {
   slides: number;
   agility: number[];
   latAcc: number[];
+  release: number[]; // rumo extra (°) depois de largar a direção a 10/20/30 km/h
 }
 
 export function handlingReport(params: CarParams, print = false): HandlingReport {
@@ -151,13 +164,15 @@ export function handlingReport(params: CarParams, print = false): HandlingReport
   }
   const agility = [20, 35, 50].map((v) => yawResponse(params, v));
   const decel = straightBrake(params);
+  const release = [10, 20, 30].map((v) => releaseOvershoot(params, v));
   const g = slalomGrid(params, true, SURFACES.clay);
   if (print) {
     console.log(`== guinada aos 0.15 s: ${agility.map((a, i) => `${[20, 35, 50][i]} km/h ${a.toFixed(2)}`).join(' | ')} rad/s`);
     console.log(`== travagem a direito 45→15 km/h: ${decel.toFixed(1)} m/s²`);
+    console.log(`== largar a direção (sem acelerador): ainda roda ${release.map((d, i) => `${[10, 20, 30][i]} km/h ${d.toFixed(0)}°`).join(' | ')}`);
     console.log(`== slalom (apanhar a traseira): piões ${g.spins}/${g.n}, derivas 10–60° ${g.slides}/${g.n}`);
   }
-  return { brakeTurnRatio: ratio, brakeTurnBeta: bMax, brakeTurnBetaMin: bMin, coastBeta, decel, spins: g.spins, slides: g.slides, agility, latAcc };
+  return { brakeTurnRatio: ratio, brakeTurnBeta: bMax, brakeTurnBetaMin: bMin, coastBeta, decel, spins: g.spins, slides: g.slides, agility, latAcc, release };
 }
 
 const isMain = process.argv[1]?.includes('handling-test');
@@ -173,6 +188,9 @@ if (isMain) {
   if (r.coastBeta > 30) fails.push(`a levantar o pé em curva o carro atravessa-se (β ${r.coastBeta.toFixed(0)}° > 30°)`);
   if (r.decel < 8) fails.push(`travagem fraca (${r.decel.toFixed(1)} m/s² < 8)`);
   if (r.spins > 0) fails.push(`${r.spins} piões no slalom`);
+  // ao largar a direção o carro tem de endireitar logo (pedido do dono do jogo)
+  const worstRelease = Math.max(...r.release);
+  if (worstRelease > 10) fails.push(`ao largar a direção o carro continua a rodar ${worstRelease.toFixed(0)}° (máx. 10°)`);
   if (fails.length) {
     fails.forEach((f) => console.log(`  ✗ ${f}`));
     process.exit(1);
