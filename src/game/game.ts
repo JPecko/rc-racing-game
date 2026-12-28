@@ -5,6 +5,8 @@ import { Track, type TrackDef, type TrackQuery } from '../track/track';
 import { buildTrackScene } from '../render/trackMesh';
 import { CarMesh } from '../render/carMesh';
 import { Dust } from '../render/dust';
+import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
+import { SkidMarks } from '../render/skidMarks';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
@@ -15,6 +17,11 @@ import type { PlayerSettings } from './settings';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
+/** meia largura da zona com sombras em tempo real, à volta do carro (m) */
+const SHADOW_HALF = 11;
+/** base ortonormada do espaço da luz (direita, cima), para alinhar a sombra aos texels */
+const SUN_RIGHT = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
+const SUN_UP = new THREE.Vector3().crossVectors(SUN_RIGHT, SUN_DIR).normalize();
 
 /** Sessão de contra-relógio com um carro e fantasma da melhor volta. */
 export class Game {
@@ -26,6 +33,10 @@ export class Game {
   private readonly carMesh: CarMesh;
   private ghostMesh: CarMesh | null = null;
   private readonly dust = new Dust();
+  private readonly skySystem = new SkySystem();
+  private readonly skidMarks = new SkidMarks();
+  private readonly shadowCenter = new THREE.Vector3();
+  private readonly logStats = new URLSearchParams(location.search).has('stats');
   private readonly rig: CameraRig;
   private readonly keys = new Keyboard();
   private readonly hud = new Hud();
@@ -51,30 +62,38 @@ export class Game {
     this.track = new Track(trackDef);
     this.timer = new LapTimer(this.track);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.85;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.scene.background = new THREE.Color('#a9cbe6');
-    this.scene.fog = new THREE.Fog('#a9cbe6', 60, 160);
-    this.scene.add(new THREE.HemisphereLight('#dcefff', '#5b4a32', 1.1));
-    this.sun = new THREE.DirectionalLight('#fff4e0', 2.2);
+    // céu físico + mapa de ambiente (reflexos e luz ambiente), neblina da cor do horizonte
+    this.scene.add(this.skySystem.sky);
+    this.skySystem.applyEnvironment(this.renderer, this.scene);
+    this.scene.fog = new THREE.Fog(HAZE_COLOR, 70, 480);
+    this.scene.add(new THREE.HemisphereLight('#d6e8ff', '#4d5a34', 0.45));
+    this.sun = new THREE.DirectionalLight('#fff1dc', 2.6);
     this.sun.castShadow = true;
+    // a sombra acompanha o carro: 2048² sobre 22 m dá ~1 cm por texel
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = sc.bottom = -8;
-    sc.right = sc.top = 8;
+    sc.left = sc.bottom = -SHADOW_HALF;
+    sc.right = sc.top = SHADOW_HALF;
     sc.near = 1;
     sc.far = 60;
-    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.015;
+    this.sun.shadow.radius = 2.5;
     this.scene.add(this.sun, this.sun.target);
 
     this.scene.add(buildTrackScene(this.track));
     this.carMesh = new CarMesh(BUGGY_1_10, settings.color);
     this.scene.add(this.carMesh.root);
     this.scene.add(this.dust.points);
+    this.scene.add(this.skidMarks.mesh);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
 
     this.rig = new CameraRig(this.track, 1);
@@ -105,6 +124,17 @@ export class Game {
 
   get bestTime(): number | null {
     return this.best?.time ?? null;
+  }
+
+  /** câmara fixa de depuração (?view=x,y,z,alvoX,alvoY,alvoZ, relativa ao carro) */
+  debugView: number[] | null = null;
+  /** comandos fixos de depuração (?drive=acelerador,direção), para capturas com o carro em andamento */
+  debugInput: CarInput | null = null;
+
+  /** muda para uma câmara pelo nome (usado por ?cam= para depuração) */
+  setCamera(mode: string): void {
+    for (let k = 0; k < 3 && this.rig.mode !== mode; k++) this.rig.cycle();
+    this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
   }
 
   start(settings: PlayerSettings): void {
@@ -177,11 +207,13 @@ export class Game {
 
   private readonly frame = (now: number) => {
     requestAnimationFrame(this.frame);
-    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    // o carimbo do rAF pode ser anterior ao performance.now() de start(): nunca negativo
+    const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
 
     if (!this.paused) {
       this.keys.read(this.input);
+      if (this.debugInput) Object.assign(this.input, this.debugInput);
       this.accumulator += dt;
       while (this.accumulator >= PHYSICS_DT) {
         this.physicsStep();
@@ -243,6 +275,7 @@ export class Game {
     const car = this.car;
     const surface = this.track.surfaceAt(this.carIndex);
     if (surface.dust <= 0) return;
+    this.dust.setColor(surface.dustColor);
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
     const p = car.params;
@@ -278,9 +311,25 @@ export class Game {
       if (pose) this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
     }
 
+    this.skidMarks.update(car, this.track.surfaceAt(this.carIndex));
+
     this.rig.update(dt, car);
-    this.sun.position.set(car.x + 6, 14, car.z + 4);
-    this.sun.target.position.set(car.x, 0, car.z);
+    if (this.debugView) {
+      const [x, y, z, lx, ly, lz] = this.debugView;
+      this.rig.camera.position.set(car.x + x, y, car.z + z);
+      this.rig.camera.lookAt(car.x + lx, ly, car.z + lz);
+    }
+    this.skySystem.update(dt, this.rig.camera);
+    // a luz do sol segue o carro, com o centro "agarrado" à grelha de texels da
+    // sombra no espaço da luz (evita que as sombras tremam quando o carro anda)
+    const texel = (SHADOW_HALF * 2) / this.sun.shadow.mapSize.x;
+    const c = this.shadowCenter.set(car.x, 0, car.z);
+    const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
+    const u = Math.round(c.dot(SUN_UP) / texel) * texel;
+    const d = c.dot(SUN_DIR);
+    c.copy(SUN_RIGHT).multiplyScalar(r).addScaledVector(SUN_UP, u).addScaledVector(SUN_DIR, d);
+    this.sun.target.position.copy(c);
+    this.sun.position.copy(c).addScaledVector(SUN_DIR, 25);
 
     // HUD
     this.hud.setCurrent(this.timer.lapTime, this.timer.running, this.timer.valid);
@@ -300,5 +349,9 @@ export class Game {
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
 
     this.renderer.render(this.scene, this.rig.camera);
+    // ?stats: chamadas de desenho e triângulos (inclui a passagem de sombras), a cada 120 frames
+    if (this.logStats && this.renderer.info.render.frame % 120 === 1) {
+      console.log('STATS', JSON.stringify(this.renderer.info.render), JSON.stringify(this.renderer.info.memory));
+    }
   }
 }

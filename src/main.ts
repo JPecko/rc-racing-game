@@ -54,5 +54,16 @@ game.onPause = () => {
 };
 
 // ?autostart salta o menu (útil para testes)
-if (new URLSearchParams(location.search).has('autostart')) start();
+const params = new URLSearchParams(location.search);
+if (params.has('autostart')) start();
 else showMenu();
+// ?cam=stand|top escolhe a câmara inicial (depuração / capturas de ecrã)
+const cam = params.get('cam');
+if (cam) game.setCamera(cam);
+const view = params.get('view');
+if (view) game.debugView = view.split(',').map(Number);
+const drive = params.get('drive');
+if (drive) {
+  const [throttle, steer] = drive.split(',').map(Number);
+  game.debugInput = { throttle, brake: 0, steer };
+}
