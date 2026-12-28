@@ -24,6 +24,8 @@ export class CameraRig {
   private readonly tmp = new THREE.Vector3();
   private readonly track: Track;
   private snap = true;
+  private camYaw = 0;
+  private chaseSpeed = 0;
 
   constructor(track: Track, aspect: number) {
     this.track = track;
@@ -42,14 +44,29 @@ export class CameraRig {
 
   update(dt: number, car: Car): void {
     const cam = this.camera;
-    const fx = Math.cos(car.yaw);
-    const fz = -Math.sin(car.yaw);
     const k = this.snap ? 1 : 1 - Math.exp(-dt * 6);
 
     if (this.mode === 'chase') {
-      // rígida: sempre à mesma distância e altura, alinhada com a frente do carro
-      this.pos.set(car.x - fx * 2.6, 1.55, car.z - fz * 2.6);
-      this.look.set(car.x + fx * 1.2, 0.1, car.z + fz * 1.2);
+      // A câmara roda suavemente atrás do carro, mas a distância e a altura
+      // nunca mudam bruscamente: num pião não faz zoom nem passa para cima.
+      const sp = car.speed;
+      let target = car.yaw;
+      if (sp > 2) {
+        // olha um pouco para onde o carro vai, só quando anda para a frente
+        const velYaw = Math.atan2(-car.vz, car.vx);
+        const diff = wrapAngle(velYaw - car.yaw);
+        if (Math.abs(diff) < 0.6) target = car.yaw + diff * 0.4;
+      }
+      if (this.snap) this.camYaw = target;
+      // rodar mais devagar quando o carro gira depressa (pião): a vista mantém-se estável
+      const rate = 5 / (1 + Math.abs(car.yawRate) * 0.6);
+      this.camYaw += wrapAngle(target - this.camYaw) * (1 - Math.exp(-dt * rate));
+      const dx = Math.cos(this.camYaw);
+      const dz = -Math.sin(this.camYaw);
+      this.chaseSpeed += (sp - this.chaseSpeed) * (this.snap ? 1 : 1 - Math.exp(-dt * 2));
+      const dist = 2.6 + this.chaseSpeed * 0.04;
+      this.pos.set(car.x - dx * dist, 1.55 + this.chaseSpeed * 0.02, car.z - dz * dist);
+      this.look.set(car.x + dx * 1.2, 0.1, car.z + dz * 1.2);
       cam.fov = 58;
     } else if (this.mode === 'stand') {
       const [sx, sz] = this.track.def.driverStand ?? [0, -10];
@@ -72,4 +89,8 @@ export class CameraRig {
     cam.lookAt(this.look);
     cam.updateProjectionMatrix();
   }
+}
+
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
 }
