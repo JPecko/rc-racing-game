@@ -22,26 +22,47 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   const z0 = plan.cz - size / 2;
   const tex = bakeGround(track, plan, x0, z0, size, barrierR);
 
-  // plano enorme; fora da zona pintada a textura repete o píxel da borda (relva lisa)
+  // plano enorme; fora da zona pintada a textura repete o píxel da borda (relva lisa).
+  // Em grelha de quadrados de ~20 m e com desvio de profundidade: com dois triângulos de
+  // 1,4 km a profundidade interpolada perdia precisão e, com a câmara baixa, a relva
+  // (7 mm abaixo) chegava a tapar o piso da pista
   const R = 700;
-  const geo = new THREE.BufferGeometry();
-  const corners = [
-    [plan.cx - R, plan.cz - R],
-    [plan.cx + R, plan.cz - R],
-    [plan.cx + R, plan.cz + R],
-    [plan.cx - R, plan.cz + R],
-  ];
+  const N = 70;
   const pos: number[] = [];
   const uv: number[] = [];
-  for (const [x, z] of corners) {
-    pos.push(x, -0.005, z);
-    uv.push((x - x0) / size, 1 - (z - z0) / size);
+  const nrm: number[] = [];
+  const idx: number[] = [];
+  for (let j = 0; j <= N; j++) {
+    for (let i = 0; i <= N; i++) {
+      const x = plan.cx - R + (2 * R * i) / N;
+      const z = plan.cz - R + (2 * R * j) / N;
+      pos.push(x, -0.005, z);
+      uv.push((x - x0) / size, 1 - (z - z0) / size);
+      nrm.push(0, 1, 0);
+    }
   }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const a = j * (N + 1) + i;
+      const b = a + 1;
+      const c = a + N + 1;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-  geo.setIndex([0, 2, 1, 0, 3, 2]);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0 });
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: 0.92,
+    metalness: 0,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 4,
+  });
   // riscas do corte perpendiculares à reta da meta, como num relvado tratado
   patchSurfaceMaterial(mat, {
     fine: 0.55,
@@ -139,6 +160,8 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
   for (const [extra, alpha] of passes) {
     for (const run of runs) {
       const s = run.surface;
+      // só a terra se espalha para fora (asfalto, alcatifa e relva não sujam a berma)
+      if (s.dust < 0.3) continue;
       const a = alpha * (0.25 + 0.75 * Math.min(1, s.dust * 1.4));
       ctx.strokeStyle = rgba(s.color, a);
       ctx.lineWidth = (edge + extra) * 2;

@@ -8,6 +8,45 @@ const SEG_LEN = 0.05;
 const TIRE_W = 0.04;
 const Y = 0.005;
 
+interface MarkStyle {
+  color: THREE.Color;
+  /** opacidade máxima da marca */
+  strength: number;
+}
+const styles = new Map<string, MarkStyle>();
+
+/** cor e intensidade das marcas em cada piso (guardadas por piso) */
+function markStyle(s: Surface): MarkStyle {
+  let st = styles.get(s.id);
+  if (st) return st;
+  const c = new THREE.Color();
+  let strength: number;
+  switch (s.id) {
+    case 'asphalt':
+      c.setRGB(0.015, 0.015, 0.015); // borracha
+      strength = 0.5;
+      break;
+    case 'carpet':
+      c.set(s.color).multiplyScalar(0.55).lerp(new THREE.Color(0.06, 0.06, 0.065), 0.4); // fibra calcada e acinzentada
+      strength = 0.28;
+      break;
+    case 'grass':
+      c.set('#4a3c22'); // relva arrancada: vê-se a terra
+      strength = 0.6;
+      break;
+    case 'kerb':
+      c.setRGB(0.03, 0.03, 0.03);
+      strength = 0.35;
+      break;
+    default:
+      c.set(s.color).multiplyScalar(0.45); // sulcos na terra
+      strength = 0.55;
+  }
+  st = { color: c, strength };
+  styles.set(s.id, st);
+  return st;
+}
+
 interface WheelTrail {
   x: number;
   z: number;
@@ -36,7 +75,6 @@ export class SkidMarks {
   private dirtyFrom = -1;
   private dirtyTo = -1;
   private readonly trails: WheelTrail[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, alpha: 0, active: false }));
-  private readonly tint = new THREE.Color();
 
   constructor() {
     const idx = new Uint32Array(MAX_SEGMENTS * 6);
@@ -76,17 +114,17 @@ export class SkidMarks {
     for (const t of this.trails) t.active = false;
   }
 
-  update(car: Car, surface: Surface): void {
+  /**
+   * `surfaces`: piso debaixo de cada roda (FL, FR, RL, RR), ou um só para as quatro.
+   * Cada piso marca à sua maneira: sulcos escuros na terra, borracha preta no
+   * asfalto, fibra calcada (pouco visível) na alcatifa e relva arrancada na relva.
+   */
+  update(car: Car, surfaces: Surface | readonly Surface[]): void {
     const p = car.params;
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
     const fx = cos;
     const fz = -sin;
-    // terra marca mais (sulcos), alcatifa/asfalto deixam borracha escura
-    const soft = surface.dust > 0.3;
-    if (soft) this.tint.set(surface.color).multiplyScalar(0.45);
-    else this.tint.setRGB(0.02, 0.02, 0.02);
-    const strength = soft ? 0.55 : 0.4;
     for (let i = 0; i < 4; i++) {
       const lx = i < 2 ? p.cgToFront : -p.cgToRear;
       const ly = i % 2 === 0 ? p.trackWidth / 2 : -p.trackWidth / 2;
@@ -94,8 +132,9 @@ export class SkidMarks {
       const z = car.z - lx * sin - ly * cos;
       const w = car.wheels[i];
       const t = this.trails[i];
+      const style = markStyle(Array.isArray(surfaces) ? surfaces[i] : (surfaces as Surface));
       const slide = THREE.MathUtils.clamp((w.slip - 0.7) * 1.6, 0, 1);
-      const alpha = car.speed > 0.4 ? slide * strength : 0;
+      const alpha = car.speed > 0.4 ? slide * style.strength : 0;
       const d = Math.hypot(x - t.x, z - t.z);
       if (d > 0.6 || alpha < 0.03) {
         // salto (carro reposto) ou roda sem deslizar: termina a tira
@@ -119,7 +158,7 @@ export class SkidMarks {
       const nlz = z - dx * hw;
       const nrx = x - dz * hw;
       const nrz = z + dx * hw;
-      this.pushQuad(t.lx, t.lz, t.rx, t.rz, nrx, nrz, nlx, nlz, t.alpha, alpha);
+      this.pushQuad(t.lx, t.lz, t.rx, t.rz, nrx, nrz, nlx, nlz, t.alpha, alpha, style.color);
       t.x = x;
       t.z = z;
       t.lx = nlx;
@@ -142,12 +181,12 @@ export class SkidMarks {
     t.alpha = alpha * 0.3; // começa a esbater, sem corte seco
   }
 
-  private pushQuad(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number, a0: number, a1: number): void {
+  private pushQuad(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number, a0: number, a1: number, tint: THREE.Color): void {
     const q = this.next;
     const v = q * 12;
     this.pos.set([ax, Y, az, bx, Y, bz, cx, Y, cz, dx, Y, dz], v);
     const c = q * 16;
-    const { r, g, b } = this.tint;
+    const { r, g, b } = tint;
     this.col.set([r, g, b, a0, r, g, b, a0, r, g, b, a1, r, g, b, a1], c);
     if (this.dirtyFrom < 0) this.dirtyFrom = q;
     this.dirtyTo = q;

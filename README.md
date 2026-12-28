@@ -15,7 +15,8 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
   - colisões com as barreiras por impulsos sequenciais em 8 pontos do chassis (o carro roda ao bater,
     perde velocidade a raspar, não treme encostado e nunca sai da pista)
 - Sistema de pisos (terra batida, terra solta, alcatifa, asfalto, relva, corretores) com piso por roda:
-  zonas ao longo da volta ou só numa faixa lateral, e corretores automáticos no interior das curvas
+  zonas ao longo da volta ou só numa faixa lateral, e corretores automáticos no interior das curvas;
+  cada piso tem aspeto próprio (as zonas laterais também se veem) e o pó e as marcas seguem o piso de cada roda
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
@@ -61,6 +62,7 @@ npm run brake-test   # travagem, trail braking e ESC
 npm run handling-test # travar a curvar, curvas lentas/rápidas, slalom
 npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
 npm run barrier-touch-test # toques leves só abanam; embates fortes fazem rodar
+npm run surface-test # pisos: aderência, travagem e velocidade em cada um (ordem e valores)
 ```
 
 ### Estrutura

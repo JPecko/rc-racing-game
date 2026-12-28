@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { KERB_WIDTH, type Track } from '../track/track';
 
 /**
- * Visual provisório dos elementos de pista que afetam a física mas que o
- * piso base não mostra: corretores (riscas vermelhas/brancas no interior
- * das curvas) e zonas de piso só numa faixa lateral.
+ * Corretores (riscas vermelhas/brancas no interior das curvas), por cima do
+ * piso. As zonas de piso (também as laterais) vêm pintadas no próprio piso
+ * (trackMesh.ts).
  */
 export function buildTrackFeatures(track: Track): THREE.Group {
   const g = new THREE.Group();
@@ -22,15 +22,6 @@ export function buildTrackFeatures(track: Track): THREE.Group {
     g.add(
       strip(track, idx, () => [lat0, lat1], (i) => (Math.floor(track.dist[i] / stripe) % 2 === 0 ? red : white), 0.006),
     );
-  }
-
-  for (const z of track.lateralZones) {
-    const lo = Math.max(-track.halfWidth, z.latMin);
-    const hi = Math.min(track.halfWidth, z.latMax);
-    const idx: number[] = [];
-    for (let i = z.from; i !== z.to; i = (i + 1) % n) idx.push(i);
-    const c = new THREE.Color(z.surface.color);
-    g.add(strip(track, idx, () => [lo, hi], () => c, 0.004));
   }
   return g;
 }

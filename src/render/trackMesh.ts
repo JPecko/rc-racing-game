@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
 import type { Track } from '../track/track';
 import { buildEnvironment } from './environment';
 import { buildGround } from './ground';
 import { planEnvironment } from './layout';
-import { patchSurfaceMaterial } from './surfaceShader';
-import { bannerTexture, canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
+import { patchTrackSurfaceMaterial } from './surfaceShader';
+import { bannerTexture, canvasTexture, clamp255, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildTrackFeatures } from './trackFeatures';
 
 const BARRIER_R = 0.07;
@@ -66,56 +67,292 @@ function boxBlur(src: Float32Array, r: number): Float32Array {
 }
 
 /**
- * Textura do piso ao longo da pista (u = distância percorrida, v = lado): é um
- * multiplicador de luminosidade — a cor vem do piso de cada amostra (vertex color).
- * Tem o sulco da trajetória com marcas de pneus, gravilha solta junto às
- * barreiras e a sombra de contacto das barreiras.
+ * Classes de aspeto do piso (uma por tipo de piso; o corretor tem malha própria
+ * por cima, por isso por baixo dele fica a terra batida). A classe 0 (terra
+ * batida) é a que sobra no mapa de classes; as outras têm um canal cada.
  */
-function surfaceTexture(track: Track, edge: number): THREE.Texture {
-  const W = Math.min(4096, Math.ceil((track.length * 16) / 64) * 64);
-  const H = 64;
-  const c = makeCanvas(W, H);
-  const ctx = c.getContext('2d')!;
-  const img = ctx.createImageData(W, H);
-  const d = img.data;
-  const line = racingLine(track);
-  const rnd = mulberry32(9);
-  const grain = fbm(256, 16, 3, 4, 0.55);
-  const hw = track.halfWidth;
-  const g2 = (x: number, s: number) => Math.exp(-(x * x) / (s * s));
-  // pequenas variações lentas do sulco (carros diferentes, voltas diferentes)
-  const wob = fbm(256, 8, 2, 8, 0.5);
-  for (let x = 0; x < W; x++) {
-    const f = x / W;
-    const i = Math.min(track.count - 1, Math.floor(f * track.count));
-    const lr = line[i] + (wob[x % 256] - 0.5) * 0.25;
-    const dust = track.surfaceAt(i).dust;
-    for (let y = 0; y < H; y++) {
-      const L = (y / (H - 1)) * 2 * edge - edge;
-      const gn = grain[(y * 4 % 256) * 256 + (x % 256)] - 0.5;
-      let v = 0.92 + gn * 0.12;
-      const o = L - lr;
-      // sulco compactado e mais escuro, com halo
-      v -= 0.2 * g2(o, 0.42) + 0.07 * g2(o, 1.0);
-      // marcas de pneus dentro do sulco (pares, à largura de via de um 1/10)
-      v -= 0.07 * (g2(o - 0.125, 0.035) + g2(o + 0.125, 0.035)) + 0.04 * (g2(o - 0.3, 0.04) + g2(o + 0.05, 0.03));
-      // gravilha solta junto às barreiras (mais clara, com pedrinhas)
-      const loose = smoothstep(hw - 0.55, hw - 0.1, Math.abs(L)) * Math.min(1, dust * 1.5);
-      v += loose * (0.06 + (rnd() < 0.08 ? (rnd() - 0.3) * 0.35 : 0));
-      // sombra de contacto e piso por baixo das barreiras
-      v -= 0.25 * smoothstep(hw - 0.12, hw + 0.04, Math.abs(L));
-      const p = (y * W + x) * 4; // com flipY, a linha 0 é v=1 (lado direito, L = -edge)
-      const b = Math.max(0, Math.min(255, v * 255));
-      d[p] = d[p + 1] = d[p + 2] = b;
-      d[p + 3] = 255;
+const Look = { Clay: 0, Loose: 1, Asphalt: 2, Carpet: 3, Grass: 4 } as const;
+type Look = (typeof Look)[keyof typeof Look];
+const LOOKS = 5;
+const LOOK_OF: Record<SurfaceId, Look> = {
+  clay: Look.Clay,
+  kerb: Look.Clay,
+  looseDirt: Look.Loose,
+  asphalt: Look.Asphalt,
+  carpet: Look.Carpet,
+  grass: Look.Grass,
+};
+/** canal do mapa de classes (R, G, B, A) de cada classe; a terra batida é o resto */
+const CLASS_CHANNEL = [-1, 3, 0, 1, 2];
+
+/** cor sRGB 0..1 de '#rrggbb' */
+function rgb(hex: string): [number, number, number] {
+  const v = parseInt(hex.slice(1), 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+}
+
+/** piso de base num ponto da pista (zonas laterais incluídas, corretores não) */
+function baseSurface(track: Track, index: number, lateral: number): Surface {
+  const n = track.count;
+  const i = ((index % n) + n) % n;
+  for (let k = track.lateralZones.length - 1; k >= 0; k--) {
+    const z = track.lateralZones[k];
+    const inside = z.from <= z.to ? i >= z.from && i < z.to : i >= z.from || i < z.to;
+    if (inside && lateral >= z.latMin && lateral <= z.latMax) return z.surface;
+  }
+  return track.surfaceAt(i);
+}
+
+/** amostra de um mosaico de ruído 256² com `k` píxeis por metro (repete-se sem costuras) */
+function tile(t: Float32Array, u: number, v: number, k: number): number {
+  const x = Math.floor(u * k) & 255;
+  const y = Math.floor(v * k) & 255;
+  return t[y * 256 + x];
+}
+
+/** desfoque em caixa de raio r, em linhas (com volta) ou colunas (sem volta) */
+function blurRows(src: Float32Array, W: number, H: number, r: number): Float32Array {
+  const out = new Float32Array(src.length);
+  const k = 1 / (2 * r + 1);
+  for (let y = 0; y < H; y++) {
+    const o = y * W;
+    let acc = 0;
+    for (let d = -r; d <= r; d++) acc += src[o + ((d + W) % W)];
+    for (let x = 0; x < W; x++) {
+      out[o + x] = acc * k;
+      acc += src[o + ((x + r + 1) % W)] - src[o + ((x - r + W) % W)];
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const tex = canvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  return out;
 }
+function blurCols(src: Float32Array, W: number, H: number, r: number): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      let acc = 0;
+      let n = 0;
+      for (let d = -r; d <= r; d++) {
+        const yy = y + d;
+        if (yy < 0 || yy >= H) continue;
+        acc += src[yy * W + x];
+        n++;
+      }
+      out[y * W + x] = acc / n;
+    }
+  }
+  return out;
+}
+
+/**
+ * Mapas do piso ao longo da pista (u = distância percorrida, v = lado; v = 0 é a
+ * borda esquerda), pintados texel a texel com o piso de cada ponto — zonas
+ * laterais incluídas — para o piloto ver onde a aderência muda:
+ *  - cor (sRGB) e, no alfa, a rugosidade
+ *  - classes (RGBA = asfalto, alcatifa, relva, terra solta; o resto é terra batida),
+ *    que o shader usa para o detalhe fino e o relevo de cada piso
+ * As fronteiras entre pisos são suaves (~5–10 cm) e, entre terra e relva, irregulares;
+ * as do asfalto e da alcatifa são direitas e nítidas.
+ *
+ * Aspeto de cada piso:
+ *  - terra batida: sulco compactado e mais escuro na trajetória, com marcas de pneus,
+ *    e gravilha solta junto às barreiras
+ *  - terra solta: mais clara e amarelada, com pedrinhas e montes de terra empurrada
+ *    para os lados; na trajetória vê-se a base compactada
+ *  - asfalto: escuro, de grão fino, com a trajetória emborrachada e "marbles" (borracha
+ *    e pó) fora dela; linha branca pintada junto às barreiras
+ *  - alcatifa: feltro azul com a trajetória gasta (fibra calcada e acinzentada); as
+ *    juntas e o tom alternado dos rolos vêm do shader
+ *  - relva: cortada às riscas claras/escuras, linhas de cal junto às barreiras para a
+ *    pista se distinguir do relvado, e a trajetória gasta a mostrar a terra
+ */
+function surfaceMaps(track: Track, edge: number): { color: THREE.DataTexture; classes: THREE.DataTexture } {
+  const W = Math.min(4096, Math.ceil((track.length * 16) / 64) * 64);
+  const H = 128;
+  const n = track.count;
+  const spacing = track.length / n;
+  const hw = track.halfWidth;
+  const line = racingLine(track);
+  const rnd = mulberry32(9);
+  const grain = fbm(256, 32, 3, 4, 0.55);
+  const mottle = fbm(256, 8, 3, 31, 0.5);
+  const warpA = fbm(256, 16, 3, 21, 0.55);
+  const warpB = fbm(256, 16, 3, 22, 0.55);
+  // pequenas variações lentas da trajetória (carros diferentes, voltas diferentes)
+  const wob = fbm(256, 8, 2, 8, 0.5);
+  const g2 = (x: number, s: number) => Math.exp(-(x * x) / (s * s));
+  const latOf = (y: number) => edge * (1 - (2 * (y + 0.5)) / H);
+
+  // 1) classe de cada texel, com a fronteira deformada por ruído (bordas naturais)
+  const weights: Float32Array[] = [];
+  for (let c = 0; c < LOOKS; c++) weights.push(new Float32Array(W * H));
+  for (let x = 0; x < W; x++) {
+    const s = ((x + 0.5) / W) * track.length;
+    for (let y = 0; y < H; y++) {
+      const L = latOf(y);
+      const i0 = Math.floor(s / spacing);
+      let look = LOOK_OF[baseSurface(track, i0, L).id];
+      // terra e relva têm bordas irregulares; asfalto e alcatifa, bordas direitas
+      if (look === Look.Clay || look === Look.Loose || look === Look.Grass) {
+        const dl = (tile(warpA, s, L, 24) - 0.5) * 0.5;
+        const ds = (tile(warpB, s, L, 24) - 0.5) * 1.6;
+        const w = LOOK_OF[baseSurface(track, Math.floor((s + ds) / spacing), L + dl).id];
+        if (w === Look.Clay || w === Look.Loose || w === Look.Grass) look = w;
+      }
+      weights[look][y * W + x] = 1;
+    }
+  }
+  // 2) transições suaves na terra e na relva; o asfalto e a alcatifa ficam com a borda
+  //    nítida (só a filtragem da textura), por isso no fim normalizam-se os pesos
+  const used: number[] = [];
+  for (let c = 0; c < LOOKS; c++) {
+    if (!weights[c].some((v) => v > 0)) continue;
+    used.push(c);
+    if (c !== Look.Asphalt && c !== Look.Carpet) weights[c] = blurCols(blurRows(weights[c], W, H, 1), W, H, 2);
+  }
+  for (let p = 0; p < W * H; p++) {
+    let sum = 0;
+    for (const c of used) sum += weights[c][p];
+    if (sum > 0 && Math.abs(sum - 1) > 1e-4) for (const c of used) weights[c][p] /= sum;
+  }
+
+  const clay = rgb(SURFACES.clay.color);
+  const loose = rgb('#a27f55');
+  const asphalt = rgb(SURFACES.asphalt.color);
+  const carpet = rgb(SURFACES.carpet.color);
+  const carpetWorn = rgb('#454c55');
+  const grass = rgb(SURFACES.grass.color);
+  const soil = rgb('#8a7650');
+  const paint = rgb('#e2e2dc');
+  const chalk = rgb('#eef0e6');
+
+  const color = new Uint8Array(W * H * 4);
+  const classes = new Uint8Array(W * H * 4);
+  const out = [0, 0, 0];
+  let rough = 1;
+  const set = (c: [number, number, number], v: number) => {
+    out[0] = c[0] * v;
+    out[1] = c[1] * v;
+    out[2] = c[2] * v;
+  };
+  const mix = (c: [number, number, number], v: number, t: number) => {
+    out[0] += (c[0] * v - out[0]) * t;
+    out[1] += (c[1] * v - out[1]) * t;
+    out[2] += (c[2] * v - out[2]) * t;
+  };
+  for (let x = 0; x < W; x++) {
+    const f = (x + 0.5) / W;
+    const s = f * track.length;
+    const i = Math.min(n - 1, Math.floor(f * n));
+    const lr = line[i] + (wob[x & 255] - 0.5) * 0.25;
+    // riscas do corte da relva, de través (um corta-relva de ~1,5 m)
+    const mow = Math.tanh(Math.sin((s / 1.5) * Math.PI) * 4);
+    for (let y = 0; y < H; y++) {
+      const L = latOf(y);
+      const aL = Math.abs(L);
+      const o = L - lr;
+      const gn = tile(grain, s, L, 32) - 0.5;
+      const mt = tile(mottle, s, L, 12) - 0.5;
+      const p = y * W + x;
+      let r = 0, g = 0, b = 0, ro = 0;
+      for (const c of used) {
+        const w = weights[c][p];
+        if (w < 0.004) continue;
+        switch (c) {
+          case Look.Clay: {
+            let v = 0.92 + gn * 0.12;
+            // sulco compactado e mais escuro, com halo e marcas de pneus (à largura de via de um 1/10)
+            v -= 0.2 * g2(o, 0.42) + 0.07 * g2(o, 1.0);
+            v -= 0.07 * (g2(o - 0.125, 0.035) + g2(o + 0.125, 0.035)) + 0.04 * (g2(o - 0.3, 0.04) + g2(o + 0.05, 0.03));
+            // gravilha solta junto às barreiras (mais clara, com pedrinhas)
+            const gravel = smoothstep(hw - 0.55, hw - 0.1, aL) * 0.9;
+            v += gravel * (0.06 + (rnd() < 0.08 ? (rnd() - 0.3) * 0.35 : 0));
+            set(clay, v);
+            rough = clamp01(0.95 - (0.5 - Math.pow(v, 2.2)) * 0.7);
+            break;
+          }
+          case Look.Loose: {
+            let v = 1.0 + gn * 0.24 + mt * 0.3;
+            // pedrinhas claras e escuras
+            if (rnd() < 0.07) v += (rnd() - 0.45) * 0.55;
+            // terra empurrada para fora da trajetória
+            v += 0.08 * (g2(o - 0.62, 0.2) + g2(o + 0.62, 0.2));
+            v -= 0.06 * (g2(o - 0.125, 0.04) + g2(o + 0.125, 0.04));
+            set(loose, v);
+            // na trajetória vê-se a base compactada, mais escura
+            mix(clay, 0.78 + gn * 0.1, 0.5 * g2(o, 0.34));
+            rough = 1;
+            break;
+          }
+          case Look.Asphalt: {
+            let v = 1.0 + gn * 0.08 + mt * 0.2;
+            // trajetória emborrachada
+            const rub = 0.3 * g2(o, 0.4) + 0.1 * g2(o, 0.95);
+            v -= rub;
+            // borracha e pó ("marbles") fora da trajetória, junto às barreiras
+            v += 0.14 * smoothstep(hw - 0.75, hw - 0.2, aL) * (0.5 + rnd());
+            set(asphalt, v);
+            rough = 0.84 - rub * 0.7;
+            // linha branca pintada
+            const ln = smoothstep(0.034, 0.018, Math.abs(aL - (hw - 0.2))) * (0.85 + gn * 0.3);
+            if (ln > 0) {
+              mix(paint, 0.92 + gn * 0.15, ln);
+              rough += (0.7 - rough) * ln;
+            }
+            break;
+          }
+          case Look.Carpet: {
+            const v = 1.0 + gn * 0.08 + mt * 0.18;
+            set(carpet, v);
+            // trajetória gasta: fibra calcada, acinzentada pela borracha
+            const worn = 0.7 * g2(o, 0.4) + 0.2 * g2(o, 1.0);
+            mix(carpetWorn, v * 0.9, worn);
+            rough = 1;
+            break;
+          }
+          case Look.Grass: {
+            let v = (1 + mow * 0.09) * (1 + gn * 0.16 + mt * 0.22);
+            if (rnd() < 0.03) v += (rnd() - 0.5) * 0.3;
+            set(grass, v);
+            // trajetória gasta: relva rala, vê-se a terra
+            mix(soil, 0.95 + gn * 0.2, 0.55 * g2(o, 0.3) + 0.15 * g2(o, 0.85));
+            rough = 0.88;
+            // linhas de cal (um pouco falhadas)
+            const ln = smoothstep(0.04, 0.022, Math.abs(aL - (hw - 0.15))) * clamp01(0.7 + gn * 1.2);
+            if (ln > 0) mix(chalk, 0.95, ln * 0.9);
+            break;
+          }
+        }
+        r += out[0] * w;
+        g += out[1] * w;
+        b += out[2] * w;
+        ro += rough * w;
+        const ch = CLASS_CHANNEL[c];
+        if (ch >= 0) classes[p * 4 + ch] = Math.round(w * 255);
+      }
+      // sombra de contacto e piso por baixo das barreiras
+      const sh = 1 - 0.27 * smoothstep(hw - 0.12, hw + 0.04, aL);
+      color[p * 4] = clamp255(r * sh * 255);
+      color[p * 4 + 1] = clamp255(g * sh * 255);
+      color[p * 4 + 2] = clamp255(b * sh * 255);
+      color[p * 4 + 3] = clamp255(ro * 255);
+    }
+  }
+  const mk = (data: Uint8Array, srgb: boolean) => {
+    const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+  return { color: mk(color, true), classes: mk(classes, false) };
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -127,15 +364,12 @@ function buildSurface(track: Track): THREE.Mesh {
   const hw = track.halfWidth + BARRIER_R; // o piso passa por baixo das barreiras
   const pos = new Float32Array((n + 1) * 2 * 3);
   const uv = new Float32Array((n + 1) * 2 * 2);
-  const col = new Float32Array((n + 1) * 2 * 3);
   const nrm = new Float32Array((n + 1) * 2 * 3);
-  const c = new THREE.Color();
   for (let k = 0; k <= n; k++) {
     const i = k % n;
     const lx = track.leftX(i);
     const lz = track.leftZ(i);
     const s = k === n ? track.length : track.dist[i];
-    c.set(track.surfaceAt(i).color);
     for (let side = 0; side < 2; side++) {
       const sign = side === 0 ? 1 : -1;
       const v = (k * 2 + side) * 3;
@@ -146,9 +380,6 @@ function buildSurface(track: Track): THREE.Mesh {
       const t = (k * 2 + side) * 2;
       uv[t] = s / track.length;
       uv[t + 1] = side;
-      col[v] = c.r;
-      col[v + 1] = c.g;
-      col[v + 2] = c.b;
     }
   }
   const idx: number[] = [];
@@ -159,16 +390,15 @@ function buildSurface(track: Track): THREE.Mesh {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   geo.setIndex(idx);
+  const maps = surfaceMaps(track, hw);
   const mat = new THREE.MeshStandardMaterial({
-    map: surfaceTexture(track, hw),
-    vertexColors: true,
-    roughness: 0.95,
+    map: maps.color,
+    roughness: 1,
     side: THREE.DoubleSide,
   });
-  patchSurfaceMaterial(mat, { fine: 0.55, mid: 0.28, coarse: 0.22, fineScale: 2.6, bump: 2.2, roughFromMap: 0.7 });
+  patchTrackSurfaceMaterial(mat, maps.classes);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;

@@ -9,11 +9,19 @@ import type { TrackDef } from '../track';
  *  2. Contra-reta curta → chicane esquerda-direita (T2–T3)
  *  3. Curva de duplo ápice à esquerda (T4)
  *  4. "S" rápido em que apetece não levantar o pé (T5–T6)
- *  5. Curva de raio decrescente (T7) com saída em terra solta
+ *  5. Curva de raio decrescente (T7)
  *  6. Reta de trás → curva larga em dois tempos para a reta da meta (T8–T9)
  *
- * Corretores automáticos no interior das curvas apertadas; terra solta à
- * saída do raio decrescente e no exterior do gancho.
+ * Só terra: terra batida e terra solta. A terra solta (mais clara, com pedrinhas)
+ * fica onde a trajetória larga apetece, para premiar quem acerta na linha:
+ *  - exterior do gancho (T1): quem trava tarde e entra largo apanha a gravilha
+ *    acumulada pelos outros carros
+ *  - exterior entre os dois ápices do T4: quem não volta a apertar escorrega
+ *  - metade de fora da saída do raio decrescente (T7): quem abre o gás cedo demais
+ *    e alarga perde a tração à entrada da reta de trás
+ *  - exterior a meio do T8–T9: a linha "redonda" por fora é mais lenta do que
+ *    apertar os dois ápices
+ * Corretores automáticos no interior das curvas apertadas.
  */
 export const QUINTA_DO_PO: TrackDef = {
   // id novo com o traçado novo: os fantasmas do traçado antigo deixam de servir
@@ -24,10 +32,14 @@ export const QUINTA_DO_PO: TrackDef = {
   driverStand: [-2, -6],
   kerbs: 'auto',
   zones: [
-    // terra solta à saída do raio decrescente: quem abre o gás cedo demais escorrega
-    { from: 0.6, to: 0.67, surface: 'looseDirt' },
-    // "gravilha" acumulada no exterior do gancho: castiga quem entra largo
-    { from: 0.12, to: 0.19, surface: 'looseDirt', latMin: 0.6 },
+    // T1, gancho: "gravilha" acumulada no exterior (esquerda), da travagem à saída
+    { from: 0.115, to: 0.19, surface: 'looseDirt', latMin: 0.6 },
+    // T4, duplo ápice à esquerda: exterior (direita) entre os dois ápices
+    { from: 0.34, to: 0.375, surface: 'looseDirt', latMax: -0.75 },
+    // T7, saída do raio decrescente: metade de fora (esquerda) até à reta de trás
+    { from: 0.595, to: 0.67, surface: 'looseDirt', latMin: 0.05 },
+    // T8–T9: exterior (esquerda) entre os dois tempos da curva
+    { from: 0.83, to: 0.89, surface: 'looseDirt', latMin: 0.7 },
   ],
   points: [
     // reta da meta (para +x)
