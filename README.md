@@ -54,6 +54,10 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Câmaras: perseguição, palanque (como um piloto RC real) e vista de cima
 - Cenário com árvores e pedras digitalizadas (Poly Haven, CC0 — ver [ASSETS.md](ASSETS.md)),
   instanciadas e com níveis de detalhe; se os modelos não carregarem, ficam as versões procedimentais
+- Gráficos em três níveis (menu → Gráficos; mudar recarrega o jogo). Baixo = sem efeitos extra;
+  Médio = relevo do piso (parallax occlusion mapping), luz através das folhas, sombras do sol em cascata
+  (perto e longe), poças com ondulação e salpicos, pó volumétrico; Alto = tudo isso mais ar quente a tremer
+  sobre o asfalto, raios de sol no ar e desfocagem de movimento (o carro fica nítido)
 
 ## Controlos
 
@@ -96,6 +100,7 @@ src/
   track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas), defs/ (uma pista por ficheiro, shapes.ts),
              racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
   render/    cena Three.js: pista, carro, pó, câmaras; bridge.ts (ponte e túnel); assets.ts (carregamento de glTF),
+             fx/ (efeitos na cena e níveis de gráficos: settings.ts), post/ (efeitos de ecrã: pipeline.ts),
              vegetation.ts (árvores e pedras digitalizadas),
              car/ (buggy 1/10 detalhado gerado por código, pintura com verniz e flocos metálicos)
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições;
@@ -108,7 +113,8 @@ public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
 
 Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, `?drive=…`, `?stats`,
-`?reflections=off|low|high`; `?track=<id>` escolhe a pista; `?at=<m>` põe o carro a essa distância da meta (ex.: na ponte); `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
+`?reflections=off|low|high`; `?gfx=high|medium|low` e `?fx=none|all|-id,+id` (efeitos gráficos, ids em
+`render/fx/settings.ts`), `?post=on` (pós-processamento sem efeitos), `?heatHaze=debug`, `?godrays=debug|mask`; `?track=<id>` escolhe a pista; `?at=<m>` põe o carro a essa distância da meta (ex.: na ponte); `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
 `?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
 (opcional `&players=N&heats=N`), para capturas de ecrã.
 

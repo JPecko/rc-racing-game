@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS } from './layout';
@@ -307,6 +308,11 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
     alphaTest: 0.45,
     roughness: 0.9,
   });
+  // luz do sol através das folhas de erva (só com o efeito ligado)
+  if (FX.leafTranslucency) {
+    mat.onBeforeCompile = (shader) => applyLeafTranslucency(shader, 0.3);
+    mat.customProgramCacheKey = () => leafCacheKey('grass-tuft');
+  }
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
   const m = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
