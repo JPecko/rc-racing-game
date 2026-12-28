@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BUGGY_1_10, Car, type CarInput } from '../physics/car';
 import { collideWithBarriers } from '../physics/collision';
+import { applySlope } from '../physics/slope';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
 import { WheelSurfaceSampler } from '../track/surfaceSampler';
 import { buildTrackScene } from '../render/trackMesh';
@@ -38,6 +39,8 @@ const SLOW_FRAME = 1 / 40;
 interface RaceGhost {
   lap: GhostLap;
   mesh: CarMesh;
+  /** índice do fantasma na pista (para a altura: fica no seu nível no cruzamento) */
+  hint: { index: number };
 }
 
 /**
@@ -99,6 +102,16 @@ export class Game {
   private readonly q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
   private readonly ghostPose: GhostPose = { x: 0, z: 0, yaw: 0, steer: 0 };
   private carIndex = -1;
+  /** altura do chão debaixo do carro (pistas com ponte e rampas; 0 numa pista plana) */
+  private carY = 0;
+  /** índice do fantasma do contra-relógio na pista */
+  private readonly ghostHint = { index: -1 };
+  private readonly gq: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  /** ?at=<metros>: põe o carro a essa distância da meta (depuração / capturas) */
+  private readonly debugAt = (() => {
+    const v = new URLSearchParams(location.search).get('at');
+    return v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+  })();
   private accumulator = 0;
   private lastFrame = performance.now();
   private dustAcc = 0;
@@ -303,7 +316,7 @@ export class Game {
       mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
       this.scene.add(mesh.root);
-      this.raceGhosts.push({ lap, mesh });
+      this.raceGhosts.push({ lap, mesh, hint: { index: -1 } });
     }
     const fastest = spec.ghosts.reduce<GhostLap | null>((a, g) => (a == null || g.time < a.time ? g : a), null);
     this.gapRef = fastest ? { ref: new RaceDeltaRef(this.track, fastest, this.race.reversed), ghost: fastest } : null;
@@ -379,6 +392,7 @@ export class Game {
     const i = gridIndex(this.track, rev);
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
     this.carIndex = i;
+    this.carY = this.track.py[i];
     this.hopY = this.hopV = 0;
     this.carMesh.root.position.y = 0;
     this.skidMarks.clear();
@@ -403,6 +417,7 @@ export class Game {
     this.ghostMesh?.dispose();
     this.ghostMesh = null;
     this.deltaRef = null;
+    this.ghostHint.index = -1;
     if (this.best) {
       this.ghostMesh = new CarMesh(BUGGY_1_10, this.best.color, true);
       hideFromReflections(this.ghostMesh.root);
@@ -415,18 +430,25 @@ export class Game {
 
   /** coloca o carro uns metros antes da meta, para fazer a volta lançada */
   private placeAtStart(): void {
-    const back = Math.round(6 / (this.track.length / this.track.count));
-    const i = indexAtProgress(this.track.count, -back, this.taReversed);
+    const spacing = this.track.length / this.track.count;
+    const back = Math.round(6 / spacing);
+    let i = indexAtProgress(this.track.count, -back, this.taReversed);
+    // ?at=<m>: noutro ponto da volta (distância no sentido normal da pista)
+    if (this.debugAt != null) i = ((Math.round(this.debugAt / spacing) % this.track.count) + this.track.count) % this.track.count;
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.taReversed));
     this.carIndex = i;
+    this.carY = this.track.py[i];
     this.timer.reset();
     this.rig.cut();
   }
 
   private resetCar(manual: boolean): void {
-    this.track.query(this.car.x, this.car.z, this.carIndex, this.q);
+    // com o índice atual: no cruzamento fica no seu nível (ponte ou túnel)
+    this.track.query(this.car.x, this.car.z, this.carIndex, this.q, this.carY);
     const i = this.q.index;
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.reversed));
+    this.carIndex = i;
+    this.carY = this.track.py[i];
     if (manual) {
       this.timer.invalidate();
       this.hud.toast('Carro reposto — volta anulada');
@@ -498,7 +520,28 @@ export class Game {
       this.hopY = 0;
       this.hopV = 0;
     }
-    this.carMesh.root.position.y = this.hopY;
+  }
+
+  /**
+   * Assenta uma malha de carro no chão (depois de `CarMesh.update`): altura do
+   * piso e inclinação da rampa no sentido em que o carro aponta. Numa pista
+   * plana fica como antes (y = 0, sem inclinação).
+   */
+  private placeOnGround(mesh: CarMesh, y: number, distance: number, yaw: number): void {
+    mesh.root.position.y = y;
+    const g = this.track.hasElevation ? this.track.gradeAtDistance(distance) : 0;
+    const i = this.gq.index;
+    // declive ao longo da frente do carro (a pista não tem inclinação lateral)
+    const along = Math.cos(yaw) * this.track.tx[i] - Math.sin(yaw) * this.track.tz[i];
+    mesh.root.rotation.z = g === 0 ? 0 : Math.atan(g * along);
+  }
+
+  /** consulta à pista para um fantasma, a seguir o seu índice (no cruzamento fica no seu nível) */
+  private ghostGround(x: number, z: number, hint: { index: number }): TrackQuery {
+    // sem índice ainda (início da volta, junto à meta): pelo plano, ao nível do chão
+    this.track.query(x, z, hint.index, this.gq, hint.index < 0 ? 0 : undefined);
+    hint.index = this.gq.index;
+    return this.gq;
   }
 
   private physicsStep(): void {
@@ -508,6 +551,8 @@ export class Game {
     // competição: carro preso na contagem e sem comandos depois da meta
     this.race?.applyInput(input);
     car.step(PHYSICS_DT, input, surface);
+    // rampas: componente do peso ao longo do declive (nada numa pista plana)
+    applySlope(car, this.track, this.carIndex, PHYSICS_DT);
     const impact = collideWithBarriers(car, this.track, this.carIndex);
     // pequeno salto visual nos toques (proporcional à força do impacto)
     if (impact > 0.6) this.hopV = Math.max(this.hopV, Math.min(0.7, (impact - 0.6) * 0.25));
@@ -516,6 +561,7 @@ export class Game {
     // se o carro se afastou demasiado (ex.: atravessou a barreira), repõe
     if (Math.abs(this.q.lateral) > this.track.halfWidth + 1) this.resetCar(false);
     this.carIndex = this.q.index;
+    if (this.track.hasElevation) this.carY = this.track.heightAtDistance(this.q.distance);
     if (this.race) {
       this.raceStep(this.race);
       return;
@@ -623,7 +669,7 @@ export class Game {
         const [lx, ly] = wl[i];
         const x = car.x + lx * cos - ly * sin;
         const z = car.z - lx * sin - ly * cos;
-        this.dust.emit(x, 0.02, z, car.vx, car.vz, Math.min(1, intensity));
+        this.dust.emit(x, this.carY + 0.02, z, car.vx, car.vz, Math.min(1, intensity));
       }
     }
   }
@@ -632,26 +678,38 @@ export class Game {
     const car = this.car;
     this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.accLong, car.accLat);
     this.updateHop(dt);
+    if (this.track.hasElevation) {
+      this.track.query(car.x, car.z, this.carIndex, this.gq);
+      this.placeOnGround(this.carMesh, this.carY + this.hopY, this.gq.distance, car.yaw);
+    } else {
+      this.carMesh.root.position.y = this.hopY;
+    }
 
     if (this.ghostMesh && this.best) {
       const pose = !this.race && this.showGhost && this.timer.running ? ghostPoseAt(this.best, this.timer.lapTime, this.ghostPose) : null;
       this.ghostMesh.setVisible(pose != null);
-      if (pose) this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
+      if (pose) {
+        this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
+        if (this.track.hasElevation) {
+          const gq = this.ghostGround(pose.x, pose.z, this.ghostHint);
+          this.placeOnGround(this.ghostMesh, this.track.heightAtDistance(gq.distance), gq.distance, pose.yaw);
+        }
+      }
     }
 
-    this.skidMarks.update(car, this.track.surfaceAt(this.carIndex));
+    this.skidMarks.update(car, this.track.surfaceAt(this.carIndex), this.carY);
 
-    this.rig.update(dt, car);
+    this.rig.update(dt, car, this.carY, this.carIndex);
     if (this.debugView) {
       const [x, y, z, lx, ly, lz] = this.debugView;
-      this.rig.camera.position.set(car.x + x, y, car.z + z);
-      this.rig.camera.lookAt(car.x + lx, ly, car.z + lz);
+      this.rig.camera.position.set(car.x + x, this.carY + y, car.z + z);
+      this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
     // a luz do sol segue o carro, com o centro "agarrado" à grelha de texels da
     // sombra no espaço da luz (evita que as sombras tremam quando o carro anda)
     const texel = (SHADOW_HALF * 2) / this.sun.shadow.mapSize.x;
-    const c = this.shadowCenter.set(car.x, 0, car.z);
+    const c = this.shadowCenter.set(car.x, this.carY, car.z);
     const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
     const u = Math.round(c.dot(SUN_UP) / texel) * texel;
     const d = c.dot(SUN_DIR);
@@ -717,8 +775,14 @@ export class Game {
       g.mesh.setVisible(pose != null);
       if (!pose) return this.hud.placeGhostLabel(i, null);
       g.mesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
+      let gy = 0;
+      if (this.track.hasElevation) {
+        const gq = this.ghostGround(pose.x, pose.z, g.hint);
+        gy = this.track.heightAtDistance(gq.distance);
+        this.placeOnGround(g.mesh, gy, gq.distance, pose.yaw);
+      }
       // etiqueta com o nome, projetada para o ecrã por cima do carro
-      const p = this.labelPos.set(pose.x, 0.42, pose.z);
+      const p = this.labelPos.set(pose.x, gy + 0.42, pose.z);
       const far = p.distanceToSquared(cam.position) > 45 * 45;
       p.project(cam);
       if (far || p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) return this.hud.placeGhostLabel(i, null);

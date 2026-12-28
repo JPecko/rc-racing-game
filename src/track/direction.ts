@@ -75,5 +75,7 @@ export function reverseTrackDef(def: TrackDef): TrackDef {
       latMax: z.latMin != null ? -z.latMin : undefined,
     })),
     kerbs: Array.isArray(def.kerbs) ? def.kerbs.map((k) => ({ from: 1 - k.to, to: 1 - k.from, side: (-k.side) as 1 | -1 })) : def.kerbs,
+    // perfil de altura espelhado na volta (a meta, no ponto 0, não muda)
+    elevation: def.elevation?.map((k) => ({ at: k.at === 0 ? 0 : 1 - k.at, height: k.height })),
   };
 }

@@ -52,7 +52,7 @@ function strip(
       const lat = s === 0 ? a : b;
       const v = (k * 2 + s) * 3;
       pos[v] = track.px[i] + track.leftX(i) * lat;
-      pos[v + 1] = y;
+      pos[v + 1] = y + track.py[i];
       pos[v + 2] = track.pz[i] + track.leftZ(i) * lat;
       col[v] = c.r;
       col[v + 1] = c.g;

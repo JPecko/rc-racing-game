@@ -19,6 +19,12 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
+- Grand Slam: pista grande (~394 m, mais do dobro da Quinta do Pó) com todos os pisos por secções e um
+  cruzamento em dois níveis (figura de 8): a volta passa por cima de si própria numa ponte com rampas
+  (declive máx ~12%) e, do outro lado, por baixo dela num túnel. Perfil de altura nos dados da pista
+  (`elevation`), gravidade ao longo das rampas, carro/fantasmas/marcas/câmaras a seguir a altura; o carro
+  fica sempre no seu nível (física, colisões e piso), nos dois sentidos; a câmara de perseguição desce
+  dentro do túnel
 - Pista nos dois sentidos: no sentido invertido a meta fica no mesmo sítio e a volta faz-se ao contrário
   (contra-relógio com melhor volta e fantasma próprios; na competição escolhe-se o sentido de cada manga)
 - Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhe-se a pista, 1–8 pilotos com nome e cor,
@@ -61,6 +67,7 @@ npm run brake-test   # travagem, trail braking e ESC
 npm run handling-test # travar a curvar, curvas lentas/rápidas, slalom
 npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
 npm run barrier-touch-test # toques leves só abanam; embates fortes fazem rodar
+npm run crossing-test # ponte e túnel: o carro fica no seu nível, rampas, reposição, câmara no túnel
 ```
 
 ### Estrutura
@@ -70,7 +77,7 @@ src/
   physics/   car.ts (dinâmica do carro), surfaces.ts (pisos), collision.ts
   track/     track.ts (geometria, pisos, corretores), tracks.ts (pistas),
              racingLine.ts (trajetória e perfil de velocidade), surfaceSampler.ts (piso por roda)
-  render/    cena Three.js: pista, carro, pó, câmaras; assets.ts (carregamento de glTF),
+  render/    cena Three.js: pista, carro, pó, câmaras; bridge.ts (ponte e túnel); assets.ts (carregamento de glTF),
              vegetation.ts (árvores e pedras digitalizadas),
              car/ (buggy 1/10 detalhado gerado por código, pintura com verniz e flocos metálicos)
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições;
@@ -83,7 +90,7 @@ public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
 
 Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, `?drive=…`, `?stats`,
-`?reflections=off|low|high`; `?track=<id>` escolhe a pista; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
+`?reflections=off|low|high`; `?track=<id>` escolhe a pista; `?at=<m>` põe o carro a essa distância da meta (ex.: na ponte); `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
 `?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
 (opcional `&players=N&heats=N`), para capturas de ecrã.
 
@@ -91,5 +98,5 @@ Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, 
 
 - Corrida com oponentes (IA) e várias pistas à escolha na competição
 - Editor de pistas com zonas de pisos diferentes
-- Saltos e relevo
+- Saltos (o relevo já existe: rampas e ponte)
 - Som do motor

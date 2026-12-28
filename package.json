@@ -19,7 +19,8 @@
     "keyboard-lap": "tsx scripts/keyboard-lap.ts",
     "barrier-touch-test": "tsx scripts/barrier-touch-test.ts",
     "competition-test": "tsx scripts/competition-test.ts",
-    "race-test": "tsx scripts/race-test.ts"
+    "race-test": "tsx scripts/race-test.ts",
+    "crossing-test": "tsx scripts/crossing-test.ts"
   },
   "repository": {
     "type": "git",

@@ -12,6 +12,7 @@
  * Objetivo: travar tem de ser claramente mais rápido do que usar os rails.
  */
 import { BUGGY_1_10, Car, type CarInput, type CarParams } from '../src/physics/car';
+import { applySlope } from '../src/physics/slope';
 import { collideWithBarriers, type BarrierContact } from '../src/physics/collision';
 import { Track, type TrackQuery } from '../src/track/track';
 import { trackFromArgs } from '../src/track/tracks';
@@ -117,6 +118,8 @@ export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, 
     }
     const surface = sampler.update(car, idx);
     car.step(dt, input, surface);
+    // rampas (pistas com ponte): nada numa pista plana
+    applySlope(car, track, idx, dt);
     const h = collideWithBarriers(car, track, idx, contact);
     if (timer.running && h > 1 && t - lastHit > 0.3) {
       hits++;

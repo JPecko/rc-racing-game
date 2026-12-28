@@ -1,0 +1,359 @@
+import * as THREE from 'three';
+import { TUNNEL_LENGTH, type Crossing, type Track, type TrackQuery } from '../track/track';
+import { canvasTexture, makeCanvas, mulberry32 } from './textures';
+
+/**
+ * Cruzamento em dois níveis (figura de 8): a ponte do troço de cima (tabuleiro
+ * por baixo do piso, rampas, guardas e pilares) e o túnel do troço de baixo
+ * (paredes, teto, emboques, escuro lá dentro e luzes no teto).
+ *
+ * O piso de cima é a mesma fita do piso da pista (trackMesh, já à altura certa);
+ * aqui só se constrói a estrutura. Tudo junto por material, para poucas
+ * chamadas de desenho: betão, interior escuro do túnel, guardas metálicas,
+ * sombra do túnel no piso e luzes.
+ */
+
+/** espessura do tabuleiro da ponte (m), por baixo do piso */
+const DECK_THICKNESS = 0.1;
+/** espessura das paredes do túnel e do teto (m) */
+const WALL = 0.15;
+const ROOF = 0.08;
+/** altura das guardas da ponte acima do piso */
+const RAIL_H = 0.24;
+
+export function buildCrossings(track: Track, barrierR: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'cruzamentos';
+  const concrete = new Builder();
+  const dark = new Builder();
+  const metal = new Builder();
+  const lights = new Builder();
+  const shade: THREE.Mesh[] = [];
+  for (const c of track.crossings) {
+    buildDeck(track, c, barrierR, concrete, metal);
+    buildTunnel(track, c, barrierR, concrete, dark, lights);
+    shade.push(tunnelShade(track, c, barrierR));
+  }
+
+  const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTexture(), vertexColors: true, roughness: 0.92 });
+  const m1 = concrete.mesh(concreteMat);
+  m1.castShadow = m1.receiveShadow = true;
+  // interior do túnel: escuro (a luz do céu quase não entra), sem projetar sombras
+  const m2 = dark.mesh(new THREE.MeshStandardMaterial({ color: '#6a6760', roughness: 1, envMapIntensity: 0.25, emissive: '#2a2824' }));
+  m2.receiveShadow = true;
+  const m3 = metal.mesh(new THREE.MeshStandardMaterial({ color: '#b9bcbf', roughness: 0.45, metalness: 0.7 }));
+  m3.castShadow = true;
+  const m4 = lights.mesh(new THREE.MeshBasicMaterial({ color: '#fff1c8' }));
+  g.add(m1, m2, m3, m4, ...shade);
+  return g;
+}
+
+/* ------------------------------------------------------------------ ponte */
+
+/** tabuleiro (ilhargas, fundo e bordo por fora das barreiras), guardas e pilares do troço elevado */
+function buildDeck(track: Track, c: Crossing, barrierR: number, concrete: Builder, metal: Builder): void {
+  const n = track.count;
+  const inner = track.halfWidth + barrierR; // onde acaba a fita do piso
+  const W = inner + 0.12; // bordo exterior do tabuleiro
+  const path: number[] = [];
+  for (let i = c.deckFrom; i !== c.deckTo; i = (i + 1) % n) path.push(i);
+  path.push(c.deckTo);
+  const top = (i: number) => track.py[i] + 0.002;
+  const bottom = (i: number) => Math.max(-0.005, track.py[i] - DECK_THICKNESS);
+  const tone = { side: 0.86, bottom: 0.62, curb: 1.02 };
+  for (const s of [1, -1] as const) {
+    // bordo (por fora da fita, por baixo das guardas)
+    concrete.extrude(track, path, (i) => [inner * s, top(i)], (i) => [W * s, top(i)], [0, 1], tone.curb);
+    // ilharga exterior
+    concrete.extrude(track, path, (i) => [W * s, top(i)], (i) => [W * s, bottom(i)], [s, 0], tone.side);
+  }
+  // fundo do tabuleiro (só se vê onde fica acima do chão)
+  concrete.extrude(track, path, (i) => [W, bottom(i)], (i) => [-W, bottom(i)], [0, -1], tone.bottom);
+
+  // guardas: postes a cada ~1,2 m e duas travessas, só onde a ponte já vai alta
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  const railLat = W - 0.04;
+  const high = path.filter((i) => track.py[i] > 0.12);
+  const step = Math.max(1, Math.round(1.2 / (track.length / n)));
+  for (const s of [1, -1] as const) {
+    for (const h of [RAIL_H, RAIL_H * 0.55]) {
+      const a = (i: number) => track.py[i] + h;
+      metal.tube(track, high, (i) => [railLat * s, a(i)], 0.018, 0.014);
+    }
+    for (let k = 0; k < high.length; k += step) {
+      const i = high[k];
+      metal.box(track, i, railLat * s, track.py[i] + RAIL_H / 2, 0.025, RAIL_H / 2, 0.025);
+    }
+    const last = high[high.length - 1];
+    if (last != null) metal.box(track, last, railLat * s, track.py[last] + RAIL_H / 2, 0.025, RAIL_H / 2, 0.025);
+  }
+
+  // pilares (aos pares, com travessa) onde o tabuleiro vai alto e não está por cima do túnel
+  const pstep = Math.max(1, Math.round(2.4 / (track.length / n)));
+  const tunnelOuter = track.halfWidth + 2 * barrierR + 0.03 + WALL;
+  for (let k = pstep; k < path.length - 1; k += pstep) {
+    const i = path[k];
+    const b = bottom(i);
+    if (b < 0.12) continue;
+    let overTunnel = false;
+    for (const s of [1, -1]) {
+      const x = track.px[i] + track.leftX(i) * (W - 0.1) * s;
+      const z = track.pz[i] + track.leftZ(i) * (W - 0.1) * s;
+      track.query(x, z, c.lower, q);
+      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < TUNNEL_LENGTH / 2 + 0.5) overTunnel = true;
+    }
+    if (overTunnel) continue;
+    for (const s of [1, -1]) concrete.box(track, i, (W - 0.1) * s, b / 2, 0.07, b / 2, 0.07, 0.8);
+    concrete.box(track, i, 0, b - 0.025, 0.06, 0.025, W - 0.03, 0.7);
+  }
+}
+
+/* ------------------------------------------------------------------ túnel */
+
+function buildTunnel(track: Track, c: Crossing, barrierR: number, concrete: Builder, dark: Builder, lights: Builder): void {
+  const n = track.count;
+  const path: number[] = [];
+  for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) path.push(i);
+  const y0 = c.lowerY - 0.005;
+  const roofTop = c.upperY - 0.03;
+  const roofBottom = roofTop - ROOF;
+  const Wi = track.halfWidth + 2 * barrierR + 0.03; // face interior das paredes
+  const Wo = Wi + WALL;
+  for (const s of [1, -1] as const) {
+    // paredes: face interior escura, exterior de betão
+    dark.extrude(track, path, (_i) => [Wi * s, roofBottom], (_i) => [Wi * s, y0], [-s, 0]);
+    concrete.extrude(track, path, (_i) => [Wo * s, y0], (_i) => [Wo * s, roofTop], [s, 0], 0.88);
+  }
+  // teto: por baixo escuro, por cima betão
+  dark.extrude(track, path, (_i) => [-Wi, roofBottom], (_i) => [Wi, roofBottom], [0, -1]);
+  concrete.extrude(track, path, (_i) => [Wo, roofTop], (_i) => [-Wo, roofTop], [0, 1], 0.95);
+
+  // emboques: testa com pilares e lintel um pouco salientes, nas duas pontas
+  const ends = [path[0], path[path.length - 1]];
+  ends.forEach((i, e) => {
+    const dir = e === 0 ? -1 : 1; // para fora do túnel, ao longo da tangente
+    const t = 0.06 * dir; // a testa sai 6 cm do túnel
+    const pierW = (Wo + 0.2 - Wi) / 2;
+    for (const s of [1, -1]) concrete.box(track, i, (Wi + pierW) * s, (roofTop + 0.06 + y0) / 2, 0.06, (roofTop + 0.06 - y0) / 2, pierW, 1.0, t);
+    concrete.box(track, i, 0, (roofTop + 0.06 + roofBottom) / 2, 0.06, (roofTop + 0.06 - roofBottom) / 2, Wo + 0.2, 1.0, t);
+  });
+
+  // luzes no teto, a cada 1,5 m
+  const step = Math.max(1, Math.round(1.5 / (track.length / n)));
+  for (let k = Math.floor(step / 2); k < path.length; k += step) {
+    lights.box(track, path[k], 0, roofBottom - 0.006, 0.12, 0.006, 0.03);
+  }
+}
+
+/**
+ * Escuro do túnel no piso (a sombra do sol só existe perto do carro): faixa
+ * negra translúcida, mais escura no meio e a esbater-se para fora dos emboques.
+ */
+function tunnelShade(track: Track, c: Crossing, barrierR: number): THREE.Mesh {
+  const n = track.count;
+  const spacing = track.length / n;
+  const half = TUNNEL_LENGTH / 2;
+  const fade = 1.6;
+  const reach = Math.round((half + fade) / spacing);
+  const hw = track.halfWidth + barrierR * 2;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  for (let k = -reach; k <= reach; k++) {
+    const i = (c.lower + k + n) % n;
+    const s = Math.abs(k * spacing);
+    // escuro lá dentro, mais ainda a meio; nada a 1,6 m dos emboques
+    const a = s < half ? 0.5 + 0.2 * (1 - s / half) : 0.5 * (1 - smoothstep(half, half + fade, s));
+    for (const side of [1, -1]) {
+      pos.push(track.px[i] + track.leftX(i) * hw * side, track.py[i] + 0.005, track.pz[i] + track.leftZ(i) * hw * side);
+      col.push(0, 0, 0, a);
+    }
+    const v = (k + reach) * 2;
+    if (k > -reach) idx.push(v - 2, v - 1, v, v - 1, v + 1, v);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+/* ------------------------------------------------------------- utilitários */
+
+/** textura de betão (manchas e juntas de cofragem), em espaço de UV ≈ metros */
+function concreteTexture(): THREE.Texture {
+  const N = 128;
+  const cv = makeCanvas(N, N);
+  const ctx = cv.getContext('2d')!;
+  const rnd = mulberry32(17);
+  const img = ctx.createImageData(N, N);
+  for (let p = 0; p < N * N; p++) {
+    const v = 168 + (rnd() - 0.5) * 22;
+    img.data[p * 4] = v;
+    img.data[p * 4 + 1] = v * 0.98;
+    img.data[p * 4 + 2] = v * 0.93;
+    img.data[p * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  // manchas
+  for (let k = 0; k < 40; k++) {
+    ctx.fillStyle = `rgba(${rnd() < 0.5 ? '90,85,78' : '220,215,205'},${0.04 + rnd() * 0.06})`;
+    ctx.beginPath();
+    ctx.arc(rnd() * N, rnd() * N, 4 + rnd() * 18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // juntas da cofragem
+  ctx.fillStyle = 'rgba(60,58,54,0.35)';
+  ctx.fillRect(0, 0, N, 1);
+  ctx.fillRect(0, 0, 1, N);
+  const tex = canvasTexture(cv, true);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Juntador de geometria: quads com normal plana, cor por vértice (tom) e UV
+ * em metros (para a textura de betão). Uma malha por material no fim.
+ */
+class Builder {
+  private readonly pos: number[] = [];
+  private readonly nrm: number[] = [];
+  private readonly col: number[] = [];
+  private readonly uv: number[] = [];
+  private readonly a = new THREE.Vector3();
+  private readonly b = new THREE.Vector3();
+  private readonly c = new THREE.Vector3();
+  private readonly d = new THREE.Vector3();
+  private readonly n = new THREE.Vector3();
+  private readonly e1 = new THREE.Vector3();
+  private readonly e2 = new THREE.Vector3();
+
+  /** quad a-b-c-d; a normal aponta para o lado de `out` (troca a ordem se for preciso) */
+  quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, out: THREE.Vector3, tone = 1, u0 = 0, u1 = 1, v0 = 0, v1 = 1): void {
+    this.e1.subVectors(b, a);
+    this.e2.subVectors(d, a);
+    const nn = this.n.crossVectors(this.e1, this.e2);
+    if (nn.lengthSq() < 1e-14) {
+      // degenerado (ex.: rampa a chegar ao chão): tenta pela outra diagonal
+      this.e1.subVectors(c, b);
+      this.e2.subVectors(a, b);
+      nn.crossVectors(this.e1, this.e2);
+      if (nn.lengthSq() < 1e-14) return;
+    }
+    nn.normalize();
+    let verts = [a, b, c, d];
+    let uvs = [u0, v0, u1, v0, u1, v1, u0, v1];
+    if (nn.dot(out) < 0) {
+      nn.negate();
+      verts = [a, d, c, b];
+      uvs = [u0, v0, u0, v1, u1, v1, u1, v0];
+    }
+    const order = [0, 1, 2, 0, 2, 3];
+    for (const k of order) {
+      const v = verts[k];
+      this.pos.push(v.x, v.y, v.z);
+      this.nrm.push(nn.x, nn.y, nn.z);
+      this.col.push(tone, tone, tone);
+      this.uv.push(uvs[k * 2], uvs[k * 2 + 1]);
+    }
+  }
+
+  /**
+   * Face extrudida ao longo de amostras da pista: o segmento p0→p1 da secção
+   * (lateral, altura) em cada amostra. `out` é a normal na secção (lateral, y).
+   */
+  extrude(
+    track: Track,
+    path: number[],
+    p0: (i: number) => [number, number],
+    p1: (i: number) => [number, number],
+    out: [number, number],
+    tone = 1,
+  ): void {
+    const o = new THREE.Vector3();
+    let along = 0;
+    for (let k = 0; k + 1 < path.length; k++) {
+      const i = path[k];
+      const j = path[k + 1];
+      const step = Math.hypot(track.px[j] - track.px[i], track.pz[j] - track.pz[i]);
+      this.at(track, i, p0(i), this.a);
+      this.at(track, i, p1(i), this.b);
+      this.at(track, j, p1(j), this.c);
+      this.at(track, j, p0(j), this.d);
+      o.set(track.leftX(i) * out[0], out[1], track.leftZ(i) * out[0]);
+      const h = Math.hypot(p1(i)[0] - p0(i)[0], p1(i)[1] - p0(i)[1]);
+      this.quad(this.a, this.b, this.c, this.d, o, tone, 0, h, along, along + step);
+      along += step;
+    }
+  }
+
+  /** travessa de secção retangular (largura w, altura h) ao longo das amostras */
+  tube(track: Track, path: number[], p: (i: number) => [number, number], w: number, h: number): void {
+    const [x, y] = [w / 2, h / 2];
+    const off = (dl: number, dy: number) => (i: number): [number, number] => {
+      const [l, yy] = p(i);
+      return [l + dl, yy + dy];
+    };
+    this.extrude(track, path, off(-x, y), off(x, y), [0, 1]);
+    this.extrude(track, path, off(-x, -y), off(x, -y), [0, -1]);
+    this.extrude(track, path, off(x, -y), off(x, y), [1, 0]);
+    this.extrude(track, path, off(-x, -y), off(-x, y), [-1, 0]);
+  }
+
+  /**
+   * Caixa alinhada com a pista na amostra i: centro a `lat` m do eixo e à
+   * altura `y`, meias-medidas ao longo da pista (ht), em altura (hy) e de lado
+   * (hl); `shift` desloca-a ao longo da tangente.
+   */
+  box(track: Track, i: number, lat: number, y: number, ht: number, hy: number, hl: number, tone = 1, shift = 0): void {
+    const tx = track.tx[i];
+    const tz = track.tz[i];
+    const lx = track.leftX(i);
+    const lz = track.leftZ(i);
+    const cx = track.px[i] + lx * lat + tx * shift;
+    const cz = track.pz[i] + lz * lat + tz * shift;
+    const P = (st: number, sy: number, sl: number) =>
+      new THREE.Vector3(cx + tx * ht * st + lx * hl * sl, y + hy * sy, cz + tz * ht * st + lz * hl * sl);
+    const o = new THREE.Vector3();
+    for (const s of [1, -1]) {
+      // frente/trás (ao longo da tangente), cima/baixo, lados
+      o.set(tx * s, 0, tz * s);
+      this.quad(P(s, -1, -1), P(s, 1, -1), P(s, 1, 1), P(s, -1, 1), o, tone, 0, hy * 2, 0, hl * 2);
+      o.set(0, s, 0);
+      this.quad(P(-1, s, -1), P(1, s, -1), P(1, s, 1), P(-1, s, 1), o, tone, 0, ht * 2, 0, hl * 2);
+      o.set(lx * s, 0, lz * s);
+      this.quad(P(-1, -1, s), P(1, -1, s), P(1, 1, s), P(-1, 1, s), o, tone, 0, ht * 2, 0, hy * 2);
+    }
+  }
+
+  /** ponto da secção (lateral, altura) na amostra i, no mundo */
+  private at(track: Track, i: number, p: [number, number], out: THREE.Vector3): THREE.Vector3 {
+    return out.set(track.px[i] + track.leftX(i) * p[0], p[1], track.pz[i] + track.leftZ(i) * p[0]);
+  }
+
+  mesh(mat: THREE.Material): THREE.Mesh {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    geo.computeBoundingSphere();
+    return new THREE.Mesh(geo, mat);
+  }
+}
