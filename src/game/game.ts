@@ -230,12 +230,28 @@ export class Game {
   };
 
   private readonly events: LapEvent[] = [];
+  /** salto visual depois de um toque na barreira (só gráfico, a física é plana) */
+  private hopY = 0;
+  private hopV = 0;
+
+  private updateHop(dt: number): void {
+    if (this.hopV === 0 && this.hopY === 0) return;
+    this.hopY += this.hopV * dt;
+    this.hopV -= 9.81 * dt;
+    if (this.hopY <= 0) {
+      this.hopY = 0;
+      this.hopV = 0;
+    }
+    this.carMesh.root.position.y = this.hopY;
+  }
 
   private physicsStep(): void {
     const car = this.car;
     const surface = this.surfaces.update(car, this.carIndex);
     car.step(PHYSICS_DT, this.input, surface);
-    collideWithBarriers(car, this.track, this.carIndex);
+    const impact = collideWithBarriers(car, this.track, this.carIndex);
+    // pequeno salto visual nos toques (proporcional à força do impacto)
+    if (impact > 0.6) this.hopV = Math.max(this.hopV, Math.min(0.7, (impact - 0.6) * 0.25));
 
     this.track.query(car.x, car.z, this.carIndex, this.q);
     // se o carro se afastou demasiado (ex.: atravessou a barreira), repõe
@@ -308,6 +324,7 @@ export class Game {
   private render(dt: number): void {
     const car = this.car;
     this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.accLong, car.accLat);
+    this.updateHop(dt);
 
     if (this.ghostMesh && this.best) {
       const pose = this.showGhost && this.timer.running ? ghostPoseAt(this.best, this.timer.lapTime, this.ghostPose) : null;

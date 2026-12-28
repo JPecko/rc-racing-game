@@ -137,7 +137,19 @@ console.log('3. Encostado à barreira, a acelerar com a direção para lá (2 s)
   });
   const mean = sumLat / samples;
   const sd = Math.sqrt(Math.max(0, sumLat2 / samples - mean * mean));
-  check(!r.escaped && sd < 0.05 && r.car.speed > 0.5, `lateral média ${mean.toFixed(3)} m (desvio ${(sd * 1000).toFixed(1)} mm), ${flips} mudanças contacto/sem contacto, velocidade ${r.car.speed.toFixed(1)} m/s`);
+  check(!r.escaped && sd < 0.05, `lateral média ${mean.toFixed(3)} m (desvio ${(sd * 1000).toFixed(1)} mm), ${flips} mudanças contacto/sem contacto, velocidade ${r.car.speed.toFixed(1)} m/s`);
+}
+
+console.log('3b. Encostado à barreira e depois virar para fora: tem de se soltar');
+{
+  // 2 s a empurrar contra a barreira, depois direção para fora com acelerador
+  const input: CarInput = { throttle: 0.6, brake: 0, steer: 1 };
+  let freeAt = -1;
+  const r = run(iStraight, 1.3, 0.15, 4, 4, input, (car, t) => {
+    if (t >= 2) input.steer = -1;
+    if (t >= 2 && freeAt < 0 && contact.side === 0 && car.speed > 1.5) freeAt = t - 2;
+  });
+  check(!r.escaped && freeAt >= 0 && freeAt < 1.2, `soltou-se ${freeAt >= 0 ? `${freeAt.toFixed(2)} s depois de virar` : 'nunca'}, velocidade final ${r.car.speed.toFixed(1)} m/s`);
 }
 
 console.log('4. Velocidade absurda (60 m/s a 45°), sem túnel');

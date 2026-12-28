@@ -23,15 +23,33 @@ import type { Track, TrackQuery } from '../track/track';
 export const BARRIER = {
   restitutionSoft: 0.35,
   restitutionHard: 0.18,
-  /** atrito rodas/carroçaria–tubo (borracha contra PVC: agarra e raspa) */
+  /** atrito carroçaria–tubo nas ilhargas e para-choques (raspar tira velocidade) */
   friction: 0.7,
+  /**
+   * Atrito nos cantos, que são as rodas: uma roda encostada ao tubo rola ao longo
+   * dele, por isso a força é quase só perpendicular — o carro desliza e endireita
+   * em vez de ficar preso de nariz contra a barreira.
+   */
+  wheelFriction: 0.2,
   /**
    * Arrasto de contacto (1/s): enquanto há contacto, as rodas a esfregar no tubo e o
    * para-choques a raspar tiram velocidade ao longo da barreira (andar encostado
    * ao rail tem de ser lento).
    */
   contactDrag: 1.5,
+  /**
+   * Toques leves: o contacto real dura dezenas de ms (para-choques, roda e tubo
+   * cedem) e durante esse tempo os pneus continuam agarrados ao chão e resistem à
+   * rotação. Modela-se com uma inércia de guinada efetiva maior nos impactos
+   * lentos (×softYawFactor abaixo de softSpeed), que volta à real nos impactos
+   * fortes (≥ hardSpeed): um toque só abana o carro, um embate a sério fá-lo rodar.
+   */
+  softYawFactor: 8,
+  softSpeed: 1.5, // m/s de aproximação
+  hardSpeed: 8,
 };
+/** inércia de guinada efetiva do impacto atual */
+let inertiaEff = 1;
 const HARD_SPEED = 10;
 /** abaixo desta velocidade de aproximação (m/s) não há ressalto */
 const RESTING_SPEED = 0.5;
@@ -124,12 +142,12 @@ function applyImpulse(car: Car, x: number, z: number, jx: number, jz: number): v
   const rz = z - car.z;
   car.vx += jx / car.params.mass;
   car.vz += jz / car.params.mass;
-  car.yawRate += (rz * jx - rx * jz) / car.params.inertia;
+  car.yawRate += (rz * jx - rx * jz) / inertiaEff;
 }
 
 function effMass(car: Car, x: number, z: number, nx: number, nz: number): number {
   const rn = (z - car.z) * nx - (x - car.x) * nz;
-  return 1 / (1 / car.params.mass + (rn * rn) / car.params.inertia);
+  return 1 / (1 / car.params.mass + (rn * rn) / inertiaEff);
 }
 
 const scratch: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
@@ -162,6 +180,10 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
     }
   }
 
+  // toque leve → mais "inércia" (os pneus seguram a rotação); embate forte → a real
+  const soft = 1 - smoothstep(BARRIER.softSpeed, BARRIER.hardSpeed, out.speed);
+  inertiaEff = car.params.inertia * (1 + (BARRIER.softYawFactor - 1) * soft);
+
   // --- impulsos sequenciais com acumulação (impulso total ≥ 0) ---
   for (let it = 0; it < VELOCITY_ITERATIONS; it++) {
     for (let k = 0; k < NP; k++) {
@@ -181,7 +203,7 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
       const vt = pointVel(car, wx[k], wz[k], tx, tz);
       let jt = -vt * effMass(car, wx[k], wz[k], tx, tz);
       const oldT = accT[k];
-      const maxT = BARRIER.friction * acc[k];
+      const maxT = (k < 4 ? BARRIER.wheelFriction : BARRIER.friction) * acc[k];
       accT[k] = Math.max(-maxT, Math.min(maxT, oldT + jt));
       jt = accT[k] - oldT;
       applyImpulse(car, wx[k], wz[k], tx * jt, tz * jt);
@@ -228,4 +250,9 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
     }
   }
   return out.speed;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 }

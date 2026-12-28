@@ -47,6 +47,7 @@ npm run slalom-test  # trocas rápidas de direção (estabilidade)
 npm run brake-test   # travagem, trail braking e ESC
 npm run handling-test # travar a curvar, curvas lentas/rápidas, slalom
 npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
+npm run barrier-touch-test # toques leves só abanam; embates fortes fazem rodar
 ```
 
 ### Estrutura

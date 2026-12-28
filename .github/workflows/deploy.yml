@@ -31,6 +31,7 @@ jobs:
       - run: npm run collision-test
       - run: npm run handling-test
       - run: npm run keyboard-lap
+      - run: npm run barrier-touch-test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

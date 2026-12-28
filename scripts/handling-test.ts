@@ -3,10 +3,9 @@
  *
  *   npm run handling-test                 (parâmetros extra: npx tsx scripts/handling-test.ts '{"brakeForce":16}')
  *
- * 1. Travar a curvar (direção e travão a fundo, 0.6 s): o carro deve continuar a
- *    curvar — a trajetória tem de mudar quase tanto como a levantar o pé — e
- *    derrapar só "um pouco" na direção da curva (deriva moderada), nunca
- *    atravessar-se e seguir em frente.
+ * 1. Travar a curvar (direção e travão a fundo, 0.6 s): a traseira deve soltar-se
+ *    de forma progressiva (o carro roda para dentro da curva), mas o carro tem de
+ *    continuar a curvar — nunca atravessar-se e seguir em frente.
  * 2. Curvas a várias velocidades (direção a fundo, meio acelerador): guinada
  *    inicial (agilidade), aceleração lateral sustentada (aproveitar o grip) e
  *    deriva (lento = preciso, rápido = escorrega um pouco mas com controlo).
@@ -166,8 +165,11 @@ if (isMain) {
   const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv[2] ?? '{}') };
   const r = handlingReport(params, true);
   const fails: string[] = [];
-  if (r.brakeTurnRatio < 0.7) fails.push(`a travar, a trajetória curva só ${(r.brakeTurnRatio * 100).toFixed(0)}% do que a levantar (mín. 70%)`);
-  if (r.brakeTurnBeta > 25) fails.push(`a travar e virar o carro atravessa-se (β ${r.brakeTurnBeta.toFixed(0)}° > 25°)`);
+  // a travar a curvar a traseira deve soltar-se (pedido do dono do jogo), mas o carro
+  // tem de continuar a curvar e não se pode atravessar
+  if (r.brakeTurnRatio < 0.6) fails.push(`a travar, a trajetória curva só ${(r.brakeTurnRatio * 100).toFixed(0)}% do que a levantar (mín. 60%)`);
+  if (r.brakeTurnBeta > 35) fails.push(`a travar e virar o carro atravessa-se (β ${r.brakeTurnBeta.toFixed(0)}° > 35°)`);
+  if (r.brakeTurnBeta < 15) fails.push(`a travar e virar a traseira quase não se solta (β máx ${r.brakeTurnBeta.toFixed(0)}° < 15°)`);
   if (r.coastBeta > 30) fails.push(`a levantar o pé em curva o carro atravessa-se (β ${r.coastBeta.toFixed(0)}° > 30°)`);
   if (r.decel < 8) fails.push(`travagem fraca (${r.decel.toFixed(1)} m/s² < 8)`);
   if (r.spins > 0) fails.push(`${r.spins} piões no slalom`);

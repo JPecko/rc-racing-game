@@ -66,6 +66,12 @@ export interface CarParams {
    * bloqueia (tipo ABS); 1 = bloqueia como um travão de disco.
    */
   brakeLock: number;
+  /**
+   * Idem para o eixo traseiro. Mais alto do que à frente deixa o travão "pedir" à
+   * traseira mais do que ela tem livre em curva: a traseira solta-se um pouco e o
+   * carro roda para dentro ao travar a curvar (trail braking).
+   */
+  rearBrakeLock: number;
   /** distribuição da rigidez anti-rolamento à frente (0..1) */
   frontRollStiffness: number;
   suspensionTime: number; // s, constante de tempo da transferência de carga
@@ -107,6 +113,8 @@ export interface CarParams {
   stabilityGain: number;
   dragCoef: number; // N/(m/s)²
   throttleRate: number; // 1/s, rampa do acelerador (teclado)
+  /** 1/s, rampa do travão: travagem progressiva ao teclado (um toque curto trava menos) */
+  brakeRate: number;
 }
 
 export const BUGGY_1_10: CarParams = {
@@ -135,6 +143,7 @@ export const BUGGY_1_10: CarParams = {
   frontDrive: 0.4,
   frontBrake: 0.55,
   brakeLock: 0.15,
+  rearBrakeLock: 0.35, // a traseira solta-se um pouco ao travar a curvar
   frontRollStiffness: 0.7,
   suspensionTime: 0.06,
   tireB: 9,
@@ -151,6 +160,7 @@ export const BUGGY_1_10: CarParams = {
   stabilityGain: 0, // desligado: lutava contra o piloto ao travar e virar
   dragCoef: 0.012,
   throttleRate: 6,
+  brakeRate: 3.5, // ~0.3 s até travar a fundo: travagem progressiva
 };
 
 export interface CarInput {
@@ -274,7 +284,8 @@ export class Car {
     const maxDs = p.steerRate * dt;
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
-    this.brake = approach(this.brake, input.brake, p.throttleRate * 1.5 * dt);
+    // o travão sobe com a rampa e solta-se depressa
+    this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : 12) * dt);
 
     // --- força longitudinal pedida ao conjunto ---
     let drive = 0; // N, positivo = para a frente
@@ -367,7 +378,7 @@ export class Car {
         // travão do motor (ESC): a força cai quando a roda abranda, por isso só bloqueia
         // a roda se o pedido passar bem do que o pneu ainda tem livre depois da força lateral
         const free = Math.sqrt(Math.max(0, fyMax * fyMax - fyw * fyw));
-        brakeW = Math.min((brakeF * brakeShare) / 2, free + p.brakeLock * fyMax);
+        brakeW = Math.min((brakeF * brakeShare) / 2, free + (front ? p.brakeLock : p.rearBrakeLock) * fyMax);
         fxw -= brakeW * Math.tanh(wu / 0.3);
       }
       // resistência ao rolamento

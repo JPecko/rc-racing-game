@@ -16,7 +16,8 @@
     "brake-test": "tsx scripts/brake-test.ts",
     "collision-test": "tsx scripts/collision-test.ts",
     "handling-test": "tsx scripts/handling-test.ts",
-    "keyboard-lap": "tsx scripts/keyboard-lap.ts"
+    "keyboard-lap": "tsx scripts/keyboard-lap.ts",
+    "barrier-touch-test": "tsx scripts/barrier-touch-test.ts"
   },
   "repository": {
     "type": "git",
