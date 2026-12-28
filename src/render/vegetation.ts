@@ -262,9 +262,9 @@ function buildScannedRocks(plan: EnvPlan, gltf: GLTF): THREE.Group | null {
       spots.forEach((r, i) => {
         const s = r.size / model.size;
         const rnd = mulberry32(r.variant + 1);
-        e.set((rnd() - 0.5) * 0.25, r.rot, (rnd() - 0.5) * 0.25, 'YXZ');
-        // enterrada ~15% da altura: assenta no chão sem a base à vista
-        m4.compose(v.set(r.x, -0.15 * model.height * s, r.z), q.setFromEuler(e), sc.set(s, s * (0.85 + rnd() * 0.3), s));
+        e.set((rnd() - 0.5) * 0.16, r.rot, (rnd() - 0.5) * 0.16, 'YXZ');
+        // enterrada ~22% da altura: assenta no chão sem a base à vista
+        m4.compose(v.set(r.x, -0.22 * model.height * s, r.z), q.setFromEuler(e), sc.set(s, s * (0.85 + rnd() * 0.3), s));
         m4.multiply(part.matrix);
         mesh.setMatrixAt(i, m4);
         mesh.setColorAt(i, col.setScalar(0.85 + rnd() * 0.25));
