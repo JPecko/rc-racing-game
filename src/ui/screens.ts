@@ -89,7 +89,7 @@ export function heatTableHtml(c: Competition, heat: number, highlight?: number):
   const rows = cls
     .map(
       (e) => `<tr class="${e.player.id === highlight ? 'me' : ''}">
-        <td class="num">${ordinal(e.position)}</td>
+        <td class="num">${e.result.time == null ? '—' : ordinal(e.position)}</td>
         <td>${pilot(e.player)}</td>
         <td class="t">${timeOrDnf(e.result)}</td>
         <td class="t${e.result.bestLap != null && e.result.bestLap === fastest ? ' best' : ''}">${formatTime(e.result.bestLap)}</td>

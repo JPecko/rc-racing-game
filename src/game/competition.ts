@@ -67,7 +67,7 @@ export interface HeatEntry {
 export interface Standing {
   player: Player;
   points: number;
-  /** lugar em cada manga já corrida por este piloto (null = ainda não correu) */
+  /** lugar em cada manga (null = ainda não correu ou desistiu) */
   positions: (number | null)[];
   wins: number;
   /** melhor tempo total numa manga (desempate final) */
@@ -189,7 +189,8 @@ export function standings(c: Competition): Standing[] {
     const cls = heatClassification(c, h);
     for (const s of table) {
       const e = cls.find((x) => x.player.id === s.player.id);
-      s.positions.push(e ? e.position : null);
+      // a desistência não conta como lugar (nem para os desempates)
+      s.positions.push(e && e.result.time != null ? e.position : null);
       if (!e) continue;
       s.points += e.points;
       if (e.position === 1 && e.result.time != null) s.wins++;

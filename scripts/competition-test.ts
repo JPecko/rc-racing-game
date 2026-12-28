@@ -84,6 +84,16 @@ check(
 check('vitórias contadas', g.find((s) => s.player.name === 'Ana')?.wins === 1 && g.find((s) => s.player.name === 'Duarte')?.wins === 1);
 check('melhor volta da Ana', g.find((s) => s.player.name === 'Ana')?.bestLap === 19.8);
 
+// desistência não conta como lugar no desempate: Rui desiste sozinho numa manga (fica "1.º" na tabela, 0 pontos)
+const solo = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 1, heats: 2, ghosts: 'off' });
+recordRun(solo, run(null)); // Ana desiste
+recordRun(solo, run(null)); // Bruno desiste
+recordRun(solo, run(null)); // (manga 2: ordem inversa) Bruno desiste
+recordRun(solo, run(null)); // Ana desiste
+const sg = standings(solo);
+check('só desistências: ninguém tem lugares nem vitórias', sg.every((s) => s.positions.every((p) => p == null) && s.wins === 0));
+check('só desistências: empatados em 1.º', sg.every((s) => s.position === 1), sg.map((s) => s.position).join());
+
 // manga 3 e fim
 for (let k = 0; k < 4; k++) recordRun(c, run(60 + k));
 check('competição acabou', isFinished(c) && currentPlayer(c) == null);
