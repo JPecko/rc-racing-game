@@ -40,7 +40,7 @@ export function racingLine(track: Track): Float32Array {
   const smooth = boxBlur(boxBlur(curv, Math.round(1.5 / ds)), Math.round(1.5 / ds));
   const lead = Math.round(3 / ds);
   const A = track.halfWidth - 0.4;
-  const t = (i: number) => Math.tanh(smooth[(i + n) % n] * 2.2);
+  const t = (i: number) => Math.tanh(smooth[(i + n) % n] * 4);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const here = t(i);
