@@ -14,7 +14,7 @@
 import { BUGGY_1_10, Car, type CarInput, type CarParams } from '../src/physics/car';
 import { collideWithBarriers, type BarrierContact } from '../src/physics/collision';
 import { Track, type TrackQuery } from '../src/track/track';
-import { SAMPLE_TRACK } from '../src/track/tracks';
+import { trackFromArgs } from '../src/track/tracks';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, speedProfile } from '../src/track/racingLine';
 import { WheelSurfaceSampler } from '../src/track/surfaceSampler';
@@ -34,7 +34,7 @@ const STEER_PERIOD = 0.12;
 const LAPS = Number(process.env.LAPS ?? 6);
 
 export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, latAccel = 8): KeyboardLapResult {
-  const track = new Track(SAMPLE_TRACK);
+  const track = new Track(trackFromArgs());
   const car = new Car(params);
   const timer = new LapTimer(track);
   const sampler = new WheelSurfaceSampler(track);

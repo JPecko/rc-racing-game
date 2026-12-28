@@ -6,6 +6,7 @@
  *   npm run bot-lap -- --line=center      # segue o eixo da pista
  *   npm run bot-lap -- --lat=8 --brake=9  # aceleração lateral / travagem (m/s²)
  *   npm run bot-lap -- --no-brake         # nunca trava: só levanta o pé, mais cedo
+ *   npm run bot-lap -- --track=<id>       # outra pista (ids em src/track/tracks.ts)
  *
  * A velocidade alvo vem de um perfil (passagens para trás e para a frente
  * sobre a curvatura, com limites de aceleração e travagem), por isso o bot
@@ -14,7 +15,7 @@
 import { BUGGY_1_10, Car, type CarInput } from '../src/physics/car';
 import { collideWithBarriers } from '../src/physics/collision';
 import { Track, type TrackQuery } from '../src/track/track';
-import { SAMPLE_TRACK } from '../src/track/tracks';
+import { trackFromArgs } from '../src/track/tracks';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, lineFromOffset, speedProfile } from '../src/track/racingLine';
 import { WheelSurfaceSampler } from '../src/track/surfaceSampler';
@@ -34,7 +35,7 @@ const quiet = args.has('quiet');
 
 const dt = 1 / 360;
 const p = BUGGY_1_10;
-const track = new Track(SAMPLE_TRACK);
+const track = new Track(trackFromArgs());
 const car = new Car(p);
 const timer = new LapTimer(track);
 const sampler = new WheelSurfaceSampler(track);

@@ -83,7 +83,7 @@ public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
 
 Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, `?drive=…`, `?stats`,
-`?reflections=off|low|high`; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
+`?reflections=off|low|high`; `?track=<id>` escolhe a pista; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
 `?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
 (opcional `&players=N&heats=N`), para capturas de ecrã.
 

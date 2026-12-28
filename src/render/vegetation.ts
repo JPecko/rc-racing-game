@@ -89,6 +89,11 @@ class LodInstances {
 
 const lodRegistry: LodInstances[] = [];
 
+/** esquece as árvores de uma cena antiga (ao trocar de pista) */
+export function clearEnvironmentLod(): void {
+  lodRegistry.length = 0;
+}
+
 /** chamar uma vez por frame, antes de desenhar: escolhe o nível de detalhe das árvores */
 export function updateEnvironmentLod(camera: THREE.Camera): void {
   for (const r of lodRegistry) r.update(camera.position);

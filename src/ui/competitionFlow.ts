@@ -18,6 +18,7 @@ import {
   type RunResult,
 } from '../game/competition';
 import type { Game } from '../game/game';
+import { trackById } from '../track/tracks';
 import type { RunOutcome } from '../game/run';
 import { blurActive } from './html';
 import { finalHtml, handoverHtml, pauseHtml, resultHtml } from './screens';
@@ -235,6 +236,9 @@ export class CompetitionFlow {
     const game = this.deps.game();
     if (!c || !p) return;
     if (!game) return this.handover('O cenário ainda está a carregar… tenta daqui a pouco.');
+    // a competição pode ser noutra pista que não a carregada
+    const def = trackById(c.config.trackId);
+    if (def && game.trackId !== def.id) game.loadTrack(def);
     const token = ++this.runToken;
     this.hide();
     this.running = true;

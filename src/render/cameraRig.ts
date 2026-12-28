@@ -22,7 +22,8 @@ export class CameraRig {
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
-  private readonly track: Track;
+  /** pista atual (muda com Game.loadTrack) */
+  track: Track;
   private snap = true;
   private camYaw = 0;
   private chaseSpeed = 0;

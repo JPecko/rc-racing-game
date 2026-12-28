@@ -10,7 +10,7 @@ import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
 import { SkidMarks } from '../render/skidMarks';
 import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
-import { updateEnvironmentLod } from '../render/vegetation';
+import { clearEnvironmentLod, updateEnvironmentLod } from '../render/vegetation';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
 import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type GhostLap, type GhostPose } from './ghost';
@@ -48,9 +48,11 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly sun: THREE.DirectionalLight;
-  private readonly track: Track;
+  private track: Track;
+  /** cena estática da pista atual (chão, piso, barreiras, recinto) */
+  private trackScene: THREE.Group;
   /** piso debaixo de cada roda (pistas mistas, corretores) */
-  private readonly surfaces: WheelSurfaceSampler;
+  private surfaces: WheelSurfaceSampler;
   private readonly car = new Car(BUGGY_1_10);
   private readonly carMesh: CarMesh;
   private ghostMesh: CarMesh | null = null;
@@ -137,7 +139,8 @@ export class Game {
     this.sun.shadow.radius = 2.5;
     this.scene.add(this.sun, this.sun.target);
 
-    this.scene.add(buildTrackScene(this.track));
+    this.trackScene = buildTrackScene(this.track);
+    this.scene.add(this.trackScene);
     this.carMesh = new CarMesh(BUGGY_1_10, settings.color);
     this.scene.add(this.carMesh.root);
     this.scene.add(this.dust.points);
@@ -187,6 +190,36 @@ export class Game {
 
   get trackName(): string {
     return this.track.def.name;
+  }
+
+  get trackId(): string {
+    return this.track.def.id;
+  }
+
+  /**
+   * Troca de pista (com o jogo em pausa, nos menus): constrói a cena nova,
+   * recomeça a sessão de contra-relógio e carrega a melhor volta dessa pista.
+   * Não se chama a meio de uma tentativa da competição.
+   */
+  loadTrack(def: TrackDef): void {
+    if (def.id === this.track.def.id) return;
+    if (this.race) this.exitRace();
+    this.scene.remove(this.trackScene);
+    disposeCanvasTextures(this.trackScene);
+    clearEnvironmentLod();
+    this.track = new Track(def);
+    this.surfaces = new WheelSurfaceSampler(this.track);
+    this.timer = new LapTimer(this.track, this.taReversed);
+    this.trackScene = buildTrackScene(this.track);
+    this.scene.add(this.trackScene);
+    excludeClutterFromReflections(this.scene);
+    this.rig.track = this.track;
+    this.dust.setColor(this.track.surfaceAt(0).dustColor);
+    this.best = loadGhost(courseId(def.id, this.taReversed));
+    this.applyBest();
+    this.restart();
+    this.skidMarks.clear();
+    this.paused = true;
   }
 
   get bestTime(): number | null {
@@ -725,4 +758,24 @@ export class Game {
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.syncPixel);
     return performance.now();
   }
+}
+
+/**
+ * Liberta as texturas desenhadas em canvas de uma cena antiga (as grandes:
+ * chão, piso, faixas). As geometrias e os materiais podem ser partilhados entre
+ * cenas (modelos do cenário), por isso ficam para o coletor de lixo.
+ */
+function disposeCanvasTextures(root: THREE.Object3D): void {
+  const seen = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    const mats = (o as THREE.Mesh).material;
+    for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+      for (const v of Object.values(m)) {
+        if (v instanceof THREE.CanvasTexture && !seen.has(v)) {
+          seen.add(v);
+          v.dispose();
+        }
+      }
+    }
+  });
 }

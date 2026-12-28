@@ -3,7 +3,7 @@ import { isFinished } from './game/competition';
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { SAMPLE_TRACK } from './track/tracks';
+import { TRACKS as TRACK_DEFS, SAMPLE_TRACK, trackById } from './track/tracks';
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
@@ -15,7 +15,7 @@ const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 
 /** pistas que se podem escolher (por agora só há uma) */
-const TRACKS: TrackOption[] = [{ id: SAMPLE_TRACK.id, name: SAMPLE_TRACK.name }];
+const TRACKS: TrackOption[] = TRACK_DEFS.map((t) => ({ id: t.id, name: t.name }));
 
 const menu = $('menu');
 const nameInput = $<HTMLInputElement>('menu-name');
@@ -33,7 +33,13 @@ const directionSel = $<HTMLSelectElement>('menu-direction');
 const DIR_KEY = 'rc.timeAttack.direction';
 directionSel.value = localStorage.getItem(DIR_KEY) === 'reversed' ? 'reversed' : 'normal';
 
-$('menu-track').textContent = SAMPLE_TRACK.name;
+/** pista do contra-relógio: ?track=<id>, ou a última escolhida */
+const TRACK_KEY = 'rc.timeAttack.track';
+const trackSel = $<HTMLSelectElement>('menu-track-select');
+trackSel.innerHTML = TRACK_DEFS.map((t) => `<option value="${t.id}">${t.name.replace(/[<&]/g, '')}</option>`).join('');
+const taTrack = () => trackById(trackSel.value) ?? SAMPLE_TRACK;
+trackSel.value = (trackById(params.get('track')) ?? trackById(localStorage.getItem(TRACK_KEY)) ?? SAMPLE_TRACK).id;
+$('menu-track').textContent = taTrack().name;
 nameInput.value = settings.name;
 colorInput.value = settings.color;
 
@@ -171,9 +177,17 @@ async function init(): Promise<void> {
   loading.hidden = true;
   for (const b of waiting) b.disabled = false;
 
-  const g = new Game($<HTMLCanvasElement>('game'), SAMPLE_TRACK, settings);
+  const g = new Game($<HTMLCanvasElement>('game'), taTrack(), settings);
   game = g;
   g.setTimeAttackDirection(directionSel.value === 'reversed');
+  trackSel.addEventListener('change', () => {
+    localStorage.setItem(TRACK_KEY, trackSel.value);
+    g.loadTrack(taTrack());
+    $('menu-track').textContent = taTrack().name;
+    startBtn.textContent = 'Correr';
+    restartBtn.hidden = true;
+    $('menu-best').textContent = formatTime(g.bestTime);
+  });
   directionSel.addEventListener('change', () => {
     localStorage.setItem(DIR_KEY, directionSel.value);
     g.setTimeAttackDirection(directionSel.value === 'reversed');
@@ -186,6 +200,12 @@ async function init(): Promise<void> {
   $('menu-best').textContent = formatTime(g.bestTime);
 
   function start(): void {
+    // depois de uma competição noutra pista, volta à pista escolhida no contra-relógio
+    if (g.trackId !== taTrack().id) {
+      g.loadTrack(taTrack());
+      startBtn.textContent = 'Correr';
+      restartBtn.hidden = true;
+    }
     const s = { name: nameInput.value.trim() || 'Piloto', color: colorInput.value };
     saveSettings(s);
     menu.hidden = true;
@@ -221,6 +241,8 @@ async function init(): Promise<void> {
     menu.hidden = true;
     flow.persist = false;
     const s = loadSetup(TRACKS);
+    // &track=<id>: noutra pista
+    s.trackId = taTrack().id;
     s.count = 1;
     s.players[0] = { name: settings.name, color: settings.color };
     s.laps = Number(race) || 3;
