@@ -8,6 +8,7 @@ import { CarMesh } from '../render/carMesh';
 import { Dust } from '../render/dust';
 import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
 import { SkidMarks } from '../render/skidMarks';
+import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
@@ -23,6 +24,10 @@ const SHADOW_HALF = 11;
 /** base ortonormada do espaço da luz (direita, cima), para alinhar a sombra aos texels */
 const SUN_RIGHT = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
 const SUN_UP = new THREE.Vector3().crossVectors(SUN_RIGHT, SUN_DIR).normalize();
+/** intensidade do mapa de reflexos dinâmicos nos materiais do carro (≈ scene.environmentIntensity) */
+const CAR_ENV_INTENSITY = 0.75;
+/** frames mais lentos do que isto (s) contam para baixar a qualidade dos reflexos */
+const SLOW_FRAME = 1 / 40;
 
 /** Sessão de contra-relógio com um carro e fantasma da melhor volta. */
 export class Game {
@@ -40,6 +45,12 @@ export class Game {
   private readonly skidMarks = new SkidMarks();
   private readonly shadowCenter = new THREE.Vector3();
   private readonly logStats = new URLSearchParams(location.search).has('stats');
+  private statsFrame = 0;
+  /** reflexos dinâmicos do mundo na carroçaria (câmara cúbica + PMREM) */
+  private readonly reflections: CarReflections;
+  /** ?reflections= força a qualidade; sem ele, baixa sozinha se os frames ficarem lentos */
+  private readonly reflectionsForced: boolean;
+  private slowTime = 0;
   private readonly rig: CameraRig;
   private readonly keys = new Keyboard();
   private readonly hud = new Hud();
@@ -73,6 +84,8 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.85;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // vários renders por frame (reflexos): o contador de chamadas é reposto à mão em render()
+    this.renderer.info.autoReset = false;
 
     // céu físico + mapa de ambiente (reflexos e luz ambiente), neblina da cor do horizonte
     this.scene.add(this.skySystem.sky);
@@ -100,7 +113,16 @@ export class Game {
     this.scene.add(this.skidMarks.mesh);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
 
+    // reflexos: o carro e o pó não entram na captura (a câmara principal continua a vê-los)
+    hideFromReflections(this.carMesh.root);
+    hideFromReflections(this.dust.points);
+    excludeClutterFromReflections(this.scene);
+    const forced = reflectionQualityFromUrl();
+    this.reflectionsForced = forced != null;
+    this.reflections = new CarReflections(this.renderer, this.scene, forced ?? defaultReflectionQuality(), this.skySystem.sky);
+
     this.rig = new CameraRig(this.track, 1);
+    this.rig.camera.layers.enable(NO_REFLECTION_LAYER);
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
 
     this.best = loadGhost(this.track.def.id);
@@ -174,6 +196,8 @@ export class Game {
     this.deltaRef = null;
     if (this.best) {
       this.ghostMesh = new CarMesh(BUGGY_1_10, this.best.color, true);
+      hideFromReflections(this.ghostMesh.root);
+      this.ghostMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       this.scene.add(this.ghostMesh.root);
       this.deltaRef = new DeltaRef(this.track, this.best);
     }
@@ -226,8 +250,29 @@ export class Game {
       this.emitDust(dt);
     }
     this.dust.update(dt);
+    this.adaptReflections(dt);
     this.render(dt);
   };
+
+  /** em GPUs fracas (frames lentos durante ~3 s) baixa a qualidade dos reflexos: alta → baixa → desligados */
+  private adaptReflections(dt: number): void {
+    const q = this.reflections.currentQuality;
+    if (this.reflectionsForced || q === 'off') return;
+    this.slowTime = dt > SLOW_FRAME ? this.slowTime + dt : Math.max(0, this.slowTime - dt);
+    if (this.slowTime < 3) return;
+    this.slowTime = 0;
+    const next = q === 'high' ? 'low' : 'off';
+    this.reflections.setQuality(next);
+    this.applyReflections();
+    console.info(`Reflexos: qualidade ${q} → ${next} (frames lentos)`);
+  }
+
+  /** aplica o mapa de reflexos atual (ou nenhum: scene.environment) ao carro e ao fantasma */
+  private applyReflections(): void {
+    const tex = this.reflections.texture;
+    this.carMesh.setEnvMap(tex, CAR_ENV_INTENSITY);
+    this.ghostMesh?.setEnvMap(tex, CAR_ENV_INTENSITY);
+  }
 
   private readonly events: LapEvent[] = [];
 
@@ -352,10 +397,38 @@ export class Game {
     const along = Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti];
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
 
+    this.renderer.info.reset();
+    // ?stats: espera pela GPU antes/depois de cada passagem para medir o tempo real (ms)
+    const t0 = this.gpuSync();
     this.renderer.render(this.scene, this.rig.camera);
-    // ?stats: chamadas de desenho e triângulos (inclui a passagem de sombras), a cada 120 frames
-    if (this.logStats && this.renderer.info.render.frame % 120 === 1) {
-      console.log('STATS', JSON.stringify(this.renderer.info.render), JSON.stringify(this.renderer.info.memory));
+    const mainCalls = this.renderer.info.render.calls;
+    const t1 = this.gpuSync();
+    // reflexos depois do render principal: reaproveitam o mapa de sombras deste frame
+    if (this.reflections.update(car.x, car.z, car.vx, car.vz, dt)) this.applyReflections();
+    if (this.logStats) {
+      const t2 = this.gpuSync();
+      this.msMain += t1 - t0;
+      this.msRefl += t2 - t1;
     }
+    // ?stats: chamadas de desenho e triângulos (inclui sombras e reflexos), a cada 120 frames
+    if (this.logStats && ++this.statsFrame % 120 === 0) {
+      const info = this.renderer.info;
+      const ms = { mainMs: +(this.msMain / 120).toFixed(2), reflectionsMs: +(this.msRefl / 120).toFixed(2) };
+      this.msMain = this.msRefl = 0;
+      console.log('STATS', JSON.stringify({ ...info.render, main: mainCalls, ...ms }), JSON.stringify(info.memory));
+      console.log('REFLEXOS', JSON.stringify(this.reflections.stats));
+    }
+  }
+
+  private msMain = 0;
+  private msRefl = 0;
+  private readonly syncPixel = new Uint8Array(4);
+
+  /** só com ?stats: lê um píxel (obriga a GPU a acabar o trabalho pendente) e devolve o instante */
+  private gpuSync(): number {
+    if (!this.logStats) return 0;
+    const gl = this.renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.syncPixel);
+    return performance.now();
   }
 }

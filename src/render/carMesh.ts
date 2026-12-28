@@ -195,6 +195,16 @@ export class CarMesh {
     this.shellMat.color.set(color);
   }
 
+  /** mapa de ambiente próprio (reflexos dinâmicos) em todos os materiais; null = volta ao scene.environment */
+  setEnvMap(texture: THREE.Texture | null, intensity = 1): void {
+    for (const m of this.materials) {
+      if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+      if ((m.envMap === null) !== (texture === null)) m.needsUpdate = true;
+      m.envMap = texture;
+      m.envMapIntensity = intensity;
+    }
+  }
+
   setVisible(v: boolean): void {
     this.root.visible = v;
   }
