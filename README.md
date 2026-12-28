@@ -18,7 +18,7 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
   zonas ao longo da volta ou só numa faixa lateral, e corretores automáticos no interior das curvas;
   cada piso tem aspeto próprio (as zonas laterais também se veem) e o pó e as marcas seguem o piso de cada roda
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
-- HUD: em cima ao centro, mini mapa e cronómetro grande lado a lado (tempo, diferença e, na competição, posição na manga); mini mapa da
+- HUD: mini mapa ao lado do painel dos tempos e cronómetro grande ao centro, em cima (tempo, diferença e, na competição, posição na manga); mini mapa da
   pista com uma bolinha da cor de cada carro (o jogador e os fantasmas); na competição, torre de tempos
   (à esquerda, por baixo dos tempos) com a posição em tempo real e a diferença para cada adversário
 - Carro fantasma da melhor volta (guardado no browser)

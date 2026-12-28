@@ -47,15 +47,24 @@ body {
   font-size: 14px;
 }
 
-/* esquerda: painel dos tempos e, por baixo, a torre de tempos da competição */
+/* esquerda: painel dos tempos com o mini mapa ao lado e, por baixo, a torre de tempos da competição */
 #hud-left {
   position: absolute;
   top: 16px;
   left: 16px;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+}
+#hud-left .left-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+#hud-left .timing {
   width: 278px;
+  box-sizing: border-box;
 }
 
 .row {
@@ -191,7 +200,7 @@ body {
 }
 
 /* cronómetro grande ao centro, em cima: tempo, posição e diferença */
-/* centro, em cima: mini mapa e cronómetro grande lado a lado, mensagens por baixo */
+/* centro, em cima: cronómetro grande e, por baixo, as mensagens */
 #hud-top {
   position: absolute;
   top: 12px;
@@ -202,10 +211,14 @@ body {
   align-items: center;
   gap: 8px;
 }
-#hud-top .top-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+/* janelas estreitas: o painel da esquerda e o mapa chegam ao centro, o cronómetro vai para a direita */
+@media (max-width: 1180px) {
+  #hud-top {
+    left: auto;
+    right: 16px;
+    transform: none;
+    align-items: flex-end;
+  }
 }
 #hud-big {
   display: flex;
@@ -263,6 +276,8 @@ body {
 #hud-tower {
   list-style: none;
   margin: 0;
+  width: 278px;
+  box-sizing: border-box;
   padding: 6px 14px;
   background: var(--panel);
   border-radius: 6px;
