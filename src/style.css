@@ -1117,3 +1117,11 @@ button:focus-visible,
   white-space: nowrap;
   gap: 10px;
 }
+
+/* menu: nível de gráficos, por baixo dos separadores */
+.card label.graphics {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #2a2d34;
+  font-size: 13px;
+}

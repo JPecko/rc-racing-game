@@ -1,0 +1,119 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FX } from '../fx/settings';
+import type { Track } from '../../track/track';
+import type { PostContext, PostEffect, PostFrame } from './types';
+import { createHeatHaze } from './heatHaze';
+import { createGodRays } from './godRays';
+import { createMotionBlur } from './motionBlur';
+
+/**
+ * Desenha a cena no alvo próprio (HDR, MSAA, profundidade fixa para os
+ * efeitos) e copia a cor para o buffer de leitura do composer.
+ */
+class ScenePass extends Pass {
+  private readonly quad: FullScreenQuad;
+  private readonly copy: THREE.ShaderMaterial;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera,
+    private readonly target: THREE.WebGLRenderTarget,
+  ) {
+    super();
+    this.needsSwap = false;
+    this.copy = new THREE.ShaderMaterial({ ...CopyShader, uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms), depthTest: false, depthWrite: false });
+    this.copy.uniforms.tDiffuse.value = target.texture;
+    this.quad = new FullScreenQuad(this.copy);
+  }
+
+  render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
+    renderer.setRenderTarget(this.target);
+    renderer.clear();
+    renderer.render(this.scene, this.camera);
+    renderer.setRenderTarget(read);
+    this.quad.render(renderer);
+  }
+
+  dispose(): void {
+    this.copy.dispose();
+    this.quad.dispose();
+  }
+}
+
+/**
+ * Pós-processamento: a cena desenha-se num alvo HDR com MSAA e profundidade,
+ * passa pelos efeitos de ecrã ligados (ar quente → raios de sol → desfocagem
+ * de movimento) e acaba no OutputPass (tone mapping + sRGB). Sem nenhum efeito
+ * ligado, desenha-se direto no ecrã, exatamente como antes.
+ */
+export class PostPipeline {
+  private readonly composer: EffectComposer | null = null;
+  private readonly effects: PostEffect[] = [];
+  private readonly target: THREE.WebGLRenderTarget | null = null;
+
+  constructor(
+    private readonly renderer: THREE.WebGLRenderer,
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.PerspectiveCamera,
+    sunDir: THREE.Vector3,
+    playerCar: THREE.Object3D,
+  ) {
+    // ?post=on: usa o pipeline mesmo sem efeitos (para comparar com o render direto)
+    const force = new URLSearchParams(location.search).get('post') === 'on';
+    const wanted = force || FX.heatHaze || FX.godRays || FX.motionBlur;
+    if (!wanted) return;
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const depthTexture = new THREE.DepthTexture(size.x, size.y);
+    depthTexture.type = THREE.UnsignedIntType;
+    this.target = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+      depthTexture,
+    });
+    const ctx: PostContext = { renderer, scene, camera, depthTexture, sunDir, playerCar };
+    const made = [FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
+    for (const e of made) if (e) this.effects.push(e);
+    if (this.effects.length === 0 && !force) {
+      this.target.dispose();
+      this.target = null;
+      return;
+    }
+    this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
+    this.composer.addPass(new ScenePass(scene, camera, this.target));
+    for (const e of this.effects) this.composer.addPass(e.pass);
+    this.composer.addPass(new OutputPass());
+  }
+
+  /** há efeitos de ecrã ativos? */
+  get active(): boolean {
+    return this.composer != null;
+  }
+
+  setTrack(track: Track): void {
+    for (const e of this.effects) e.setTrack?.(track);
+  }
+
+  /** tamanho da janela em px CSS (o pixel ratio vem do renderer) */
+  setSize(width: number, height: number): void {
+    if (!this.composer) return;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(width, height);
+    const w = Math.round(width * this.renderer.getPixelRatio());
+    const h = Math.round(height * this.renderer.getPixelRatio());
+    this.target?.setSize(w, h);
+    for (const e of this.effects) e.setSize(w, h);
+  }
+
+  render(frame: PostFrame): void {
+    if (!this.composer) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    for (const e of this.effects) e.update(frame);
+    this.composer.render(frame.dt);
+  }
+}

@@ -4,6 +4,7 @@ import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
 import { TRACKS as TRACK_DEFS, SAMPLE_TRACK, trackById } from './track/tracks';
+import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
@@ -28,6 +29,18 @@ const compContinueBtn = $<HTMLButtonElement>('menu-comp-continue');
 const compNewBtn = $<HTMLButtonElement>('menu-comp-new');
 const compAbandonBtn = $<HTMLButtonElement>('menu-comp-abandon');
 const directionSel = $<HTMLSelectElement>('menu-direction');
+
+/** nível de gráficos (efeitos em render/fx/settings.ts): mudar grava e recarrega */
+const graphicsSel = $<HTMLSelectElement>('menu-graphics');
+graphicsSel.innerHTML = (Object.keys(GRAPHICS_LEVEL_LABELS) as GraphicsLevel[]).map((l) => `<option value="${l}">${GRAPHICS_LEVEL_LABELS[l]}</option>`).join('');
+graphicsSel.value = loadGraphicsLevel();
+graphicsSel.addEventListener('change', () => {
+  saveGraphicsLevel(graphicsSel.value as GraphicsLevel);
+  // ?gfx= no URL mandaria mais do que a escolha gravada
+  const url = new URL(location.href);
+  url.searchParams.delete('gfx');
+  location.replace(url.toString());
+});
 
 /** sentido do contra-relógio (melhor volta e fantasma são de cada sentido) */
 const DIR_KEY = 'rc.timeAttack.direction';

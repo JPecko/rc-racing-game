@@ -18,6 +18,9 @@ import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type Ghos
 import { DeltaRef, RaceDeltaRef, raceDistance } from './deltaRef';
 import { Hud, type LapRecord, type TowerRow } from './hud';
 import { Minimap, type MapDot } from './minimap';
+import { SunShadows } from '../render/fx/sunShadows';
+import { Puddles, type PuddleCar } from '../render/fx/puddles';
+import { PostPipeline } from '../render/post/pipeline';
 import type { PlayerSettings } from './settings';
 import type { GameMode, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
@@ -26,11 +29,6 @@ import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
-/** meia largura da zona com sombras em tempo real, à volta do carro (m) */
-const SHADOW_HALF = 11;
-/** base ortonormada do espaço da luz (direita, cima), para alinhar a sombra aos texels */
-const SUN_RIGHT = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
-const SUN_UP = new THREE.Vector3().crossVectors(SUN_RIGHT, SUN_DIR).normalize();
 /** intensidade do mapa de reflexos dinâmicos nos materiais do carro (≈ scene.environmentIntensity) */
 const CAR_ENV_INTENSITY = 0.75;
 /** frames mais lentos do que isto (s) contam para baixar a qualidade dos reflexos */
@@ -55,7 +53,13 @@ const MINIMAP_KEY = 'rc.hud.minimap';
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly sun: THREE.DirectionalLight;
+  /** luz do sol e sombras em tempo real (fx/sunShadows.ts) */
+  private readonly shadows: SunShadows;
+  /** poças com ondulação (fx/puddles.ts) */
+  private readonly puddles = new Puddles();
+  private readonly puddleCar: PuddleCar = { x: 0, z: 0, y: 0, vx: 0, vz: 0, speed: 0, wheels: new Float32Array(8) };
+  /** pós-processamento (efeitos de ecrã; sem nenhum ligado desenha direto) */
+  private post!: PostPipeline;
   private track: Track;
   /** cena estática da pista atual (chão, piso, barreiras, recinto) */
   private trackScene: THREE.Group;
@@ -67,7 +71,7 @@ export class Game {
   private readonly dust = new Dust();
   private readonly skySystem = new SkySystem();
   private readonly skidMarks = new SkidMarks();
-  private readonly shadowCenter = new THREE.Vector3();
+  private readonly shadowFocus = new THREE.Vector3();
   private readonly logStats = new URLSearchParams(location.search).has('stats');
   private statsFrame = 0;
   /** reflexos dinâmicos do mundo na carroçaria (câmara cúbica + PMREM) */
@@ -145,19 +149,7 @@ export class Game {
     this.skySystem.applyEnvironment(this.renderer, this.scene);
     this.scene.fog = new THREE.Fog(HAZE_COLOR, 70, 480);
     this.scene.add(new THREE.HemisphereLight('#d6e8ff', '#4d5a34', 0.45));
-    this.sun = new THREE.DirectionalLight('#fff1dc', 2.6);
-    this.sun.castShadow = true;
-    // a sombra acompanha o carro: 2048² sobre 22 m dá ~1 cm por texel
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera;
-    sc.left = sc.bottom = -SHADOW_HALF;
-    sc.right = sc.top = SHADOW_HALF;
-    sc.near = 1;
-    sc.far = 60;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.015;
-    this.sun.shadow.radius = 2.5;
-    this.scene.add(this.sun, this.sun.target);
+    this.shadows = new SunShadows(this.renderer, this.scene);
 
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
@@ -177,6 +169,9 @@ export class Game {
 
     this.rig = new CameraRig(this.track, 1);
     this.rig.camera.layers.enable(NO_REFLECTION_LAYER);
+    this.post = new PostPipeline(this.renderer, this.scene, this.rig.camera, SUN_DIR, this.carMesh.root);
+    this.scene.add(this.puddles.root);
+    this.onTrackChanged();
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
 
     this.best = loadGhost(courseId(this.track.def.id, this.taReversed));
@@ -241,6 +236,7 @@ export class Game {
     this.scene.add(this.trackScene);
     excludeClutterFromReflections(this.scene);
     this.rig.track = this.track;
+    this.onTrackChanged();
     this.minimap.setTrack(this.track);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
     this.best = loadGhost(courseId(def.id, this.taReversed));
@@ -470,6 +466,13 @@ export class Game {
     }
   }
 
+  /** a pista mudou (ou o jogo começou): avisa os efeitos que dependem dela */
+  private onTrackChanged(): void {
+    this.shadows.onTrackScene(this.trackScene, this.track);
+    this.puddles.setTrack(this.track);
+    this.post.setTrack(this.track);
+  }
+
   private resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -477,6 +480,7 @@ export class Game {
     this.rig.camera.aspect = w / h;
     this.rig.camera.updateProjectionMatrix();
     this.dust.setViewportHeight(h * Math.min(window.devicePixelRatio, 2));
+    this.post.setSize(w, h);
   }
 
   private readonly frame = (now: number) => {
@@ -723,16 +727,28 @@ export class Game {
       this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
-    // a luz do sol segue o carro, com o centro "agarrado" à grelha de texels da
-    // sombra no espaço da luz (evita que as sombras tremam quando o carro anda)
-    const texel = (SHADOW_HALF * 2) / this.sun.shadow.mapSize.x;
-    const c = this.shadowCenter.set(car.x, this.carY, car.z);
-    const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
-    const u = Math.round(c.dot(SUN_UP) / texel) * texel;
-    const d = c.dot(SUN_DIR);
-    c.copy(SUN_RIGHT).multiplyScalar(r).addScaledVector(SUN_UP, u).addScaledVector(SUN_DIR, d);
-    this.sun.target.position.copy(c);
-    this.sun.position.copy(c).addScaledVector(SUN_DIR, 25);
+    this.shadows.update(this.rig.camera, this.shadowFocus.set(car.x, this.carY, car.z));
+    // poças: o carro e as rodas (ondas e salpicos)
+    const pc = this.puddleCar;
+    pc.x = car.x;
+    pc.z = car.z;
+    pc.y = this.carY;
+    pc.vx = car.vx;
+    pc.vz = car.vz;
+    pc.speed = car.speed;
+    {
+      const cos = Math.cos(car.yaw);
+      const sin = Math.sin(car.yaw);
+      const p = car.params;
+      const wl = [p.cgToFront, p.trackWidth / 2, p.cgToFront, -p.trackWidth / 2, -p.cgToRear, p.trackWidth / 2, -p.cgToRear, -p.trackWidth / 2];
+      for (let i = 0; i < 4; i++) {
+        const lx = wl[i * 2];
+        const ly = wl[i * 2 + 1];
+        pc.wheels[i * 2] = car.x + lx * cos - ly * sin;
+        pc.wheels[i * 2 + 1] = car.z - lx * sin - ly * cos;
+      }
+    }
+    this.puddles.update(dt, pc);
 
     // HUD
     this.hud.setSpeed(car.speed);
@@ -762,7 +778,7 @@ export class Game {
     this.renderer.info.reset();
     // ?stats: espera pela GPU antes/depois de cada passagem para medir o tempo real (ms)
     const t0 = this.gpuSync();
-    this.renderer.render(this.scene, this.rig.camera);
+    this.post.render(this.postFrame(dt));
     const mainCalls = this.renderer.info.render.calls;
     const t1 = this.gpuSync();
     // reflexos depois do render principal: reaproveitam o mapa de sombras deste frame
@@ -855,6 +871,23 @@ export class Game {
     entries.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.dist - a.dist));
     this.hud.setTower(entries.map((e) => e.row));
     this.hud.setPosition(entries.findIndex((e) => e.row.me) + 1, entries.length);
+  }
+
+  private readonly frameInfo = { dt: 0, track: null as unknown as Track, car: { x: 0, y: 0, z: 0, vx: 0, vz: 0, speed: 0 } };
+
+  /** estado do frame para os efeitos de ecrã */
+  private postFrame(dt: number) {
+    const f = this.frameInfo;
+    f.dt = dt;
+    f.track = this.track;
+    const c = this.car;
+    f.car.x = c.x;
+    f.car.y = this.carY;
+    f.car.z = c.z;
+    f.car.vx = c.vx;
+    f.car.vz = c.vz;
+    f.car.speed = c.speed;
+    return f;
   }
 
   private msMain = 0;
