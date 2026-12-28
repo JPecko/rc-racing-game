@@ -38,6 +38,8 @@ export interface TrackDef {
    * campo a pista é plana (altura 0 em todo o lado), exatamente como antes.
    */
   elevation?: ElevationKey[];
+  /** competição: os pontos de uma manga nesta pista multiplicam-se por isto (Grand Slam: 2); em falta = 1 */
+  pointsMultiplier?: number;
 }
 
 export interface ElevationKey {

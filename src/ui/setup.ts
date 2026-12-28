@@ -4,7 +4,10 @@ import {
   MAX_LAPS,
   MAX_PLAYERS,
   PLAYER_COLORS,
+  POINTS_SYSTEM_LABELS,
   START_ORDER_LABELS,
+  pointsScale,
+  type PointsSystem,
   type Competition,
   type CompetitionConfig,
   type GhostMode,
@@ -17,6 +20,8 @@ import { esc, safeColor } from './html';
 export interface TrackOption {
   id: string;
   name: string;
+  /** pontos a multiplicar nas mangas desta pista (Grand Slam: 2) */
+  pointsMultiplier?: number;
 }
 
 /** o que o ecrã de configuração edita; guarda-se para a próxima competição */
@@ -38,6 +43,8 @@ export interface SetupState {
   startOrder: StartOrder;
   /** a 1.ª manga sai por sorteio */
   drawFirst: boolean;
+  /** sistema de pontos por manga */
+  points: PointsSystem;
 }
 
 const KEY = 'rc.competition.setup';
@@ -61,6 +68,7 @@ export function defaultSetup(trackId: string): SetupState {
     reversed: Array.from({ length: MAX_HEATS }, () => false),
     startOrder: 'leaderFirst',
     drawFirst: false,
+    points: 'f1',
   };
 }
 
@@ -94,6 +102,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     reversed: d.reversed.map((_, h) => raw.reversed?.[h] === true),
     startOrder: raw.startOrder && raw.startOrder in START_ORDER_LABELS ? raw.startOrder : d.startOrder,
     drawFirst: raw.drawFirst === true,
+    points: raw.points && raw.points in POINTS_SYSTEM_LABELS ? raw.points : d.points,
   };
 }
 
@@ -131,6 +140,7 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
       startOrder: c.config.startOrder,
       // com sorteio em cada manga a caixa não conta: fica como estava na configuração gravada
       drawFirst: c.config.startOrder === 'random' ? base.drawFirst : c.config.drawFirst,
+      points: c.config.points,
     },
     tracks,
   );
@@ -138,7 +148,10 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
 
 export function configFromSetup(s: SetupState, tracks: TrackOption[]): CompetitionConfig {
   const byId = (id: string) => tracks.find((t) => t.id === id) ?? tracks[0];
-  const heatTracks = s.tracks.slice(0, s.heats).map((id) => ({ id: byId(id).id, name: byId(id).name }));
+  const heatTracks = s.tracks.slice(0, s.heats).map((id) => {
+    const t = byId(id);
+    return { id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier };
+  });
   return {
     trackId: heatTracks[0].id,
     trackName: heatTracks[0].name,
@@ -150,12 +163,8 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     reversed: s.reversed.slice(0, s.heats),
     startOrder: s.startOrder,
     drawFirst: s.drawFirst,
+    points: s.points,
   };
-}
-
-/** "4-3-2-1" para 4 pilotos */
-function pointsScale(n: number): string {
-  return Array.from({ length: n }, (_, i) => n - i).join('-');
 }
 
 function stepper(key: string, value: number, label: string): string {
@@ -192,6 +201,9 @@ export function renderSetup(
           .map((o) => `<option value="${o}">${esc(START_ORDER_LABELS[o])}</option>`)
           .join('')}</select></label>
         <label class="check"><input type="checkbox" name="drawFirst" /> Sortear a 1.ª manga</label>
+        <label title="Pontos por lugar em cada manga; desistência 0. Mangas no Grand Slam valem a dobrar.">Pontuação <select name="points">${(Object.keys(POINTS_SYSTEM_LABELS) as PointsSystem[])
+          .map((p) => `<option value="${p}">${esc(POINTS_SYSTEM_LABELS[p])}</option>`)
+          .join('')}</select></label>
       </div>
       <div class="heats-head"><span>Mangas</span><small class="muted">pista e sentido de cada manga · → normal · ← invertido</small></div>
       <div class="heat-rows" role="group" aria-label="Pista e sentido de cada manga"></div>
@@ -220,6 +232,9 @@ export function renderSetup(
   ghostSel.value = state.ghosts;
   const orderSel = form.elements.namedItem('startOrder') as HTMLSelectElement;
   orderSel.value = state.startOrder;
+  const pointsSel = form.elements.namedItem('points') as HTMLSelectElement;
+  pointsSel.value = state.points;
+  const multOf = (id: string) => tracks.find((t) => t.id === id)?.pointsMultiplier ?? 1;
   const drawBox = form.elements.namedItem('drawFirst') as HTMLInputElement;
   // com sorteio em cada manga, a 1.ª também é sorteada
   const syncDraw = () => {
@@ -235,7 +250,8 @@ export function renderSetup(
     const n = state.count;
     summary.textContent =
       `${n} ${n === 1 ? 'piloto' : 'pilotos'} · ${state.heats} ${state.heats === 1 ? 'manga' : 'mangas'} de ${state.laps} ${state.laps === 1 ? 'volta' : 'voltas'}` +
-      ` · pontos por manga ${pointsScale(n)} (desistência 0)` +
+      ` · pontos por manga ${pointsScale(state.points, n)} (desistência 0)` +
+      (state.tracks.slice(0, state.heats).some((id) => multOf(id) > 1) ? ' · ×2 = pontos a dobrar' : '') +
       (state.reversed.slice(0, state.heats).some(Boolean)
         ? ` · ${state.reversed.slice(0, state.heats).filter(Boolean).length} invertida(s)`
         : '') +
@@ -249,6 +265,14 @@ export function renderSetup(
     }
   };
 
+  // "×2" ao lado das mangas que valem pontos a dobrar
+  const syncMult = () => {
+    heatRows.querySelectorAll<HTMLElement>('.heat-row').forEach((row, h) => {
+      const m = multOf(state.tracks[h]);
+      (row.querySelector('.mult') as HTMLElement).textContent = m > 1 ? `×${m}` : '';
+    });
+  };
+
   // uma linha por manga: pista (seletor) e sentido (clicar na ficha troca-o)
   const renderHeats = () => {
     heatRows.classList.toggle('two-cols', state.heats > 5);
@@ -258,11 +282,13 @@ export function renderSetup(
         (rev, h) => `<div class="heat-row">
           <span class="num">${h + 1}</span>
           <select data-heat="${h}" aria-label="Pista da manga ${h + 1}"${tracks.length < 2 ? ' disabled' : ''}>${trackOptions}</select>
+          <span class="mult" title="Pontos a dobrar nesta manga"></span>
           <button type="button" class="dir-chip${rev ? ' rev' : ''}" data-h="${h}" aria-pressed="${rev}" title="Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'} (clica para trocar)">${rev ? '← invertido' : '→ normal'}</button>
         </div>`,
       )
       .join('');
     for (const sel of heatRows.querySelectorAll<HTMLSelectElement>('select')) sel.value = state.tracks[Number(sel.dataset.heat)];
+    syncMult();
     syncTrackSel();
   };
 
@@ -324,12 +350,14 @@ export function renderSetup(
     } else if (t instanceof HTMLSelectElement && t.dataset.heat != null) {
       const h = Number(t.dataset.heat);
       state.tracks[h] = t.value;
+      syncMult();
       syncTrackSel();
     }
     state.trackId = state.tracks[0];
     updateSummary();
     state.ghosts = ghostSel.value as GhostMode;
     state.startOrder = orderSel.value as StartOrder;
+    state.points = pointsSel.value as PointsSystem;
     if (!drawBox.disabled) state.drawFirst = drawBox.checked;
     syncDraw();
   });

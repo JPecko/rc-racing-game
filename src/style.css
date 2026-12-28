@@ -1061,6 +1061,14 @@ button:focus-visible,
   min-width: 0;
   max-width: none;
 }
+.heat-row .mult {
+  flex: none;
+  width: 2em;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffb02e;
+}
 .heat-row .dir-chip {
   flex: none;
   min-width: 92px;

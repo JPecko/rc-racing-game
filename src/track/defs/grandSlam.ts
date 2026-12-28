@@ -33,6 +33,8 @@ export const GRAND_SLAM: TrackDef = {
   defaultSurface: 'clay',
   driverStand: [0, -17],
   kerbs: 'auto',
+  // a pista grande vale pontos a dobrar na competição
+  pointsMultiplier: 2,
   zones: [
     // asfalto: rampa, ponte, descida e reta da meta, até à travagem do gancho
     { from: 0.8622, to: 0.0837, surface: 'asphalt' },

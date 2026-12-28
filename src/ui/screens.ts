@@ -1,10 +1,12 @@
 import {
   GHOST_MODE_LABELS,
+  POINTS_SYSTEM_LABELS,
   START_ORDER_LABELS,
   currentPlayer,
   heatClassification,
   heatComplete,
   heatReversed,
+  heatMultiplier,
   heatTrack,
   isFinished,
   singleTrack,
@@ -23,7 +25,8 @@ import { esc, ordinal, pilot, safeColor, swatch } from './html';
  * `data-primary` (é o que o Enter carrega).
  */
 
-const heatLabel = (c: Competition, heat: number) => `Manga ${heat + 1}/${c.config.heats}${heatReversed(c, heat) ? ' · sentido invertido' : ''}`;
+const heatLabel = (c: Competition, heat: number) =>
+  `Manga ${heat + 1}/${c.config.heats}${heatReversed(c, heat) ? ' · sentido invertido' : ''}${heatMultiplier(c, heat) > 1 ? ` · pontos ×${heatMultiplier(c, heat)}` : ''}`;
 /** como se chegou à ordem de saída desta manga */
 function orderNote(c: Competition, heat: number): string {
   const mode = c.config.startOrder ?? 'leaderLast';
@@ -74,6 +77,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
       <div><small>Vez de</small><strong>${esc(p.name)}</strong></div>
     </div>
     ${heat > 0 && c.turn === 0 && heatTrack(c, heat).id !== heatTrack(c, heat - 1).id ? `<p class="dir-warn">Pista nova nesta manga: ${esc(heatTrack(c, heat).name)}</p>` : ''}
+    ${heatMultiplier(c, heat) > 1 ? `<p class="dir-warn">Esta manga vale pontos a dobrar (×${heatMultiplier(c, heat)})</p>` : ''}
     ${heatReversed(c, heat) ? '<p class="dir-warn">← Sentido invertido: a volta faz-se ao contrário, com a meta no mesmo sítio</p>' : ''}
     <p class="target">${
       leader
@@ -207,7 +211,7 @@ export function finalHtml(c: Competition): string {
     .join('');
   return `
     <header class="screen-head">
-      <p class="eyebrow">${singleTrack(c) ? esc(c.config.trackName) : `${new Set(c.config.heatTracks?.map((t) => t.id)).size} pistas`} · ${c.config.heats} ${c.config.heats === 1 ? 'manga' : 'mangas'} de ${lapsLabel(c.config.laps)}</p>
+      <p class="eyebrow">${singleTrack(c) ? esc(c.config.trackName) : `${new Set(c.config.heatTracks?.map((t) => t.id)).size} pistas`} · ${c.config.heats} ${c.config.heats === 1 ? 'manga' : 'mangas'} de ${lapsLabel(c.config.laps)} · pontos ${esc(POINTS_SYSTEM_LABELS[c.config.points ?? 'rc'])}</p>
       <h2>Classificação final</h2>
     </header>
     <div class="podium">${podium}</div>

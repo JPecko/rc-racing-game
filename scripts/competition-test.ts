@@ -20,6 +20,8 @@ import {
   migrateGhosts,
   shuffled,
   pointsFor,
+  pointsScale,
+  heatMultiplier,
   recordRun,
   standings,
   type Competition,
@@ -221,6 +223,35 @@ check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
   check('pista: manga noutra pista sem fantasmas da anterior', ghostsForRun(tr, gs, 0).length === 0);
   addRaceGhost(gs, 1, { ...ghost('Bruno', 40), trackId: 'b~inv' });
   check('pista: fantasma da mesma pista e sentido', ghostsForRun(tr, gs, 0).map((x) => x.time).join() === '40');
+}
+
+// sistemas de pontos e mangas a dobrar
+{
+  check('pontos F1: 25-18-15-12-10-8-6-4', pointsScale('f1', 8) === '25-18-15-12-10-8-6-4');
+  check('pontos MotoGP: 25-20-16-13-11-10-9-8', pointsScale('motogp', 8) === '25-20-16-13-11-10-9-8');
+  check('pontos RC: 4-3-2-1', pointsScale('rc', 4) === '4-3-2-1');
+  check('pontos: DNF 0 em todos', pointsFor(1, 4, true, 'f1') === 0 && pointsFor(1, 4, true, 'motogp', 2) === 0);
+  check('pontos: a dobrar', pointsFor(1, 4, false, 'f1', 2) === 50 && pointsFor(3, 4, false, 'rc', 2) === 4);
+  const base = { trackId: 'a', trackName: 'A', players: players.slice(0, 3), laps: 1, ghosts: 'off' as const };
+  const old = createCompetition(base as Parameters<typeof createCompetition>[0]);
+  check('pontos: competição sem opção (gravada antes) fica RC', old.config.points === 'rc');
+  const f = createCompetition({
+    ...base,
+    heats: 2,
+    points: 'f1',
+    heatTracks: [{ id: 'a', name: 'A' }, { id: 'gs', name: 'Grand Slam', pointsMultiplier: 2 }],
+  });
+  check('pontos: multiplicador por manga', heatMultiplier(f, 0) === 1 && heatMultiplier(f, 1) === 2);
+  // manga 1: Ana 1.ª, Bruno 2.º, Carla desiste; manga 2 (×2): Carla 1.ª, Ana 2.ª, Bruno 3.º
+  for (const t of [60, 61, null]) recordRun(f, run(t));
+  const byId = (h: number) => Object.fromEntries(heatClassification(f, h).map((e) => [e.player.id, e.points]));
+  check('pontos: manga normal F1 25/18/0', JSON.stringify(byId(0)) === JSON.stringify({ 0: 25, 1: 18, 2: 0 }));
+  const order2 = f.order.slice();
+  const times2: Record<number, number> = { 0: 70, 1: 72, 2: 65 };
+  for (const id of order2) recordRun(f, run(times2[id]));
+  check('pontos: manga a dobrar F1 50/36/30', JSON.stringify(byId(1)) === JSON.stringify({ 2: 50, 0: 36, 1: 30 }));
+  const st = standings(f);
+  check('pontos: geral 61 (Ana) / 50 (Carla) / 48 (Bruno)', st.map((x) => `${x.player.id}:${x.points}`).join() === '0:61,2:50,1:48');
 }
 
 if (failures) {

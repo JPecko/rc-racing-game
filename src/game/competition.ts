@@ -7,8 +7,10 @@ import { courseId } from '../track/direction';
  * manga todos os pilotos fazem uma tentativa (partida parada com contagem) e
  * conta o tempo total das V voltas.
  *
- * Pontos por manga ao estilo RC: o 1.º recebe tantos pontos quantos os
- * pilotos, cada lugar abaixo recebe menos um; desistência (DNF) dá 0.
+ * Pontos por manga conforme o sistema escolhido (F1, MotoGP ou RC: o 1.º
+ * recebe tantos pontos quantos os pilotos, cada lugar abaixo menos um);
+ * desistência (DNF) dá 0. Uma manga numa pista com `pointsMultiplier` (o
+ * Grand Slam) vale esse múltiplo dos pontos.
  *
  * Este módulo é só lógica (sem DOM nem Three.js), para se poder testar em Node.
  */
@@ -39,6 +41,21 @@ export const START_ORDER_LABELS: Record<StartOrder, string> = {
   random: 'Sorteio (todas)',
 };
 
+/** sistema de pontos por manga */
+export type PointsSystem = 'f1' | 'motogp' | 'rc';
+
+/** pontos por lugar (1.º, 2.º, …); a partir do fim da tabela, 0 */
+const POINTS_TABLES: Record<Exclude<PointsSystem, 'rc'>, number[]> = {
+  f1: [25, 18, 15, 12, 10, 8, 6, 4, 2, 1],
+  motogp: [25, 20, 16, 13, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+};
+
+export const POINTS_SYSTEM_LABELS: Record<PointsSystem, string> = {
+  f1: 'F1',
+  motogp: 'MotoGP',
+  rc: 'RC (um por lugar)',
+};
+
 /** gerador de números aleatórios em [0, 1) (os testes passam um determinístico) */
 export type Rng = () => number;
 
@@ -66,6 +83,8 @@ export interface Player {
 export interface HeatTrack {
   id: string;
   name: string;
+  /** os pontos desta manga multiplicam-se por isto (Grand Slam: 2); em falta = 1 */
+  pointsMultiplier?: number;
 }
 
 export interface CompetitionConfig {
@@ -86,6 +105,8 @@ export interface CompetitionConfig {
   startOrder?: StartOrder;
   /** a 1.ª manga sai por sorteio (com 'random' é sempre) */
   drawFirst?: boolean;
+  /** sistema de pontos; em falta = 'rc' (competições gravadas antes da opção) */
+  points?: PointsSystem;
 }
 
 /** resultado de uma tentativa (uma manga de um piloto) */
@@ -154,12 +175,18 @@ export function createCompetition(config: CompetitionConfig, rng: Rng = Math.ran
   const heatTracks: HeatTrack[] = [];
   for (let h = 0; h < cfg.heats; h++) {
     const t = config.heatTracks?.[h];
-    heatTracks.push(t?.id ? { id: t.id, name: t.name || t.id } : (heatTracks[h - 1] ?? { id: config.trackId, name: config.trackName }));
+    const mult = t?.pointsMultiplier;
+    heatTracks.push(
+      t?.id
+        ? { id: t.id, name: t.name || t.id, ...(mult && mult > 0 && mult !== 1 ? { pointsMultiplier: mult } : {}) }
+        : (heatTracks[h - 1] ?? { id: config.trackId, name: config.trackName }),
+    );
   }
   cfg.heatTracks = heatTracks;
   cfg.trackId = heatTracks[0].id;
   cfg.trackName = heatTracks[0].name;
   cfg.startOrder = config.startOrder && config.startOrder in START_ORDER_LABELS ? config.startOrder : 'leaderLast';
+  cfg.points = config.points && config.points in POINTS_SYSTEM_LABELS ? config.points : 'rc';
   cfg.drawFirst = cfg.startOrder === 'random' || config.drawFirst === true;
   const ids = players.map((p) => p.id);
   return {
@@ -210,8 +237,21 @@ export function heatComplete(c: Competition, heat: number): boolean {
   return c.results[heat]?.every((r) => r != null) ?? false;
 }
 
-export function pointsFor(position: number, players: number, dnf: boolean): number {
-  return dnf ? 0 : Math.max(0, players - position + 1);
+/** pontos de um lugar numa manga (`multiplier`: manga a dobrar, ex.: Grand Slam) */
+export function pointsFor(position: number, players: number, dnf: boolean, system: PointsSystem = 'rc', multiplier = 1): number {
+  if (dnf) return 0;
+  const base = system === 'rc' ? Math.max(0, players - position + 1) : (POINTS_TABLES[system][position - 1] ?? 0);
+  return base * multiplier;
+}
+
+/** multiplicador de pontos da manga `heat` (1 = normal) */
+export function heatMultiplier(c: Competition, heat: number): number {
+  return heatTrack(c, heat).pointsMultiplier ?? 1;
+}
+
+/** pontos dos lugares 1..n, ex.: "25-18-15-12" (sem multiplicador) */
+export function pointsScale(system: PointsSystem, players: number): string {
+  return Array.from({ length: players }, (_, i) => pointsFor(i + 1, players, false, system)).join('-');
 }
 
 /**
@@ -253,7 +293,7 @@ export function heatClassification(c: Competition, heat: number): HeatEntry[] {
     const prev = out[i - 1];
     const tied = prev && e.result.time != null && ms(prev.result.time) === ms(e.result.time);
     const position = tied ? prev.position : i + 1;
-    out.push({ ...e, position, points: pointsFor(position, n, e.result.time == null) });
+    out.push({ ...e, position, points: pointsFor(position, n, e.result.time == null, c.config.points ?? 'rc', heatMultiplier(c, heat)) });
   });
   return out;
 }

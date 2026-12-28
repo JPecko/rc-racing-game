@@ -15,7 +15,7 @@ const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 
 /** pistas que se podem escolher (por agora só há uma) */
-const TRACKS: TrackOption[] = TRACK_DEFS.map((t) => ({ id: t.id, name: t.name }));
+const TRACKS: TrackOption[] = TRACK_DEFS.map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');
 const nameInput = $<HTMLInputElement>('menu-name');
