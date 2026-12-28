@@ -19,6 +19,12 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
+- Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhe-se a pista, 1–8 pilotos com nome e cor,
+  voltas por manga (1–20) e número de mangas (1–10). Em cada manga cada piloto corre sozinho, com partida parada
+  e contagem 3-2-1, e conta o tempo total das voltas. Pontos ao estilo RC (o 1.º recebe tantos pontos quantos os
+  pilotos, cada lugar abaixo menos um, desistência 0); na manga seguinte o líder sai em último.
+  Fantasmas dos adversários opcionais (todos, só o melhor tempo ou desligados). Resultados de cada manga,
+  classificação geral e pódio final; a competição fica gravada no browser para continuar mais tarde
 - Câmaras: perseguição, palanque (como um piloto RC real) e vista de cima
 - Cenário com árvores e pedras digitalizadas (Poly Haven, CC0 — ver [ASSETS.md](ASSETS.md)),
   instanciadas e com níveis de detalhe; se os modelos não carregarem, ficam as versões procedimentais
@@ -33,7 +39,8 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 | R | Repor o carro na pista (anula a volta) |
 | C | Mudar de câmara |
 | G | Ligar/desligar fantasma |
-| Esc / P | Pausa |
+| Esc / P | Pausa (na competição: continuar, desistir da manga ou sair para o menu) |
+| Enter | Nos menus: correr / continuar |
 
 ## Desenvolvimento
 
@@ -62,16 +69,23 @@ src/
   render/    cena Three.js: pista, carro, pó, câmaras; assets.ts (carregamento de glTF),
              vegetation.ts (árvores e pedras digitalizadas),
              car/ (buggy 1/10 detalhado gerado por código, pintura com verniz e flocos metálicos)
-  game/      ciclo de jogo, cronometragem, fantasma, HUD, definições
+  game/      ciclo de jogo, cronometragem, fantasma, HUD, definições;
+             competition.ts (mangas, pontos, classificação), run.ts (contrato tentativa ↔ menus)
+  ui/        menus da competição: configuração, vez de cada piloto, resultados, pódio, pausa
 scripts/     ferramentas de validação em Node; env-assets/ (pipeline dos modelos do cenário)
 public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 ```
 
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
 
+Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, `?drive=…`, `?stats`,
+`?reflections=off|low|high`; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga;
+`?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
+(opcional `&players=N&heats=N`), para capturas de ecrã.
+
 ## Próximos passos
 
-- Corrida com oponentes (IA), número de mangas e tabela de pontos
+- Corrida com oponentes (IA) e várias pistas à escolha na competição
 - Editor de pistas com zonas de pisos diferentes
 - Saltos e relevo
 - Som do motor

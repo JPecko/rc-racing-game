@@ -1,0 +1,243 @@
+import {
+  GHOST_MODE_LABELS,
+  MAX_HEATS,
+  MAX_LAPS,
+  MAX_PLAYERS,
+  PLAYER_COLORS,
+  type Competition,
+  type CompetitionConfig,
+  type GhostMode,
+} from '../game/competition';
+import { esc, safeColor } from './html';
+
+/** pista que se pode escolher na competição (por agora só há uma) */
+export interface TrackOption {
+  id: string;
+  name: string;
+}
+
+/** o que o ecrã de configuração edita; guarda-se para a próxima competição */
+export interface SetupState {
+  trackId: string;
+  /** quantos pilotos entram */
+  count: number;
+  /** sempre MAX_PLAYERS entradas: quem baixa de 4 para 2 pilotos e volta a 4 não perde os nomes */
+  players: { name: string; color: string }[];
+  laps: number;
+  heats: number;
+  ghosts: GhostMode;
+}
+
+const KEY = 'rc.competition.setup';
+
+const clamp = (v: unknown, lo: number, hi: number, def: number): number => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+};
+
+const defaultName = (i: number) => `Piloto ${i + 1}`;
+
+export function defaultSetup(trackId: string): SetupState {
+  return {
+    trackId,
+    count: 2,
+    players: Array.from({ length: MAX_PLAYERS }, (_, i) => ({ name: defaultName(i), color: PLAYER_COLORS[i % PLAYER_COLORS.length] })),
+    laps: 3,
+    heats: 3,
+    ghosts: 'all',
+  };
+}
+
+/** junta o que vier (gravado ou de uma competição) aos valores por omissão, dentro dos limites */
+function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): SetupState {
+  const d = defaultSetup(tracks[0].id);
+  if (!raw) return d;
+  const players = d.players.map((p, i) => {
+    const r = raw.players?.[i];
+    return {
+      name: typeof r?.name === 'string' ? r.name.slice(0, 16) : p.name,
+      color: r?.color && safeColor(r.color) === r.color ? r.color : p.color,
+    };
+  });
+  return {
+    trackId: tracks.some((t) => t.id === raw.trackId) ? (raw.trackId as string) : d.trackId,
+    count: clamp(raw.count, 1, MAX_PLAYERS, d.count),
+    players,
+    laps: clamp(raw.laps, 1, MAX_LAPS, d.laps),
+    heats: clamp(raw.heats, 1, MAX_HEATS, d.heats),
+    ghosts: raw.ghosts && raw.ghosts in GHOST_MODE_LABELS ? raw.ghosts : d.ghosts,
+  };
+}
+
+export function loadSetup(tracks: TrackOption[]): SetupState {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return normalize(raw ? (JSON.parse(raw) as Partial<SetupState>) : null, tracks);
+  } catch {
+    return normalize(null, tracks);
+  }
+}
+
+export function saveSetup(s: SetupState): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    /* sem espaço: ignora */
+  }
+}
+
+/** configuração com os mesmos pilotos e regras de uma competição (para "Nova competição") */
+export function setupFromCompetition(c: Competition, tracks: TrackOption[], base: SetupState): SetupState {
+  const players = base.players.map((p, i) => c.config.players[i] ?? p);
+  return normalize(
+    { trackId: c.config.trackId, count: c.config.players.length, players, laps: c.config.laps, heats: c.config.heats, ghosts: c.config.ghosts },
+    tracks,
+  );
+}
+
+export function configFromSetup(s: SetupState, tracks: TrackOption[]): CompetitionConfig {
+  const track = tracks.find((t) => t.id === s.trackId) ?? tracks[0];
+  return {
+    trackId: track.id,
+    trackName: track.name,
+    players: s.players.slice(0, s.count).map((p, id) => ({ id, name: p.name.trim() || defaultName(id), color: p.color })),
+    laps: s.laps,
+    heats: s.heats,
+    ghosts: s.ghosts,
+  };
+}
+
+/** "4-3-2-1" para 4 pilotos */
+function pointsScale(n: number): string {
+  return Array.from({ length: n }, (_, i) => n - i).join('-');
+}
+
+function stepper(key: string, value: number, label: string): string {
+  return `<span class="stepper" data-k="${key}" role="group" aria-label="${esc(label)}">
+    <button type="button" data-d="-1" aria-label="Menos">−</button><output>${value}</output><button type="button" data-d="1" aria-label="Mais">+</button>
+  </span>`;
+}
+
+/**
+ * Ecrã de configuração da competição: pista, pilotos (nome e cor), voltas por
+ * manga, número de mangas e fantasmas. Edita `state` no sítio.
+ */
+export function renderSetup(
+  root: HTMLElement,
+  state: SetupState,
+  tracks: TrackOption[],
+  on: { start: (s: SetupState) => void; back: () => void },
+): void {
+  root.innerHTML = `
+    <form class="setup" novalidate>
+      <header class="screen-head">
+        <p class="eyebrow">Nova competição</p>
+        <h2>Competição</h2>
+      </header>
+      <div class="setup-grid">
+        <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+        <label>Fantasmas <select name="ghosts">${(Object.keys(GHOST_MODE_LABELS) as GhostMode[])
+          .map((g) => `<option value="${g}">${esc(GHOST_MODE_LABELS[g])}</option>`)
+          .join('')}</select></label>
+        <label>Voltas por manga ${stepper('laps', state.laps, 'Voltas por manga')}</label>
+        <label>Mangas ${stepper('heats', state.heats, 'Mangas')}</label>
+      </div>
+      <div class="players-head"><span>Pilotos</span>${stepper('count', state.count, 'Número de pilotos')}</div>
+      <div class="players"></div>
+      <p class="sub summary"></p>
+      <div class="buttons row">
+        <button type="button" data-act="back">Voltar</button>
+        <button type="submit" class="primary">Começar competição</button>
+      </div>
+    </form>`;
+
+  const form = root.querySelector('form') as HTMLFormElement;
+  const trackSel = form.elements.namedItem('track') as HTMLSelectElement;
+  const ghostSel = form.elements.namedItem('ghosts') as HTMLSelectElement;
+  const playersEl = form.querySelector('.players') as HTMLElement;
+  const summary = form.querySelector('.summary') as HTMLElement;
+  trackSel.value = state.trackId;
+  trackSel.disabled = tracks.length < 2;
+  ghostSel.value = state.ghosts;
+
+  const limits: Record<string, [number, number]> = { laps: [1, MAX_LAPS], heats: [1, MAX_HEATS], count: [1, MAX_PLAYERS] };
+
+  const updateSummary = () => {
+    const n = state.count;
+    summary.textContent =
+      `${n} ${n === 1 ? 'piloto' : 'pilotos'} · ${state.heats} ${state.heats === 1 ? 'manga' : 'mangas'} de ${state.laps} ${state.laps === 1 ? 'volta' : 'voltas'}` +
+      ` · pontos por manga ${pointsScale(n)} (desistência 0)`;
+    for (const s of form.querySelectorAll<HTMLElement>('.stepper')) {
+      const k = s.dataset.k as 'laps' | 'heats' | 'count';
+      const [lo, hi] = limits[k];
+      s.querySelector('output')!.textContent = String(state[k]);
+      (s.querySelector('[data-d="-1"]') as HTMLButtonElement).disabled = state[k] <= lo;
+      (s.querySelector('[data-d="1"]') as HTMLButtonElement).disabled = state[k] >= hi;
+    }
+  };
+
+  const renderPlayers = () => {
+    playersEl.classList.toggle('two-cols', state.count > 4);
+    playersEl.innerHTML = state.players
+      .slice(0, state.count)
+      .map(
+        (_, i) => `<div class="player-row">
+          <span class="num">${i + 1}</span>
+          <input type="color" data-i="${i}" aria-label="Cor do piloto ${i + 1}" />
+          <input type="text" data-i="${i}" maxlength="16" placeholder="${defaultName(i)}" aria-label="Nome do piloto ${i + 1}" />
+        </div>`,
+      )
+      .join('');
+    // valores pela propriedade: não passam por HTML
+    for (const input of playersEl.querySelectorAll<HTMLInputElement>('input')) {
+      const p = state.players[Number(input.dataset.i)];
+      input.value = input.type === 'color' ? p.color : p.name;
+    }
+  };
+
+  form.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('button');
+    if (!btn) return;
+    if (btn.dataset.act === 'back') return on.back();
+    const step = btn.closest<HTMLElement>('.stepper');
+    if (!step || !btn.dataset.d) return;
+    const k = step.dataset.k as 'laps' | 'heats' | 'count';
+    const [lo, hi] = limits[k];
+    state[k] = Math.max(lo, Math.min(hi, state[k] + Number(btn.dataset.d)));
+    if (k === 'count') renderPlayers();
+    updateSummary();
+  });
+
+  form.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.dataset.i != null) {
+      const p = state.players[Number(t.dataset.i)];
+      if (t.type === 'color') p.color = t.value;
+      else p.name = t.value;
+    }
+  });
+  form.addEventListener('change', () => {
+    state.trackId = trackSel.value;
+    state.ghosts = ghostSel.value as GhostMode;
+  });
+
+  // Enter num nome passa ao nome seguinte; no último vai para "Começar competição"
+  form.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
+    if (t.tagName !== 'INPUT') return;
+    e.preventDefault();
+    const names = [...playersEl.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+    const i = names.indexOf(t);
+    if (i >= 0 && i < names.length - 1) names[i + 1].focus();
+    else (form.querySelector('button[type="submit"]') as HTMLButtonElement).focus();
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    on.start(state);
+  });
+
+  renderPlayers();
+  updateSummary();
+}

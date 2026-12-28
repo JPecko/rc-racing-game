@@ -30,18 +30,45 @@
     <div id="menu" class="overlay">
       <div class="card">
         <h1>RC Racing</h1>
-        <p class="sub">Contra-relógio · <span id="menu-track"></span></p>
-        <label>Nome do piloto <input id="menu-name" maxlength="16" /></label>
-        <label>Cor do carro <input id="menu-color" type="color" /></label>
-        <p class="best">Melhor volta: <strong id="menu-best">--:--.---</strong></p>
-        <div class="buttons">
-          <button id="menu-start" class="primary">Correr</button>
-          <button id="menu-restart" hidden>Recomeçar sessão</button>
-          <button id="menu-clear">Apagar melhor volta</button>
+        <div class="tabs" role="tablist">
+          <button id="tab-timeAttack" class="tab" role="tab" data-mode="timeAttack">Contra-relógio</button>
+          <button id="tab-competition" class="tab" role="tab" data-mode="competition">Competição</button>
         </div>
+
+        <div id="menu-timeAttack" class="tab-panel" role="tabpanel">
+          <p class="sub">Volta lançada · <span id="menu-track"></span></p>
+          <label>Nome do piloto <input id="menu-name" maxlength="16" /></label>
+          <label>Cor do carro <input id="menu-color" type="color" /></label>
+          <p class="best">Melhor volta: <strong id="menu-best">--:--.---</strong></p>
+          <div class="buttons">
+            <button id="menu-start" class="primary">Correr</button>
+            <button id="menu-restart" hidden>Recomeçar sessão</button>
+            <button id="menu-clear">Apagar melhor volta</button>
+          </div>
+          <p class="hint">Enter para correr</p>
+        </div>
+
+        <div id="menu-competition" class="tab-panel" role="tabpanel" hidden>
+          <p class="sub">Vários pilotos à vez no mesmo teclado. Cada um corre sozinho contra o relógio; pontos por manga ao estilo RC.</p>
+          <div id="menu-comp-saved" class="saved" hidden>
+            <small>Competição gravada</small>
+            <strong id="menu-comp-status"></strong>
+          </div>
+          <div class="buttons">
+            <button id="menu-comp-continue" class="primary" hidden>Continuar competição</button>
+            <button id="menu-comp-new">Nova competição</button>
+            <button id="menu-comp-abandon" hidden>Abandonar competição</button>
+          </div>
+          <p id="menu-comp-hint" class="hint">Enter para configurar</p>
+        </div>
+
         <p id="menu-loading" class="loading" hidden></p>
-        <p class="hint">Enter para correr</p>
       </div>
+    </div>
+
+    <!-- ecrãs do modo Competição (configuração, vez de cada piloto, resultados, pódio, pausa) -->
+    <div id="comp" class="overlay" hidden>
+      <div id="comp-card" class="card wide" aria-live="polite"></div>
     </div>
 
     <script type="module" src="./src/main.ts"></script>
