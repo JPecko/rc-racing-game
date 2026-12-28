@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { getLoadedGLTF, modelParts, preloadAssets, type ModelPart, type PreloadResult } from './assets';
+import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
+import { FX } from './fx/settings';
 import { type EnvPlan, type RockSpot, TREE_MODELS } from './layout';
 import { mulberry32 } from './textures';
 
@@ -108,7 +110,8 @@ const patched = new WeakSet<THREE.Material>();
  * Folhagem em cartões: recorte com alfa (alpha-to-coverage com MSAA, sem serrilhado),
  * e a normal não se inverte na face de trás — as normais vêm já curvadas para fora da
  * copa, por isso as duas faces ficam iluminadas como uma copa volumosa (sem cartões
- * pretos). Um pouco de luz "através" das folhas do lado do sol.
+ * pretos). Um pouco de luz "através" das folhas do lado do sol: um emissivo fixo
+ * mínimo ou, com `FX.leafTranslucency`, a translucidez a sério (fx/leafTranslucency.ts).
  */
 function prepareMaterial(mat: THREE.Material): void {
   if (patched.has(mat)) return;
@@ -123,10 +126,13 @@ function prepareMaterial(mat: THREE.Material): void {
     m.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.05;')
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectSpecular *= 0.2;\n\treflectedLight.directSpecular *= 0.4;');
+      if (!FX.leafTranslucency)
+        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.05;');
+      // cartões com buracos: a espessura da copa pesa pouco
+      applyLeafTranslucency(shader, 0.45);
     };
-    m.customProgramCacheKey = () => 'foliage-card';
+    m.customProgramCacheKey = () => leafCacheKey('foliage-card');
   }
 }
 

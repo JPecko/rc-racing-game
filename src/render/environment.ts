@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../track/track';
+import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
+import { FX } from './fx/settings';
 import { type EnvPlan, type Frame, toWorld } from './layout';
 import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildRocks, buildScannedTrees } from './vegetation';
@@ -530,6 +532,11 @@ function buildTrees(plan: EnvPlan): THREE.Group {
   )!;
   aoGradient(leafyGeo, 1.6, 5.2);
   const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  if (FX.leafTranslucency) {
+    // copa maciça: só a orla deixa passar a luz do sol
+    crownMat.onBeforeCompile = (shader) => applyLeafTranslucency(shader, 1);
+    crownMat.customProgramCacheKey = () => leafCacheKey('crown');
+  }
   const pineMesh = new THREE.InstancedMesh(pineGeo, crownMat, pines.length);
   const leafyMesh = new THREE.InstancedMesh(leafyGeo, crownMat, leafy.length);
   const m = new THREE.Matrix4();
