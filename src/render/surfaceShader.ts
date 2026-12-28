@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 import { detailTexture } from './textures';
+import {
+  POM_FRAGMENT_COLOR,
+  POM_FRAGMENT_DECL,
+  POM_FRAGMENT_LIGHT,
+  POM_FRAGMENT_MAIN,
+  POM_VERTEX_DECL,
+  POM_VERTEX_MAIN,
+  pomUniforms,
+  type PomInputs,
+} from './fx/pomShader';
 
 /**
  * Remendo ("onBeforeCompile") para materiais de chão planos (o relvado à volta da pista):
@@ -120,19 +130,26 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
  *  - asfalto: agregado fino (~5 mm), pouco relevo
  *  - alcatifa: fibra muito fina e quase lisa, rolos de 2 m (eixo X do mundo) com juntas
  *  - relva: folhas (ruído fino e contrastado) e tufos
+ * Com `pom` (relevo do piso, `FX.pom`, ver fx/pomShader.ts) o piso ganha relevo por
+ * parallax occlusion mapping: a cor, o detalhe e a normal passam a ler-se no ponto
+ * onde o raio da câmara bate no relevo. Sem `pom` o shader fica como era.
  */
-export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture): void {
+export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs): void {
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
     uClassMap: { value: classMap },
+    ...(pom ? pomUniforms(pom) : {}),
   };
+  // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
+  const XZ = pom ? 'pomXZ' : 'vSurfXZ';
+  const UV = pom ? 'pomUv' : 'vMapUv';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vSurfXZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSurfXZ;' + (pom ? POM_VERTEX_DECL : ''))
       .replace(
         '#include <project_vertex>',
-        '#include <project_vertex>\nvSurfXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        '#include <project_vertex>\nvSurfXZ = (modelMatrix * vec4(transformed, 1.0)).xz;' + (pom ? POM_VERTEX_MAIN : ''),
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -144,21 +161,27 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         float surfRough = 1.0;
         float surfBump = 2.2;
         // pesos: terra batida, terra solta, asfalto, alcatifa, relva
-        float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;`,
+        float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;${pom ? POM_FRAGMENT_DECL : ''}`,
       )
       .replace(
         '#include <map_fragment>',
-        /* glsl */ `#include <map_fragment>
+        /* glsl */ `${
+          pom
+            ? `${POM_FRAGMENT_MAIN}
+        vec4 sampledDiffuseColor = texture2D(map, pomUv);
+        diffuseColor *= sampledDiffuseColor;${POM_FRAGMENT_COLOR}`
+            : '#include <map_fragment>'
+        }
         #ifdef USE_MAP
         {
           surfRough = sampledDiffuseColor.a;
-          vec4 cls = texture2D(uClassMap, vMapUv);
+          vec4 cls = texture2D(uClassMap, ${UV});
           wAsph = cls.r; wCarp = cls.g; wGrass = cls.b; wLoose = cls.a;
           wClay = max(0.0, 1.0 - cls.r - cls.g - cls.b - cls.a);
         }
         #endif
         {
-          vec2 xz = vSurfXZ;
+          vec2 xz = ${XZ};
           float dA = texture2D(uDetail, xz * 2.6).r - 0.5;
           float dB = texture2D(uDetail, xz * 0.32 + 0.37).g - 0.5;
           float dC = texture2D(uDetail, xz * 0.045 + 0.71).b - 0.5;
@@ -171,7 +194,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
                   + wGrass * (dF * 0.5 + dA * 0.35 + dB * 0.2 + dC * 0.15);
           // alcatifa: rolos de 2 m com a fibra deitada em sentidos alternados (tom
           // ligeiramente diferente) e juntas finas entre eles
-          float roll = vSurfXZ.x / 2.0;
+          float roll = ${XZ}.x / 2.0;
           float seamD = abs(fract(roll) - 0.5) * 2.0; // 1 na junta
           float seamW = fwidth(roll) * 2.0;
           float seam = smoothstep(1.0 - max(0.006, seamW), 1.0, seamD) * (1.0 - smoothstep(0.02, 0.08, seamW));
@@ -191,18 +214,25 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         {
           // gradiente do ruído por diferenças finitas (1 texel), à escala de cada piso
           float e = 1.0 / 256.0;
-          vec2 uA = vSurfXZ * 2.6;
+          vec2 uA = ${XZ} * 2.6;
           float a0 = texture2D(uDetail, uA).r;
           vec2 gA = vec2(a0 - texture2D(uDetail, uA + vec2(e, 0.0)).r, a0 - texture2D(uDetail, uA + vec2(0.0, e)).r);
-          vec2 uF = vSurfXZ * 6.0 + 0.13;
+          vec2 uF = ${XZ} * 6.0 + 0.13;
           float f0 = texture2D(uDetail, uF).r;
           vec2 gF = vec2(f0 - texture2D(uDetail, uF + vec2(e, 0.0)).r, f0 - texture2D(uDetail, uF + vec2(0.0, e)).r);
           float coarse = wClay + wLoose + wGrass * 0.5;
-          vec2 g = (gA * coarse + gF * (1.0 - coarse)) * surfBump;
+          vec2 g = (gA * coarse + gF * (1.0 - coarse)) * surfBump;${
+            pom
+              ? `
+          // o relevo grande vem do campo de alturas; o grão fino do detalhe fica por cima
+          g = g * (1.0 - 0.5 * pomFade) + pomGrad;`
+              : ''
+          }
           vec3 nW = normalize(vec3(g.x, 1.0, g.y));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`,
       );
+    if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => 'track-surface-v2';
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v2-pom' : 'track-surface-v2');
 }
