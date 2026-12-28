@@ -3,6 +3,8 @@
  * comparar estratégias na pista real. A pergunta: compensa bater nas barreiras?
  *
  *   npm run keyboard-lap
+ *   npm run keyboard-lap -- --track=<id>   # outra pista
+ *   npm run keyboard-lap -- --lat=5        # perfil mais lento (relva: o piloto de teclado escorrega muito)
  *
  * Estratégias (todas seguem a mesma trajetória ideal, com a direção a 0/100%):
  *  - travar:   perfil de velocidade, trava a fundo antes das curvas
@@ -144,8 +146,10 @@ export function keyboardLap(strategy: Strategy, params: CarParams = BUGGY_1_10, 
 const isMain = process.argv[1]?.includes('keyboard-lap');
 if (isMain) {
   const params: CarParams = { ...BUGGY_1_10, ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') };
+  // --lat=<m/s²>: aceleração lateral do perfil (pistas de pouco grip, como a relva)
+  const lat = Number(process.argv.find((a) => a.startsWith('--lat='))?.slice('--lat='.length) ?? 8);
   const res = (['travar', 'levantar', 'rails'] as const).map((s) => {
-    const r = keyboardLap(s, params);
+    const r = keyboardLap(s, params, lat);
     console.log(
       `  ${s.padEnd(9)} melhor volta ${formatTime(r.best)}  (${r.laps} voltas, ${r.hits.toFixed(1)} toques/volta, ${r.hardHits.toFixed(1)} fortes, ${r.resets} vezes preso)`,
     );
