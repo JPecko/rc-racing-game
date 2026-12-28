@@ -10,6 +10,7 @@
     <canvas id="game"></canvas>
 
     <div id="hud">
+      <div id="hud-left">
       <div class="panel timing">
         <div id="hud-race-title" class="race-title" hidden><i id="hud-race-color"></i><span id="hud-race-label"></span></div>
         <div class="row big"><span id="hud-current">Volta lançada</span><span id="hud-delta" class="delta"></span></div>
@@ -19,19 +20,20 @@
         <div class="row"><label id="hud-best-label">Melhor</label><span id="hud-best">--:--.---</span></div>
         <ol id="hud-laps"></ol>
       </div>
+      <ol id="hud-tower" hidden></ol>
+      </div>
       <div class="panel speed">
         <div><span id="hud-speed">0</span><small> km/h</small></div>
         <div class="meta"><span id="hud-surface"></span> · <span id="hud-camera"></span></div>
       </div>
-      <div id="hud-big"><div id="hud-big-time">0:00.000</div><div class="sub"><span id="hud-big-pos"></span><span id="hud-big-delta" class="delta"></span></div></div>
-      <div id="hud-side">
+      <div id="hud-top">
         <canvas id="hud-minimap"></canvas>
-        <ol id="hud-tower" hidden></ol>
+        <div id="hud-big"><div id="hud-big-time">0:00.000</div><div class="sub"><span id="hud-big-pos"></span><span id="hud-big-delta" class="delta"></span></div></div>
+        <div id="hud-toast"></div>
       </div>
       <div id="hud-ghost-labels"></div>
       <div id="hud-countdown" hidden></div>
       <div id="hud-wrongway" hidden>SENTIDO ERRADO</div>
-      <div id="hud-toast"></div>
       <div class="help">↑/W acelerar · ↓/S travar/marcha-atrás · ←→/AD virar · R repor · C câmara · G fantasma · M mapa · Esc pausa</div>
     </div>
 

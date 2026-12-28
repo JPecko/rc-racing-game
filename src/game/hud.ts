@@ -47,6 +47,7 @@ export class Hud {
     bigPos: $('hud-big-pos'),
     bigDelta: $('hud-big-delta'),
     tower: $('hud-tower'),
+    big: $('hud-big'),
   };
   private towerKey = '';
   private labels: HTMLElement[] = [];
@@ -134,6 +135,8 @@ export class Hud {
     this.countdownText = key;
     const el = this.el.countdown;
     el.hidden = text == null;
+    // contagem, "JÁ!" e tempo final: o cronómetro grande sai da frente (está a zeros ou repete o tempo)
+    this.el.big.hidden = text != null;
     if (text == null) return;
     el.className = kind;
     el.innerHTML = `<span class="big">${text}</span>${sub ? `<span class="sub">${sub}</span>` : ''}`;

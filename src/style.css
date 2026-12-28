@@ -42,10 +42,20 @@ body {
 }
 
 .timing {
-  top: 16px;
-  left: 16px;
+  position: static;
   min-width: 250px;
   font-size: 14px;
+}
+
+/* esquerda: painel dos tempos e, por baixo, a torre de tempos da competição */
+#hud-left {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 278px;
 }
 
 .row {
@@ -155,10 +165,8 @@ body {
 }
 
 #hud-toast {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translate(-50%, -20px);
+  transform: translateY(-10px);
+  white-space: nowrap;
   padding: 8px 16px;
   background: var(--panel);
   border-radius: 6px;
@@ -168,7 +176,7 @@ body {
 }
 #hud-toast.show {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 
 .help {
@@ -183,11 +191,18 @@ body {
 }
 
 /* cronómetro grande ao centro, em cima: tempo, posição e diferença */
-#hud-big {
+/* centro, em cima: mini mapa, cronómetro grande por baixo e as mensagens */
+#hud-top {
   position: absolute;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+#hud-big {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -230,21 +245,6 @@ body {
 .timing .row.big {
   display: none;
 }
-/* as mensagens passam para baixo do cronómetro grande */
-#hud-toast {
-  top: 104px;
-}
-
-/* canto direito: mini mapa e, na competição, a torre de tempos */
-#hud-side {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
 #hud-minimap {
   display: block;
   background: var(--panel);
@@ -257,8 +257,7 @@ body {
 #hud-tower {
   list-style: none;
   margin: 0;
-  padding: 6px 10px;
-  min-width: 200px;
+  padding: 6px 14px;
   background: var(--panel);
   border-radius: 6px;
   backdrop-filter: blur(4px);
@@ -335,7 +334,7 @@ body {
 /* competição: contagem 3-2-1, "JÁ!" e tempo final, grandes ao centro */
 #hud-countdown {
   position: absolute;
-  top: 30%;
+  top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   display: flex;

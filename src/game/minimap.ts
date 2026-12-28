@@ -9,8 +9,9 @@ export interface MapDot {
   me?: boolean;
 }
 
-/** lado maior do mini mapa (px CSS) */
-const MAX_SIDE = 210;
+/** tamanho máximo do mini mapa (px CSS): pistas compridas ficam largas, as outras mais altas */
+const MAX_W = 300;
+const MAX_H = 190;
 const PAD = 12;
 
 /**
@@ -53,7 +54,7 @@ export class Minimap {
     }
     const hw = track.halfWidth;
     x0 -= hw; x1 += hw; z0 -= hw; z1 += hw;
-    this.scale = (MAX_SIDE - PAD * 2) / Math.max(x1 - x0, z1 - z0);
+    this.scale = Math.min((MAX_W - PAD * 2) / (x1 - x0), (MAX_H - PAD * 2) / (z1 - z0));
     this.w = Math.round((x1 - x0) * this.scale + PAD * 2);
     this.h = Math.round((z1 - z0) * this.scale + PAD * 2);
     this.ox = x0;
@@ -134,7 +135,7 @@ export class Minimap {
     for (const d of order) {
       const [x, y] = this.toMap(d.x, d.z);
       g.beginPath();
-      g.arc(x, y, d.me ? 6 : 4.5, 0, Math.PI * 2);
+      g.arc(x, y, d.me ? 7 : 5.5, 0, Math.PI * 2);
       g.fillStyle = d.color;
       g.fill();
       g.lineWidth = d.me ? 2.5 : 1.5;
