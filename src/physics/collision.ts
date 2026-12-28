@@ -20,13 +20,21 @@ import type { Track, TrackQuery } from '../track/track';
  * Restituição (tubo de PVC / mangueira): ressalta mais nos toques leves do
  * que nos impactos fortes, em que o para-choques e a carroçaria absorvem.
  */
-const RESTITUTION_SOFT = 0.35;
-const RESTITUTION_HARD = 0.18;
+export const BARRIER = {
+  restitutionSoft: 0.35,
+  restitutionHard: 0.18,
+  /** atrito rodas/carroçaria–tubo (borracha contra PVC: agarra e raspa) */
+  friction: 0.7,
+  /**
+   * Arrasto de contacto (1/s): enquanto há contacto, as rodas a esfregar no tubo e o
+   * para-choques a raspar tiram velocidade ao longo da barreira (andar encostado
+   * ao rail tem de ser lento).
+   */
+  contactDrag: 1.5,
+};
 const HARD_SPEED = 10;
 /** abaixo desta velocidade de aproximação (m/s) não há ressalto */
 const RESTING_SPEED = 0.5;
-/** atrito carroçaria–barreira (raspar: é aqui que se perde velocidade) */
-const FRICTION = 0.5;
 const VELOCITY_ITERATIONS = 4;
 const POSITION_ITERATIONS = 3;
 /** pequena folga para manter o contacto estável sem tremer */
@@ -130,7 +138,7 @@ const scratch: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
  * Resolve as colisões do carro com as barreiras. Devolve a maior velocidade
  * de impacto (m/s), útil para som/efeitos; `out` recebe o detalhe.
  */
-export function collideWithBarriers(car: Car, track: Track, hint: number, out: BarrierContact = scratch): number {
+export function collideWithBarriers(car: Car, track: Track, hint: number, out: BarrierContact = scratch, dt = 1 / 360): number {
   setupShape(car);
   out.speed = 0;
   out.side = 0;
@@ -142,7 +150,7 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
     accT[k] = 0;
     if (sideOf[k] === 0) continue;
     const vn = pointVel(car, wx[k], wz[k], cnx[k], cnz[k]);
-    const e = RESTITUTION_SOFT + (RESTITUTION_HARD - RESTITUTION_SOFT) * Math.min(1, -vn / HARD_SPEED);
+    const e = BARRIER.restitutionSoft + (BARRIER.restitutionHard - BARRIER.restitutionSoft) * Math.min(1, -vn / HARD_SPEED);
     bias[k] = vn < -RESTING_SPEED ? -e * vn : 0;
     if (-vn > out.speed) {
       out.speed = -vn;
@@ -173,11 +181,23 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
       const vt = pointVel(car, wx[k], wz[k], tx, tz);
       let jt = -vt * effMass(car, wx[k], wz[k], tx, tz);
       const oldT = accT[k];
-      const maxT = FRICTION * acc[k];
+      const maxT = BARRIER.friction * acc[k];
       accT[k] = Math.max(-maxT, Math.min(maxT, oldT + jt));
       jt = accT[k] - oldT;
       applyImpulse(car, wx[k], wz[k], tx * jt, tz * jt);
     }
+  }
+
+  // --- arrasto de contacto: raspar ao longo do tubo tira velocidade tangencial ---
+  if (BARRIER.contactDrag > 0) {
+    let k0 = -1;
+    for (let k = 0; k < NP; k++) if (sideOf[k] !== 0 && (k0 < 0 || pen[k] > pen[k0])) k0 = k;
+    const tx = -cnz[k0];
+    const tz = cnx[k0];
+    const vt = car.vx * tx + car.vz * tz;
+    const dv = vt * (1 - Math.exp(-BARRIER.contactDrag * dt));
+    car.vx -= tx * dv;
+    car.vz -= tz * dv;
   }
 
   // --- posição: empurrar pelo ponto mais enterrado, repetir ---

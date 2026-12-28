@@ -97,7 +97,7 @@ for (let t = 0; t < 160 && laps < 4; t += dt) {
   const ld2 = fwd * fwd + left * left;
   const kappa = (2 * left) / Math.max(ld2, 0.25);
   const delta = Math.atan(kappa * (p.cgToFront + p.cgToRear)) * 1.4;
-  const steerMax = p.maxSteer / (1 + Math.abs(u) / p.steerSpeedFalloff);
+  const steerMax = car.steerLimit(u, sampler.blended);
   input.steer = Math.max(-1, Math.min(1, delta / steerMax));
 
   // velocidade: alvo um pouco à frente (compensa o atraso do acelerador/travão)

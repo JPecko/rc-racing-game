@@ -14,7 +14,9 @@
     "bot-lap": "tsx scripts/bot-lap.ts",
     "slalom-test": "tsx scripts/slalom-test.ts",
     "brake-test": "tsx scripts/brake-test.ts",
-    "collision-test": "tsx scripts/collision-test.ts"
+    "collision-test": "tsx scripts/collision-test.ts",
+    "handling-test": "tsx scripts/handling-test.ts",
+    "keyboard-lap": "tsx scripts/keyboard-lap.ts"
   },
   "repository": {
     "type": "git",

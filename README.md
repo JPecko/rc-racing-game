@@ -45,6 +45,8 @@ npm run bot-lap      # piloto automático (trajetória ideal + perfil de velocid
 npm run collision-test # colisões com as barreiras (impactos, raspões, fuzz)
 npm run slalom-test  # trocas rápidas de direção (estabilidade)
 npm run brake-test   # travagem, trail braking e ESC
+npm run handling-test # travar a curvar, curvas lentas/rápidas, slalom
+npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
 ```
 
 ### Estrutura

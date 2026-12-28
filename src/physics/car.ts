@@ -34,6 +34,22 @@ export interface CarParams {
   steerRate: number; // rad/s (velocidade do servo)
   /** redução do ângulo máximo com a velocidade (tipo "dual rate" automático) */
   steerSpeedFalloff: number; // m/s
+  /**
+   * Limite de direção pela física (para o teclado, que é tudo ou nada). A fundo, as
+   * rodas da frente viram o ângulo que, em regime, faz a curva mais apertada que o
+   * grip permite a esta velocidade: L·μg/u² + (deriva de pico à frente − atrás),
+   * vezes esta margem (>1 deixa provocar a derrapagem). 0 = desligado (usa só
+   * steerSpeedFalloff).
+   */
+  steerLimitMargin: number;
+  /**
+   * "Velocidade de direção" do rádio (ST speed): rapidez com que o comando vai de 0
+   * a 100% (1/s) parado; a velocidade, mais devagar (÷ 1 + u/steerInputFalloff).
+   * Um degrau instantâneo de direção a alta velocidade faz a guinada disparar antes
+   * de a traseira ganhar aderência.
+   */
+  steerInputRate: number;
+  steerInputFalloff: number; // m/s
   motorForce: number; // N, força máxima nas rodas a 0 km/h
   topSpeed: number; // m/s, onde a força do motor chega a 0
   brakeForce: number; // N
@@ -56,6 +72,13 @@ export interface CarParams {
   tireB: number; // rigidez Pacejka
   tireC: number; // forma Pacejka
   tireMu: number; // atrito pico base (multiplicado pelo piso)
+  /**
+   * Sensibilidade à carga: o coeficiente de atrito desce com a carga
+   * (μ = μ0·(1 − k·(Fz/Fz_estática − 1))). Torna a transferência de peso real:
+   * o eixo que carrega mais em curva perde grip relativo e a traseira aliviada
+   * na travagem não fica sem aderência de repente.
+   */
+  loadSensitivity: number;
   /** multiplicadores de grip por eixo (setup: mais grip atrás = carro mais estável) */
   frontGrip: number;
   rearGrip: number;
@@ -99,6 +122,9 @@ export const BUGGY_1_10: CarParams = {
   maxSteer: 0.5,
   steerRate: 6.0,
   steerSpeedFalloff: 14,
+  steerLimitMargin: 1.8,
+  steerInputRate: 10,
+  steerInputFalloff: 14,
   motorForce: 26,
   topSpeed: 20,
   brakeForce: 20,
@@ -109,19 +135,20 @@ export const BUGGY_1_10: CarParams = {
   frontDrive: 0.4,
   frontBrake: 0.55,
   brakeLock: 0.15,
-  frontRollStiffness: 0.55,
+  frontRollStiffness: 0.7,
   suspensionTime: 0.06,
   tireB: 9,
   tireC: 1.5,
   tireMu: 1.0,
+  loadSensitivity: 0.35,
   frontGrip: 1.0,
   rearGrip: 1.0,
   frontFalloff: 1.25,
   rearFalloff: 0,
   frontStiffness: 1,
-  rearStiffness: 1,
+  rearStiffness: 1.3, // pneus traseiros mais largos: respondem mais depressa e seguram a traseira
   gyroGain: 0,
-  stabilityGain: 0.2,
+  stabilityGain: 0, // desligado: lutava contra o piloto ao travar e virar
   dragCoef: 0.012,
   throttleRate: 6,
 };
@@ -150,6 +177,8 @@ export class Car {
   vz = 0;
   yawRate = 0;
   steer = 0; // ângulo atual das rodas (rad)
+  /** comando de direção do rádio, -1..1, depois da "velocidade de direção" */
+  steerCmd = 0;
   throttle = 0; // acelerador filtrado
   brake = 0;
   /** acelerações no referencial do carro, filtradas (suspensão) */
@@ -190,12 +219,26 @@ export class Car {
     return Math.hypot(this.vx, this.vz);
   }
 
+  /** ângulo máximo das rodas da frente (rad) com a direção a fundo, à velocidade u */
+  steerLimit(u: number, surface: Surface): number {
+    const p = this.params;
+    let steerMax = p.maxSteer / (1 + Math.abs(u) / p.steerSpeedFalloff);
+    if (p.steerLimitMargin > 0 && Math.abs(u) > 1) {
+      const mu0 = p.tireMu * surface.grip * Math.min(p.frontGrip, p.rearGrip);
+      const xP = Math.tan(Math.PI / (2 * p.tireC)) / (p.tireB * surface.stiffness);
+      const slipDiff = Math.max(0, xP / p.frontStiffness - xP / p.rearStiffness);
+      const L = p.cgToFront + p.cgToRear;
+      steerMax = Math.min(p.maxSteer, p.steerLimitMargin * ((L * mu0 * G) / (u * u) + slipDiff));
+    }
+    return steerMax;
+  }
+
   reset(x: number, z: number, yaw: number): void {
     this.x = x;
     this.z = z;
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = 0;
-    this.steer = this.throttle = this.brake = 0;
+    this.steer = this.steerCmd = this.throttle = this.brake = 0;
     this.accLong = this.accLat = this.ayRaw = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
@@ -211,7 +254,10 @@ export class Car {
     const r = this.yawRate;
 
     // --- comandos (servo e rampa do acelerador) ---
-    const steerMax = p.maxSteer / (1 + Math.max(0, Math.abs(u)) / p.steerSpeedFalloff);
+    const steerMax = this.steerLimit(u, surface);
+    // comando do rádio com "velocidade de direção" (mais lenta a alta velocidade)
+    const inRate = p.steerInputRate / (1 + Math.abs(u) / p.steerInputFalloff);
+    this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
     // deriva do carro (β): ângulo entre a frente e a direção do movimento
     const beta = Math.abs(u) > 1 ? Math.atan2(v, Math.abs(u)) : 0;
     // dβ/dt = a_y/u − r (a_y medida no carro): > 0 quando a traseira foge para a direita.
@@ -220,7 +266,7 @@ export class Car {
     const stabFade = clamp((u - 2) / 6, 0, 1);
     const betaRate = stabFade > 0 ? (this.ayRaw / u - r) * stabFade : 0;
     const steerTarget = clamp(
-      input.steer * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate,
+      this.steerCmd * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate,
       -p.maxSteer,
       p.maxSteer,
     );
@@ -304,7 +350,9 @@ export class Car {
       }
       // slip angle, com piso de velocidade para estabilidade a baixa velocidade
       const alpha = Math.atan2(wv, Math.max(Math.abs(wu), 1.2));
-      const fyMax = mu * (front ? p.frontGrip : p.rearGrip) * fz;
+      const fzRef = front ? staticF : staticR;
+      const muLoad = Math.max(0.5, 1 - p.loadSensitivity * (fz / fzRef - 1));
+      const fyMax = mu * muLoad * (front ? p.frontGrip : p.rearGrip) * fz;
       const sx = B * (front ? p.frontStiffness : p.rearStiffness) * Math.abs(alpha);
       let g = Math.sin(C * Math.atan(sx));
       if (sx > xPeak) g = 1 - (1 - g) * (front ? p.frontFalloff : p.rearFalloff);
