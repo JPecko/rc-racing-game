@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { Surface } from '../physics/surfaces';
+import { FX } from './fx/settings';
+import { VolumetricDust } from './fx/dustVolumetric';
 
 const MAX = 700;
 
@@ -8,9 +10,14 @@ const MAX = 700;
  * Cada partícula guarda a cor do piso onde nasceu (pistas mistas: cada roda levanta o
  * pó do seu piso), é iluminada de forma simples (mais clara em cima, do lado do sol)
  * e cresce/esbate-se ao subir.
+ *
+ * Com `FX.volumetricDust` ligado, o pó passa a nuvens volumétricas iluminadas pelo
+ * sol (ver `fx/dustVolumetric.ts`); a API para o jogo é a mesma e `points` continua
+ * a ser a única raiz na cena (para `hideFromReflections`).
  */
 export class Dust {
-  readonly points: THREE.Points;
+  readonly points: THREE.Object3D;
+  private readonly volumetric: VolumetricDust | null = FX.volumetricDust ? new VolumetricDust() : null;
   private readonly pos = new Float32Array(MAX * 3);
   private readonly vel = new Float32Array(MAX * 3);
   private readonly col = new Float32Array(MAX * 3);
@@ -75,8 +82,12 @@ export class Dust {
           #include <colorspace_fragment>
         }`,
     });
-    this.points = new THREE.Points(this.geo, this.mat);
-    this.points.frustumCulled = false;
+    if (this.volumetric) {
+      this.points = this.volumetric.mesh;
+    } else {
+      this.points = new THREE.Points(this.geo, this.mat);
+      this.points.frustumCulled = false;
+    }
   }
 
   /** cor das próximas partículas (a do piso sob o carro) */
@@ -94,6 +105,10 @@ export class Dust {
     if (surface) {
       color = this.surfaceColors.get(surface.id) ?? new THREE.Color(surface.dustColor);
       this.surfaceColors.set(surface.id, color);
+    }
+    if (this.volumetric) {
+      this.volumetric.emit(x, y, z, vx, vz, amount, color);
+      return;
     }
     const i = this.next;
     this.next = (this.next + 1) % MAX;
@@ -113,6 +128,10 @@ export class Dust {
   }
 
   update(dt: number): void {
+    if (this.volumetric) {
+      this.volumetric.update(dt);
+      return;
+    }
     const drag = Math.exp(-dt * 2.5);
     for (let i = 0; i < MAX; i++) {
       if (this.life[i] <= 0) {
