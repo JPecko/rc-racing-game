@@ -9,6 +9,10 @@ import type { Surface } from './surfaces';
  *  - força longitudinal do motor/travão repartida pelos eixos (4WD)
  *  - círculo de atrito combinado (acelerar em curva tira aderência lateral)
  *  - transferência de carga longitudinal e lateral, filtrada como suspensão
+ *  - travão do variador com repartição por eixo, que só bloqueia as rodas se se
+ *    pedir bem mais do que o pneu tem livre (travar a curvar ainda deixa virar)
+ *  - ESC "Fwd/Brk/Rev": não engata a marcha-atrás enquanto se trava a andar
+ *  - estabilizador de deriva (dβ/dt) que torna as derivas apanháveis no teclado
  *
  * Convenções (iguais ao Three.js visto de cima, Y para cima):
  *  - ψ (yaw) positivo = rodar para a esquerda
@@ -35,8 +39,17 @@ export interface CarParams {
   brakeForce: number; // N
   reverseForce: number; // N
   reverseTopSpeed: number; // m/s
+  /** s com o travão premido e o carro parado até engatar a marcha-atrás */
+  reverseDelay: number;
+  /** N, travão-motor do variador quando o acelerador está solto */
+  dragBrake: number;
   frontDrive: number; // fração da tração no eixo dianteiro
   frontBrake: number; // fração da travagem no eixo dianteiro
+  /**
+   * Quanto o travão pode pedir além do grip livre do pneu (fração do grip). 0 = nunca
+   * bloqueia (tipo ABS); 1 = bloqueia como um travão de disco.
+   */
+  brakeLock: number;
   /** distribuição da rigidez anti-rolamento à frente (0..1) */
   frontRollStiffness: number;
   suspensionTime: number; // s, constante de tempo da transferência de carga
@@ -47,10 +60,28 @@ export interface CarParams {
   frontGrip: number;
   rearGrip: number;
   /**
+   * Quanto da queda pós-pico da curva de Pacejka se mantém, por eixo (1 = Pacejka
+   * puro, 0 = o pneu mantém o grip máximo depois do pico, >1 = cai mais).
+   * Pneus traseiros largos de pinos em terra perdem pouco ao deslizar: o carro
+   * escorrega de traseira mas apanha-se; os dianteiros estreitos "arrastam" mais.
+   */
+  frontFalloff: number;
+  rearFalloff: number;
+  /** multiplicador da rigidez de deriva (B) por eixo */
+  frontStiffness: number;
+  rearStiffness: number;
+  /**
    * Estabilizador ("gyro" de direção, comum em RC): contra-brecagem automática
    * proporcional à deriva da traseira. 0 = desligado.
    */
   gyroGain: number;
+  /**
+   * Amortecimento da deriva, como os estabilizadores dos recetores RC (AVC/TSM):
+   * contra-brecagem proporcional a dβ/dt (rad por rad/s). Não mexe na deriva
+   * constante (o carro continua a escorregar), só trava a rotação brusca que a
+   * troca rápida de direção no teclado provoca.
+   */
+  stabilityGain: number;
   dragCoef: number; // N/(m/s)²
   throttleRate: number; // 1/s, rampa do acelerador (teclado)
 }
@@ -66,23 +97,31 @@ export const BUGGY_1_10: CarParams = {
   halfLength: 0.215,
   halfWidth: 0.145,
   maxSteer: 0.5,
-  steerRate: 4.0,
+  steerRate: 6.0,
   steerSpeedFalloff: 14,
   motorForce: 26,
   topSpeed: 20,
   brakeForce: 20,
   reverseForce: 10,
   reverseTopSpeed: 4,
+  reverseDelay: 0.3,
+  dragBrake: 0,
   frontDrive: 0.4,
   frontBrake: 0.55,
+  brakeLock: 0.15,
   frontRollStiffness: 0.55,
   suspensionTime: 0.06,
   tireB: 9,
   tireC: 1.5,
   tireMu: 1.0,
   frontGrip: 1.0,
-  rearGrip: 1.25, // traseira com mais grip: o carro não se despista nas trocas rápidas de direção
+  rearGrip: 1.0,
+  frontFalloff: 1.25,
+  rearFalloff: 0,
+  frontStiffness: 1,
+  rearStiffness: 1,
   gyroGain: 0,
+  stabilityGain: 0.2,
   dragCoef: 0.012,
   throttleRate: 6,
 };
@@ -116,6 +155,12 @@ export class Car {
   /** acelerações no referencial do carro, filtradas (suspensão) */
   accLong = 0;
   accLat = 0;
+  /** estado do variador (ESC): modo marcha-atrás e tempo parado com o travão premido */
+  private escReverse = false;
+  private brakeWasHeld = false;
+  private stoppedTime = 0;
+  /** aceleração lateral do último passo, sem filtro */
+  private ayRaw = 0;
   readonly wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ load: 0, slip: 0, spin: 0 }));
 
   // posição das rodas no referencial do carro: FL, FR, RL, RR
@@ -136,6 +181,11 @@ export class Car {
     return this.vx * Math.cos(this.yaw) - this.vz * Math.sin(this.yaw);
   }
 
+  /** o variador está em marcha-atrás (útil para luzes/HUD) */
+  get reversing(): boolean {
+    return this.escReverse && this.brake > 0.001;
+  }
+
   get speed(): number {
     return Math.hypot(this.vx, this.vz);
   }
@@ -146,7 +196,9 @@ export class Car {
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = 0;
     this.steer = this.throttle = this.brake = 0;
-    this.accLong = this.accLat = 0;
+    this.accLong = this.accLat = this.ayRaw = 0;
+    this.escReverse = this.brakeWasHeld = false;
+    this.stoppedTime = 0;
   }
 
   step(dt: number, input: CarInput, surface: Surface): void {
@@ -162,7 +214,16 @@ export class Car {
     const steerMax = p.maxSteer / (1 + Math.max(0, Math.abs(u)) / p.steerSpeedFalloff);
     // deriva do carro (β): ângulo entre a frente e a direção do movimento
     const beta = Math.abs(u) > 1 ? Math.atan2(v, Math.abs(u)) : 0;
-    const steerTarget = clamp(input.steer * steerMax + p.gyroGain * beta, -p.maxSteer, p.maxSteer);
+    // dβ/dt = a_y/u − r (a_y medida no carro): > 0 quando a traseira foge para a direita.
+    // Só atua a andar para a frente e ganha força entre 2 e 8 m/s (a baixa velocidade
+    // o carro não se despista e a correção só atrapalhava nos ganchos).
+    const stabFade = clamp((u - 2) / 6, 0, 1);
+    const betaRate = stabFade > 0 ? (this.ayRaw / u - r) * stabFade : 0;
+    const steerTarget = clamp(
+      input.steer * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate,
+      -p.maxSteer,
+      p.maxSteer,
+    );
     const ds = steerTarget - this.steer;
     const maxDs = p.steerRate * dt;
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
@@ -175,13 +236,30 @@ export class Car {
     if (this.throttle > 0.001) {
       drive = p.motorForce * this.throttle * Math.max(0, 1 - u / p.topSpeed);
     }
+    // ESC tipo "Fwd/Brk/Rev": quem trava a andar fica em modo travão até largar a tecla
+    // (nunca entra em marcha-atrás a meio de uma curva ou de um pião). A marcha-atrás
+    // engata numa nova pressão com o carro parado, ou ao manter o travão depois de parar.
+    const brakeHeld = input.brake > 0.05;
+    if (!brakeHeld) {
+      this.escReverse = false;
+      this.stoppedTime = 0;
+    } else if (!this.brakeWasHeld) {
+      this.escReverse = this.speed < 0.5 && u < 0.6;
+      this.stoppedTime = 0;
+    } else if (!this.escReverse) {
+      this.stoppedTime = this.speed < 0.4 ? this.stoppedTime + dt : 0;
+      if (this.stoppedTime > p.reverseDelay) this.escReverse = true;
+    }
+    this.brakeWasHeld = brakeHeld;
     if (this.brake > 0.001) {
-      if (u > 0.6) {
-        brakeF = p.brakeForce * this.brake;
-      } else {
-        // ESC em marcha-atrás
+      if (this.escReverse) {
         drive -= p.reverseForce * this.brake * Math.max(0, 1 + u / p.reverseTopSpeed);
+      } else {
+        brakeF = p.brakeForce * this.brake;
       }
+    } else if (this.throttle < 0.05 && !this.escReverse) {
+      // travão-motor ("drag brake") do variador ao largar o acelerador
+      brakeF = p.dragBrake * (1 - this.throttle / 0.05);
     }
 
     // --- cargas nas rodas (estática + transferência) ---
@@ -203,6 +281,7 @@ export class Car {
     const mu = p.tireMu * surface.grip;
     const B = p.tireB * surface.stiffness;
     const C = p.tireC;
+    const xPeak = Math.tan(Math.PI / (2 * C)); // B·α no pico da curva
     const cosD = Math.cos(this.steer);
     const sinD = Math.sin(this.steer);
 
@@ -226,13 +305,23 @@ export class Car {
       // slip angle, com piso de velocidade para estabilidade a baixa velocidade
       const alpha = Math.atan2(wv, Math.max(Math.abs(wu), 1.2));
       const fyMax = mu * (front ? p.frontGrip : p.rearGrip) * fz;
-      let fyw = -fyMax * Math.sin(C * Math.atan(B * alpha));
+      const sx = B * (front ? p.frontStiffness : p.rearStiffness) * Math.abs(alpha);
+      let g = Math.sin(C * Math.atan(sx));
+      if (sx > xPeak) g = 1 - (1 - g) * (front ? p.frontFalloff : p.rearFalloff);
+      let fyw = -fyMax * g * Math.sign(alpha);
 
       // força longitudinal desta roda
       const driveShare = front ? p.frontDrive : 1 - p.frontDrive;
       const brakeShare = front ? p.frontBrake : 1 - p.frontBrake;
       let fxw = (drive * driveShare) / 2;
-      if (brakeF > 0) fxw -= ((brakeF * brakeShare) / 2) * Math.tanh(wu / 0.3);
+      let brakeW = 0;
+      if (brakeF > 0) {
+        // travão do motor (ESC): a força cai quando a roda abranda, por isso só bloqueia
+        // a roda se o pedido passar bem do que o pneu ainda tem livre depois da força lateral
+        const free = Math.sqrt(Math.max(0, fyMax * fyMax - fyw * fyw));
+        brakeW = Math.min((brakeF * brakeShare) / 2, free + p.brakeLock * fyMax);
+        fxw -= brakeW * Math.tanh(wu / 0.3);
+      }
       // resistência ao rolamento
       fxw -= surface.rolling * fz * Math.tanh(wu / 0.3);
 
@@ -245,7 +334,7 @@ export class Car {
         fxw *= k;
         fyw *= k;
         // roda bloqueada a travar: o atrito opõe-se à velocidade de deslize
-        if (brakeF > 0 && wu > 0.3) {
+        if (brakeW > 0 && Math.abs(wu) > 0.3) {
           const sv = Math.hypot(wu, wv);
           const blend = Math.min(1, (slip - 1) * 2);
           fxw += (-(wu / sv) * limit - fxw) * blend;
@@ -277,6 +366,7 @@ export class Car {
     // --- integração (Euler semi-implícito, no mundo) ---
     const ax = fx / p.mass;
     const ay = fy / p.mass;
+    this.ayRaw = ay;
     // aceleração para o mundo: a = ax*F + ay*L
     this.vx += (ax * cos - ay * sin) * dt;
     this.vz += (-ax * sin - ay * cos) * dt;
