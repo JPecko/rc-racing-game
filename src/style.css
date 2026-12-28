@@ -1,0 +1,283 @@
+:root {
+  --fg: #f4f1ea;
+  --panel: rgba(18, 20, 24, 0.72);
+  --accent: #e8462a;
+  --good: #3ddc84;
+  --bad: #ff5a4f;
+  --best: #c77dff;
+  font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #111;
+  color: var(--fg);
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.panel {
+  position: absolute;
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 10px 14px;
+  backdrop-filter: blur(4px);
+}
+
+.timing {
+  top: 16px;
+  left: 16px;
+  min-width: 250px;
+  font-size: 14px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  line-height: 1.6;
+}
+
+.row label {
+  opacity: 0.6;
+}
+
+.row.big {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  align-items: baseline;
+}
+
+#hud-current.invalid {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+
+.delta {
+  font-size: 16px;
+}
+.delta.good {
+  color: var(--good);
+}
+.delta.bad {
+  color: var(--bad);
+}
+
+.sectors {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.sector {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  padding: 2px 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.8;
+}
+.sector.good {
+  background: rgba(61, 220, 132, 0.3);
+}
+.sector.bad {
+  background: rgba(255, 90, 79, 0.3);
+}
+
+#hud-laps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+}
+
+#hud-laps li {
+  display: flex;
+  justify-content: space-between;
+  opacity: 0.85;
+}
+#hud-laps li.invalid {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+#hud-laps li.best {
+  color: var(--best);
+  opacity: 1;
+}
+
+.speed {
+  right: 16px;
+  bottom: 40px;
+  text-align: right;
+}
+
+#hud-speed {
+  font-size: 44px;
+  font-weight: 700;
+}
+
+.speed .meta {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+#hud-wrongway {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  background: var(--bad);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  border-radius: 4px;
+}
+
+#hud-toast {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translate(-50%, -20px);
+  padding: 8px 16px;
+  background: var(--panel);
+  border-radius: 6px;
+  font-size: 16px;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+}
+#hud-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.help {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  opacity: 0.55;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 12, 16, 0.55);
+}
+.overlay[hidden] {
+  display: none;
+}
+
+.card {
+  background: #16181d;
+  border: 1px solid #2a2d34;
+  border-radius: 10px;
+  padding: 28px 32px;
+  width: min(380px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card h1 {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: 0.04em;
+}
+.card h1::after {
+  content: '';
+  display: block;
+  width: 40px;
+  height: 4px;
+  margin-top: 6px;
+  background: var(--accent);
+}
+
+.card .sub,
+.card .hint {
+  margin: 0;
+  opacity: 0.6;
+  font-size: 13px;
+}
+
+.card label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+}
+
+.card input {
+  font: inherit;
+  background: #0f1014;
+  color: var(--fg);
+  border: 1px solid #2a2d34;
+  border-radius: 4px;
+  padding: 6px 8px;
+  width: 170px;
+}
+.card input[type='color'] {
+  padding: 2px;
+  height: 32px;
+  width: 60px;
+}
+
+.card .best {
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  padding: 10px;
+  border-radius: 5px;
+  border: 1px solid #2a2d34;
+  background: #20232a;
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover {
+  background: #2a2e36;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+button.primary:hover {
+  filter: brightness(1.1);
+}
+button[hidden] {
+  display: none;
+}

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RC Racing</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div class="panel timing">
+        <div class="row big"><span id="hud-current">Volta lançada</span><span id="hud-delta" class="delta"></span></div>
+        <div id="hud-sectors" class="sectors"></div>
+        <div class="row"><label>Volta</label><span id="hud-lap">0</span></div>
+        <div class="row"><label>Última</label><span id="hud-last">--:--.---</span></div>
+        <div class="row"><label>Melhor</label><span id="hud-best">--:--.---</span></div>
+        <ol id="hud-laps"></ol>
+      </div>
+      <div class="panel speed">
+        <div><span id="hud-speed">0</span><small> km/h</small></div>
+        <div class="meta"><span id="hud-surface"></span> · <span id="hud-camera"></span></div>
+      </div>
+      <div id="hud-wrongway" hidden>SENTIDO ERRADO</div>
+      <div id="hud-toast"></div>
+      <div class="help">↑/W acelerar · ↓/S travar/marcha-atrás · ←→/AD virar · R repor · C câmara · G fantasma · Esc pausa</div>
+    </div>
+
+    <div id="menu" class="overlay">
+      <div class="card">
+        <h1>RC Racing</h1>
+        <p class="sub">Contra-relógio · <span id="menu-track"></span></p>
+        <label>Nome do piloto <input id="menu-name" maxlength="16" /></label>
+        <label>Cor do carro <input id="menu-color" type="color" /></label>
+        <p class="best">Melhor volta: <strong id="menu-best">--:--.---</strong></p>
+        <div class="buttons">
+          <button id="menu-start" class="primary">Correr</button>
+          <button id="menu-restart" hidden>Recomeçar sessão</button>
+          <button id="menu-clear">Apagar melhor volta</button>
+        </div>
+        <p class="hint">Enter para correr</p>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

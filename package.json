@@ -1,0 +1,30 @@
+{
+  "name": "rc-racing-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Jogo de corridas RC para browser com física realista",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "check-track": "tsx scripts/check-track.ts",
+    "sim-test": "tsx scripts/sim-test.ts",
+    "bot-lap": "tsx scripts/bot-lap.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JPecko/rc-racing-game.git"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
