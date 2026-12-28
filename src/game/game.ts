@@ -14,10 +14,12 @@ import { updateEnvironmentLod } from '../render/vegetation';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
 import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type GhostLap, type GhostPose } from './ghost';
-import { DeltaRef } from './deltaRef';
+import { DeltaRef, RaceDeltaRef, raceDistance } from './deltaRef';
 import { Hud, type LapRecord } from './hud';
 import type { PlayerSettings } from './settings';
 import type { GameMode, RunOutcome, RunSpec } from './run';
+import type { RunResult } from './competition';
+import { gridIndex, RaceSession, type RaceEvent } from './race';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -31,7 +33,16 @@ const CAR_ENV_INTENSITY = 0.75;
 /** frames mais lentos do que isto (s) contam para baixar a qualidade dos reflexos */
 const SLOW_FRAME = 1 / 40;
 
-/** Sessão de contra-relógio com um carro e fantasma da melhor volta. */
+/** fantasma de um adversário na competição (malha translúcida + etiqueta com o nome) */
+interface RaceGhost {
+  lap: GhostLap;
+  mesh: CarMesh;
+}
+
+/**
+ * Sessão de jogo com um carro: contra-relógio (volta lançada, fantasma da
+ * melhor volta) ou tentativa de manga da competição (startRun).
+ */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -65,6 +76,21 @@ export class Game {
   private settings: PlayerSettings;
   private readonly laps: LapRecord[] = [];
   private readonly input: CarInput = { throttle: 0, brake: 0, steer: 0 };
+  /** comandos que chegam ao carro neste passo (na competição, filtrados pela tentativa) */
+  private readonly stepInput: CarInput = { throttle: 0, brake: 0, steer: 0 };
+  /* ---- competição: tentativa de manga em curso (null = contra-relógio) ---- */
+  private race: RaceSession | null = null;
+  private runSpec: RunSpec | null = null;
+  private runDone: ((outcome: RunOutcome) => void) | null = null;
+  private readonly raceRecorder = new GhostRecorder();
+  /** trajetória da tentativa atual, fechada na meta */
+  private raceGhost: GhostLap | null = null;
+  private raceGhosts: RaceGhost[] = [];
+  /** diferença em corrida para o fantasma mais rápido */
+  private gapRef: { ref: RaceDeltaRef; ghost: GhostLap } | null = null;
+  private readonly raceLaps: LapRecord[] = [];
+  private readonly raceEvents: RaceEvent[] = [];
+  private readonly labelPos = new THREE.Vector3();
   private readonly q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
   private readonly ghostPose: GhostPose = { x: 0, z: 0, yaw: 0, steer: 0 };
   private carIndex = -1;
@@ -130,13 +156,23 @@ export class Game {
     this.best = loadGhost(this.track.def.id);
     this.applyBest();
 
-    this.keys.on(['KeyR'], () => !this.paused && this.resetCar(true));
+    this.keys.on(['KeyR'], () => {
+      if (this.paused) return;
+      if (!this.race) return this.resetCar(true);
+      // competição: nada é anulado, o tempo perdido é a penalização
+      if (this.race.phase !== 'racing') return;
+      this.resetCar(false);
+      this.hud.toast('Carro reposto');
+    });
     this.keys.on(['KeyC'], () => this.hud.setCamera(CAMERA_LABELS[this.rig.cycle()]));
     this.keys.on(['KeyG'], () => {
       this.showGhost = !this.showGhost;
-      this.hud.toast(this.showGhost ? 'Fantasma ligado' : 'Fantasma desligado');
+      if (this.race) this.hud.toast(this.showGhost ? 'Fantasmas ligados' : 'Fantasmas desligados');
+      else this.hud.toast(this.showGhost ? 'Fantasma ligado' : 'Fantasma desligado');
     });
     this.keys.on(['Escape', 'KeyP'], () => {
+      // depois da meta (o carro a deslizar) a tentativa já está fechada: sem pausa
+      if (this.race && (this.race.phase === 'finished' || this.race.phase === 'done')) return;
       if (!this.paused) this.pause();
     });
 
@@ -180,31 +216,111 @@ export class Game {
 
   /** modo atual: contra-relógio livre ou tentativa de manga da competição */
   get mode(): GameMode {
-    return 'timeAttack';
+    return this.race ? 'race' : 'timeAttack';
   }
 
   /**
    * Competição: começa uma tentativa de manga (carro parado na grelha, contagem
    * 3-2-1, cronómetro desde o verde). `onDone` é chamado uma vez, quando acaba
-   * as voltas ou desiste (abortRun). TODO: por implementar.
+   * as voltas (depois de ~2 s a deslizar) ou desiste (abortRun); nessa altura o
+   * jogo fica em pausa (sem chamar onPause). Uma tentativa anterior ainda por
+   * acabar é descartada sem chamar o seu onDone.
    */
   startRun(spec: RunSpec, onDone: (outcome: RunOutcome) => void): void {
-    void spec;
-    void onDone;
-    throw new Error('startRun por implementar');
+    this.clearRaceGhosts();
+    this.race = new RaceSession(this.track, spec.laps);
+    this.runSpec = spec;
+    this.runDone = onDone;
+    this.raceGhost = null;
+    this.raceLaps.length = 0;
+    this.carMesh.setColor(spec.player.color);
+
+    // fantasmas dos adversários (escondidos até ao verde)
+    for (const lap of spec.ghosts) {
+      const mesh = new CarMesh(BUGGY_1_10, lap.color, true);
+      hideFromReflections(mesh.root);
+      mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
+      mesh.setVisible(false);
+      this.scene.add(mesh.root);
+      this.raceGhosts.push({ lap, mesh });
+    }
+    const fastest = spec.ghosts.reduce<GhostLap | null>((a, g) => (a == null || g.time < a.time ? g : a), null);
+    this.gapRef = fastest ? { ref: new RaceDeltaRef(this.track, fastest), ghost: fastest } : null;
+
+    this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
+    this.hud.setGhostLabels(spec.ghosts.map((g) => ({ name: g.carName, color: g.color })));
+    this.hud.setLaps(this.raceLaps);
+    this.hud.setLast(null);
+    this.hud.setBest(null);
+    this.hud.setDelta(null);
+
+    this.placeOnGrid();
+    this.paused = false;
+    this.accumulator = 0;
+    this.lastFrame = performance.now();
   }
 
-  /** continua depois da pausa (os dois modos) */
+  /** continua depois da pausa (os dois modos; na competição também a meio da contagem) */
   resume(): void {
     this.paused = false;
     this.lastFrame = performance.now();
   }
 
-  /** competição: desiste da tentativa atual (DNF) e chama o onDone de startRun. TODO: por implementar. */
-  abortRun(): void {}
+  /** competição: desiste da tentativa atual (DNF) e chama o onDone de startRun; o jogo fica em pausa */
+  abortRun(): void {
+    const result = this.race?.abort();
+    this.paused = true;
+    if (result) this.deliverRun(result);
+  }
 
-  /** volta ao contra-relógio (ao sair da competição). TODO: por implementar. */
-  exitRace(): void {}
+  /** volta ao contra-relógio (ao sair da competição): carro na partida, em pausa */
+  exitRace(): void {
+    if (!this.race) return;
+    this.race = null;
+    this.runSpec = null;
+    this.runDone = null;
+    this.raceGhost = null;
+    this.clearRaceGhosts();
+    this.hud.setRaceMode(false);
+    this.carMesh.setColor(this.settings.color);
+    this.hud.setLaps(this.laps);
+    this.hud.setLast(this.laps.at(-1)?.time ?? null);
+    this.hud.setBest(this.best?.time ?? null, this.best?.carName);
+    this.hud.setDelta(null);
+    this.skidMarks.clear();
+    this.placeAtStart();
+    this.paused = true;
+  }
+
+  /** entrega o resultado da tentativa (uma só vez) e deixa o jogo em pausa */
+  private deliverRun(result: RunResult): void {
+    const done = this.runDone;
+    this.runDone = null;
+    this.paused = true;
+    this.hud.setCountdown(null);
+    done?.({ result, ghost: result.time != null ? this.raceGhost : null });
+  }
+
+  private clearRaceGhosts(): void {
+    for (const g of this.raceGhosts) {
+      g.mesh.root.removeFromParent();
+      g.mesh.dispose();
+    }
+    this.raceGhosts = [];
+    this.gapRef = null;
+    this.hud.setGhostLabels([]);
+  }
+
+  /** competição: carro parado na grelha, GRID_BACK m antes da meta, alinhado com a pista */
+  private placeOnGrid(): void {
+    const i = gridIndex(this.track);
+    this.car.reset(this.track.px[i], this.track.pz[i], this.track.headingAt(i));
+    this.carIndex = i;
+    this.hopY = this.hopV = 0;
+    this.carMesh.root.position.y = 0;
+    this.skidMarks.clear();
+    this.rig.cut();
+  }
 
   restart(): void {
     this.laps.length = 0;
@@ -273,9 +389,10 @@ export class Game {
       this.keys.read(this.input);
       if (this.debugInput) Object.assign(this.input, this.debugInput);
       this.accumulator += dt;
-      while (this.accumulator >= PHYSICS_DT) {
-        this.physicsStep();
+      // pára a meio se a tentativa da competição acabar (o jogo fica em pausa)
+      while (!this.paused && this.accumulator >= PHYSICS_DT) {
         this.accumulator -= PHYSICS_DT;
+        this.physicsStep();
       }
       this.emitDust(dt);
     }
@@ -302,6 +419,7 @@ export class Game {
     const tex = this.reflections.texture;
     this.carMesh.setEnvMap(tex, CAR_ENV_INTENSITY);
     this.ghostMesh?.setEnvMap(tex, CAR_ENV_INTENSITY);
+    for (const g of this.raceGhosts) g.mesh.setEnvMap(tex, CAR_ENV_INTENSITY);
   }
 
   private readonly events: LapEvent[] = [];
@@ -323,7 +441,10 @@ export class Game {
   private physicsStep(): void {
     const car = this.car;
     const surface = this.surfaces.update(car, this.carIndex);
-    car.step(PHYSICS_DT, this.input, surface);
+    const input = Object.assign(this.stepInput, this.input);
+    // competição: carro preso na contagem e sem comandos depois da meta
+    this.race?.applyInput(input);
+    car.step(PHYSICS_DT, input, surface);
     const impact = collideWithBarriers(car, this.track, this.carIndex);
     // pequeno salto visual nos toques (proporcional à força do impacto)
     if (impact > 0.6) this.hopV = Math.max(this.hopV, Math.min(0.7, (impact - 0.6) * 0.25));
@@ -332,11 +453,59 @@ export class Game {
     // se o carro se afastou demasiado (ex.: atravessou a barreira), repõe
     if (Math.abs(this.q.lateral) > this.track.halfWidth + 1) this.resetCar(false);
     this.carIndex = this.q.index;
+    if (this.race) {
+      this.raceStep(this.race);
+      return;
+    }
     this.events.length = 0;
     this.timer.update(PHYSICS_DT, this.carIndex, this.events);
     // tratado já, para o fantasma da volta seguinte começar no instante certo
     for (const e of this.events) this.onLapEvent(e);
     if (this.timer.running) this.recorder.sample(this.timer.lapTime, car.x, car.z, car.yaw, car.steer);
+  }
+
+  /** competição: cronometragem da tentativa e gravação do fantasma desde o verde */
+  private raceStep(race: RaceSession): void {
+    this.raceEvents.length = 0;
+    race.update(PHYSICS_DT, this.carIndex, this.raceEvents);
+    for (const e of this.raceEvents) this.onRaceEvent(race, e);
+    // até à meta (no passo da meta já não): o fantasma acaba no tempo total
+    if (race.phase === 'racing') this.raceRecorder.sample(race.time, this.car.x, this.car.z, this.car.yaw, this.car.steer);
+  }
+
+  private onRaceEvent(race: RaceSession, e: RaceEvent): void {
+    const spec = this.runSpec!;
+    switch (e.type) {
+      case 'go':
+        this.raceRecorder.start();
+        break;
+      case 'start':
+        break;
+      case 'invalid':
+        this.hud.toast('Volta não conta');
+        break;
+      case 'lap': {
+        if (e.best) this.raceLaps.forEach((l) => (l.best = false));
+        this.raceLaps.push({ lap: e.lap, time: e.time, sectors: [], valid: true, best: e.best && race.laps > 1 });
+        this.hud.setLaps(this.raceLaps);
+        this.hud.setLast(e.time);
+        this.hud.setBest(race.bestLap);
+        if (e.lap < race.laps) {
+          const last = e.lap === race.laps - 1 ? ' · última volta!' : '';
+          this.hud.toast(`Volta ${e.lap}/${race.laps}: ${formatTime(e.time)}${last}`);
+        }
+        break;
+      }
+      case 'finish': {
+        const total = e.result.time ?? race.time;
+        this.raceGhost = this.raceRecorder.finish(this.track.def.id, spec.player.name, spec.player.color, total, [...e.result.laps]);
+        this.hud.toast(`Meta! Tempo total ${formatTime(total)}`, 2600);
+        break;
+      }
+      case 'done':
+        this.deliverRun(e.result);
+        break;
+    }
   }
 
   private onLapEvent(e: LapEvent): void {
@@ -402,7 +571,7 @@ export class Game {
     this.updateHop(dt);
 
     if (this.ghostMesh && this.best) {
-      const pose = this.showGhost && this.timer.running ? ghostPoseAt(this.best, this.timer.lapTime, this.ghostPose) : null;
+      const pose = !this.race && this.showGhost && this.timer.running ? ghostPoseAt(this.best, this.timer.lapTime, this.ghostPose) : null;
       this.ghostMesh.setVisible(pose != null);
       if (pose) this.ghostMesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
     }
@@ -428,18 +597,22 @@ export class Game {
     this.sun.position.copy(c).addScaledVector(SUN_DIR, 25);
 
     // HUD
-    this.hud.setCurrent(this.timer.lapTime, this.timer.running, this.timer.valid);
-    this.hud.setLap(this.timer.running ? this.timer.lap + 1 : 0);
     this.hud.setSpeed(car.speed);
     this.hud.setSurface(this.surfaces.dominant().name);
-    this.hud.setSectors(this.timer.sectorTimes, this.best?.sectors ?? null);
-    let delta: number | null = null;
-    if (this.deltaRef && this.timer.running && this.timer.valid) {
-      this.track.query(car.x, car.z, this.carIndex, this.q);
-      const ref = this.deltaRef.timeAt(this.q.distance);
-      if (ref != null && this.timer.lapTime > 0.5) delta = this.timer.lapTime - ref;
+    if (this.race) {
+      this.renderRace(this.race);
+    } else {
+      this.hud.setCurrent(this.timer.lapTime, this.timer.running, this.timer.valid);
+      this.hud.setLap(this.timer.running ? this.timer.lap + 1 : 0);
+      this.hud.setSectors(this.timer.sectorTimes, this.best?.sectors ?? null);
+      let delta: number | null = null;
+      if (this.deltaRef && this.timer.running && this.timer.valid) {
+        this.track.query(car.x, car.z, this.carIndex, this.q);
+        const ref = this.deltaRef.timeAt(this.q.distance);
+        if (ref != null && this.timer.lapTime > 0.5) delta = this.timer.lapTime - ref;
+      }
+      this.hud.setDelta(delta);
     }
-    this.hud.setDelta(delta);
     const ti = this.carIndex;
     const along = Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti];
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
@@ -467,6 +640,48 @@ export class Game {
       console.log('STATS', JSON.stringify({ ...info.render, main: mainCalls, ...ms }), JSON.stringify(info.memory));
       console.log('REFLEXOS', JSON.stringify(this.reflections.stats));
     }
+  }
+
+  /** competição: fantasmas dos adversários, etiquetas, contagem e HUD da tentativa */
+  private renderRace(race: RaceSession): void {
+    const car = this.car;
+    const cam = this.rig.camera;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const live = this.showGhost && race.phase !== 'countdown';
+    this.raceGhosts.forEach((g, i) => {
+      const pose = live ? ghostPoseAt(g.lap, race.time, this.ghostPose) : null;
+      g.mesh.setVisible(pose != null);
+      if (!pose) return this.hud.placeGhostLabel(i, null);
+      g.mesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
+      // etiqueta com o nome, projetada para o ecrã por cima do carro
+      const p = this.labelPos.set(pose.x, 0.42, pose.z);
+      const far = p.distanceToSquared(cam.position) > 45 * 45;
+      p.project(cam);
+      if (far || p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) return this.hud.placeGhostLabel(i, null);
+      this.hud.placeGhostLabel(i, ((p.x + 1) / 2) * w, ((1 - p.y) / 2) * h);
+    });
+
+    if (race.phase === 'countdown') this.hud.setCountdown(String(race.countdownNumber), 'count');
+    else if (race.showGo) this.hud.setCountdown('JÁ!', 'go');
+    else if (race.phase === 'finished' && race.result?.time != null) this.hud.setCountdown(formatTime(race.result.time), 'finish', 'Tempo total');
+    else this.hud.setCountdown(null);
+
+    this.hud.setRaceTime(race.raceTime);
+    this.hud.setLapOf(race.currentLap, race.laps);
+    this.hud.setSectors(race.phase === 'racing' ? race.sectorTimes : [], null);
+
+    // diferença para o fantasma mais rápido, pela distância de corrida (− = à frente)
+    let gap: number | null = null;
+    const ref = this.gapRef;
+    if (ref && race.result?.time != null) {
+      gap = race.result.time - ref.ghost.time;
+    } else if (ref && race.phase === 'racing' && race.time > 0.5) {
+      this.track.query(car.x, car.z, this.carIndex, this.q);
+      const at = ref.ref.timeAt(raceDistance(this.track.length, race.lapsDone, race.started, this.q.distance));
+      if (at != null) gap = race.time - at;
+    }
+    this.hud.setGap(gap, ref?.ghost.carName ?? '');
   }
 
   private msMain = 0;
