@@ -871,3 +871,42 @@ button:focus-visible,
 .attempt.compact .sub {
   flex-basis: 100%;
 }
+
+/* sentido de cada manga (configuração) e aviso na vez do piloto */
+.directions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.directions small {
+  font-size: 11px;
+  margin-left: auto;
+}
+.dir-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dir-chip {
+  padding: 3px 8px;
+  min-width: 42px;
+  font-size: 12px;
+  border-radius: 4px;
+  background: #0f1014;
+}
+.dir-chip.rev {
+  background: rgba(242, 194, 48, 0.16);
+  border-color: rgba(242, 194, 48, 0.6);
+  color: #f2c230;
+}
+.card .dir-warn {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  background: rgba(242, 194, 48, 0.12);
+  border: 1px solid rgba(242, 194, 48, 0.45);
+  color: #f2c230;
+}

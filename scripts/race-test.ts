@@ -16,6 +16,7 @@ import { COAST, COUNTDOWN, gridIndex, RaceSession, type RaceEvent } from '../src
 import { RaceDeltaRef, raceDistance } from '../src/game/deltaRef';
 import { GhostRecorder } from '../src/game/ghost';
 import { formatTime } from '../src/game/timing';
+import { progressDistance, raceHeading, reverseTrackDef } from '../src/track/direction';
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -158,16 +159,24 @@ class SynthCar {
 }
 
 /* ---------- carro a sério ---------- */
-{
+/**
+ * Como no jogo: a cronometragem, a grelha e a diferença usam a pista normal com
+ * `reversed`; o bot conduz por uma trajetória calculada à parte numa pista
+ * definida ao contrário (reverseTrackDef), por isso não partilha as contas.
+ */
+function realRace(reversed: boolean): void {
+  const tag = reversed ? 'invertido: ' : '';
   const LAPS = 3;
   const track = new Track(SAMPLE_TRACK);
+  const drive = reversed ? new Track(reverseTrackDef(SAMPLE_TRACK)) : track;
+  const qd: TrackQuery = { index: 0, lateral: 0, distance: 0 };
   const car = new Car(BUGGY_1_10);
   const sampler = new WheelSurfaceSampler(track);
   const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
-  const n = track.count;
-  const spacing = track.length / n;
+  const n = drive.count;
+  const spacing = drive.length / n;
   const p = BUGGY_1_10;
-  const line = computeRacingLine(track, 0.4);
+  const line = computeRacingLine(drive, 0.4);
   const profile = speedProfile(line, {
     latAccel: 9,
     brakeDecel: 8,
@@ -175,14 +184,19 @@ class SynthCar {
     topSpeed: p.topSpeed * 0.95,
   });
 
-  const grid = gridIndex(track);
-  car.reset(track.px[grid], track.pz[grid], track.headingAt(grid));
+  const grid = gridIndex(track, reversed);
+  car.reset(track.px[grid], track.pz[grid], raceHeading(track, grid, reversed));
   track.query(car.x, car.z, grid, q);
-  check('grelha ~1 m antes da meta', q.distance > track.length - 1.5 && q.distance < track.length - 0.5, `${(track.length - q.distance).toFixed(2)} m`);
+  const gd = progressDistance(track.length, q, reversed);
+  check(`${tag}grelha ~1 m antes da meta`, gd > track.length - 1.5 && gd < track.length - 0.5, `${(track.length - gd).toFixed(2)} m`);
+  drive.query(car.x, car.z, -1, qd);
+  const startAlong = Math.cos(car.yaw) * drive.tx[qd.index] - Math.sin(car.yaw) * drive.tz[qd.index];
+  check(`${tag}carro virado no sentido de corrida`, startAlong > 0.99, startAlong.toFixed(3));
   const x0 = car.x;
   const z0 = car.z;
   let idx = grid;
-  const race = new RaceSession(track, LAPS);
+  let di = qd.index;
+  const race = new RaceSession(track, LAPS, undefined, undefined, reversed);
   const events: RaceEvent[] = [];
   const rec = new GhostRecorder();
   const input: CarInput = { throttle: 0, brake: 0, steer: 0 };
@@ -194,7 +208,7 @@ class SynthCar {
     // bot: "pure pursuit" sobre a trajetória ideal, acelera a fundo também na contagem
     const u = car.forwardSpeed;
     const look = Math.round((0.9 + Math.max(0, u) * 0.12) / spacing);
-    const li = (idx + look) % n;
+    const li = (di + look) % n;
     const dx = line.x[li] - car.x;
     const dz = line.z[li] - car.z;
     const fwd = dx * Math.cos(car.yaw) - dz * Math.sin(car.yaw);
@@ -202,7 +216,7 @@ class SynthCar {
     const kappa = (2 * left) / Math.max(fwd * fwd + left * left, 0.25);
     const delta = Math.atan(kappa * (p.cgToFront + p.cgToRear)) * 1.4;
     input.steer = Math.max(-1, Math.min(1, delta / car.steerLimit(u, sampler.blended)));
-    const target = profile[(idx + Math.round((0.25 + Math.max(0, u) * 0.12) / spacing)) % n];
+    const target = profile[(di + Math.round((0.25 + Math.max(0, u) * 0.12) / spacing)) % n];
     const err = target - u;
     input.throttle = err >= 0 ? Math.min(1, err * 1.5 + 0.35) : 0;
     input.brake = err < -0.4 ? Math.min(1, -err * 0.8) : 0;
@@ -213,55 +227,92 @@ class SynthCar {
     collideWithBarriers(car, track, idx);
     track.query(car.x, car.z, idx, q);
     idx = q.index;
+    drive.query(car.x, car.z, di, qd);
+    di = qd.index;
     if (race.phase === 'countdown') moved = Math.max(moved, Math.hypot(car.x - x0, car.z - z0));
 
     events.length = 0;
     race.update(DT, idx, events);
     for (const e of events) {
       if (e.type === 'go') rec.start();
-      if (e.type === 'lap') console.log(`      volta ${e.lap}: ${formatTime(e.time)}`);
+      if (e.type === 'lap') console.log(`      ${tag}volta ${e.lap}: ${formatTime(e.time)}`);
+      if (e.type === 'invalid') console.log(`      ${tag}passagem que não conta`);
       if (e.type === 'done') doneCount++;
     }
     if (race.phase === 'racing') {
       rec.sample(race.time, car.x, car.z, car.yaw, car.steer);
-      distLog.push({ t: race.time, d: raceDistance(track.length, race.lapsDone, race.started, q.distance) });
+      distLog.push({ t: race.time, d: raceDistance(track.length, race.lapsDone, race.started, progressDistance(track.length, q, reversed)) });
     }
   }
 
   const r = race.result;
-  check('carro a sério: preso na contagem (acelerador a fundo)', moved < 1e-6, `${(moved * 1000).toFixed(3)} mm`);
-  check('carro a sério: 3 voltas e fim uma vez', r?.time != null && r.laps.length === LAPS && doneCount === 1, r ? formatTime(r.time) : 'sem resultado');
+  check(`${tag}carro a sério: preso na contagem (acelerador a fundo)`, moved < 1e-6, `${(moved * 1000).toFixed(3)} mm`);
+  check(`${tag}carro a sério: 3 voltas e fim uma vez`, r?.time != null && r.laps.length === LAPS && doneCount === 1, r ? formatTime(r.time) : 'sem resultado');
   const sum = r?.laps.reduce((a, b) => a + b, 0) ?? 0;
-  check('carro a sério: total = soma das voltas', r?.time != null && near(r.time, sum), `${formatTime(r?.time)} = ${r?.laps.map(formatTime).join(' + ')}`);
-  check('carro a sério: volta 1 (desde o verde, parado) mais lenta', r != null && r.laps[0] > Math.min(...r.laps.slice(1)));
+  check(`${tag}carro a sério: total = soma das voltas`, r?.time != null && near(r.time, sum), `${formatTime(r?.time)} = ${r?.laps.map(formatTime).join(' + ')}`);
+  check(`${tag}carro a sério: volta 1 (desde o verde, parado) mais lenta`, r != null && r.laps[0] > Math.min(...r.laps.slice(1)));
 
   // distância de corrida monótona (sem saltos de uma volta na meta)
   let jumps = 0;
   for (let k = 1; k < distLog.length; k++) if (Math.abs(distLog[k].d - distLog[k - 1].d) > 1) jumps++;
-  check('distância de corrida contínua', jumps === 0 && distLog[0].d < 0 && distLog[distLog.length - 1].d > track.length * (LAPS - 0.05), `${distLog[0].d.toFixed(2)} → ${distLog[distLog.length - 1].d.toFixed(1)} m`);
+  check(`${tag}distância de corrida contínua`, jumps === 0 && distLog[0].d < 0 && distLog[distLog.length - 1].d > track.length * (LAPS - 0.05), `${distLog[0].d.toFixed(2)} → ${distLog[distLog.length - 1].d.toFixed(1)} m`);
 
   // fantasma da própria tentativa: a diferença para si próprio tem de ser ~0
   if (r?.time != null) {
     const ghost = rec.finish(track.def.id, 'Bot', '#fff', r.time, r.laps);
-    const ref = new RaceDeltaRef(track, ghost);
+    const ref = new RaceDeltaRef(track, ghost, reversed);
     let worst = 0;
     for (const s of distLog) {
       if (s.t < 0.5) continue;
       const at = ref.timeAt(s.d);
       if (at != null) worst = Math.max(worst, Math.abs(s.t - at));
     }
-    check('diferença para o próprio fantasma ≈ 0', worst < 0.06, `máx ${worst.toFixed(3)} s`);
+    check(`${tag}diferença para o próprio fantasma ≈ 0`, worst < 0.06, `máx ${worst.toFixed(3)} s`);
     // fantasma gravado com arredondamento (como na competição): a meta não salta uma volta
     const rounded = JSON.parse(JSON.stringify(ghost, (_k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
-    const ref2 = new RaceDeltaRef(track, rounded);
+    const ref2 = new RaceDeltaRef(track, rounded, reversed);
     let worst2 = 0;
     for (const s of distLog) {
       if (s.t < 0.5) continue;
       const at = ref2.timeAt(s.d);
       if (at != null) worst2 = Math.max(worst2, Math.abs(s.t - at));
     }
-    check('diferença com fantasma arredondado ≈ 0', worst2 < 0.08, `máx ${worst2.toFixed(3)} s`);
+    check(`${tag}diferença com fantasma arredondado ≈ 0`, worst2 < 0.08, `máx ${worst2.toFixed(3)} s`);
   }
+}
+
+realRace(false);
+realRace(true);
+
+/* ---------- sentido invertido com índices sintéticos ---------- */
+{
+  // a andar ao contrário: índices a descer a partir da grelha (logo depois do índice 0 no sentido normal)
+  const race = new RaceSession(fake, 2, 0.5, 0, true);
+  const ev: RaceEvent[] = [];
+  const g = gridIndex({ count: N, length: N * 0.2 }, true);
+  check('invertido: grelha logo depois da meta no sentido normal', g > 0 && g < 20, String(g));
+  let i = g;
+  let laps = 0;
+  for (let t = 0; t < 40 && race.phase !== 'done'; t += 0.01) {
+    if (race.phase === 'racing') i = (i - 2 + N) % N;
+    ev.length = 0;
+    race.update(0.01, i, ev);
+    laps += ev.filter((e) => e.type === 'lap').length;
+  }
+  check('invertido: 2 voltas a descer nos índices', laps === 2 && race.result?.time != null, `${laps} voltas`);
+  // no sentido normal, a mesma condução (índices a descer) nunca conta voltas
+  const wrong = new RaceSession(fake, 2, 0.5, 0, false);
+  let wl = 0;
+  let inv = 0;
+  i = 10;
+  for (let t = 0; t < 20; t += 0.01) {
+    if (wrong.phase === 'racing') i = (i - 2 + N) % N;
+    ev.length = 0;
+    wrong.update(0.01, i, ev);
+    wl += ev.filter((e) => e.type === 'lap').length;
+    inv += ev.filter((e) => e.type === 'invalid').length;
+  }
+  check('normal a andar ao contrário: nenhuma volta conta', wl === 0, `${wl} voltas, ${inv} passagens inválidas`);
 }
 
 if (failures) {

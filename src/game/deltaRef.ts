@@ -1,5 +1,6 @@
 import type { Track, TrackQuery } from '../track/track';
 import { GHOST_DT, type GhostLap } from './ghost';
+import { progressDistance } from '../track/direction';
 
 /**
  * Referência para o delta em tempo real: para cada distância percorrida na
@@ -9,14 +10,15 @@ export class DeltaRef {
   private readonly dist: number[] = [];
   private readonly time: number[] = [];
 
-  constructor(track: Track, lap: GhostLap) {
+  /** `reversed`: a volta foi feita no sentido invertido (distâncias no sentido de corrida) */
+  constructor(track: Track, lap: GhostLap, reversed = false) {
     const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
     let hint = -1;
     let maxD = -Infinity;
     for (let f = 0; f < lap.frames.length / 4; f++) {
       track.query(lap.frames[f * 4], lap.frames[f * 4 + 1], hint, q);
       hint = q.index;
-      let d = q.distance;
+      let d = progressDistance(track.length, q, reversed);
       if (f < 20 && d > track.length * 0.5) d -= track.length;
       if (d <= maxD) continue;
       maxD = d;
@@ -61,7 +63,8 @@ export class RaceDeltaRef {
   private readonly dist: number[] = [];
   private readonly time: number[] = [];
 
-  constructor(track: Track, ghost: GhostLap) {
+  /** `reversed`: a tentativa foi no sentido invertido (distâncias no sentido de corrida) */
+  constructor(track: Track, ghost: GhostLap, reversed = false) {
     const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
     const L = track.length;
     const ends: number[] = [];
@@ -76,7 +79,7 @@ export class RaceDeltaRef {
       const t = f * GHOST_DT;
       track.query(ghost.frames[f * 4], ghost.frames[f * 4 + 1], hint, q);
       hint = q.index;
-      const d = q.distance;
+      const d = progressDistance(L, q, reversed);
       // primeira passagem pela meta: a distância salta do fim da volta para o início
       if (!started && prevD > L * 0.8 && d < L * 0.2) started = true;
       prevD = d;

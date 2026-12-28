@@ -5,6 +5,7 @@ import {
   currentPlayer,
   emptyGhosts,
   ghostsForRun,
+  heatReversed,
   isFinished,
   loadCompetition,
   loadRaceGhosts,
@@ -243,7 +244,8 @@ export class CompetitionFlow {
           player: { name: p.name, color: p.color },
           laps: c.config.laps,
           ghosts: ghostsForRun(c, this.ghosts, p.id),
-          label: `Manga ${c.heat + 1}/${c.config.heats}`,
+          label: `Manga ${c.heat + 1}/${c.config.heats}${heatReversed(c, c.heat) ? ' ←' : ''}`,
+          reversed: heatReversed(c, c.heat),
         },
         (outcome) => {
           if (token === this.runToken && this.running) this.finishRun(outcome);

@@ -1,4 +1,5 @@
 import type { GhostLap } from './ghost';
+import { courseId } from '../track/direction';
 
 /**
  * Modo Competição: vários pilotos no mesmo computador, cada um corre sozinho
@@ -44,6 +45,8 @@ export interface CompetitionConfig {
   /** número de mangas */
   heats: number;
   ghosts: GhostMode;
+  /** sentido de cada manga (true = invertido); em falta = normal */
+  reversed?: boolean[];
 }
 
 /** resultado de uma tentativa (uma manga de um piloto) */
@@ -107,6 +110,7 @@ export function createCompetition(config: CompetitionConfig): Competition {
     laps: clampInt(config.laps, 1, MAX_LAPS),
     heats: clampInt(config.heats, 1, MAX_HEATS),
   };
+  cfg.reversed = Array.from({ length: cfg.heats }, (_, h) => config.reversed?.[h] === true);
   return {
     version: 1,
     config: cfg,
@@ -116,6 +120,16 @@ export function createCompetition(config: CompetitionConfig): Competition {
     turn: 0,
     results: Array.from({ length: cfg.heats }, () => players.map(() => null)),
   };
+}
+
+/** a manga `heat` corre-se no sentido invertido? */
+export function heatReversed(c: Competition, heat: number): boolean {
+  return c.config.reversed?.[heat] === true;
+}
+
+/** percurso (pista + sentido) da manga: os fantasmas só servem no mesmo sentido */
+export function heatCourseId(c: Competition, heat: number): string {
+  return courseId(c.config.trackId, heatReversed(c, heat));
 }
 
 export function isFinished(c: Competition): boolean {
@@ -241,27 +255,42 @@ export function clearCompetition(): void {
 }
 
 /**
- * Fantasmas da competição: a última tentativa completa de cada piloto e a
- * tentativa mais rápida de todas. Guardam-se à parte da competição (são
- * grandes) e com menos casas decimais; se não couberem, ficam só em memória.
+ * Fantasmas da competição, por percurso (pista + sentido: um fantasma só
+ * serve no sentido em que foi gravado): a última tentativa completa de cada
+ * piloto e a tentativa mais rápida de todas. O percurso vem de
+ * `ghost.trackId`. Guardam-se à parte da competição (são grandes) e com menos
+ * casas decimais; se não couberem, ficam só em memória.
  */
 export interface RaceGhosts {
-  /** última tentativa completa de cada piloto, por id */
-  latest: Record<number, GhostLap>;
-  best: GhostLap | null;
+  /** última tentativa completa de cada piloto, por `${id do piloto}@${percurso}` */
+  latest: Record<string, GhostLap>;
+  /** tentativa mais rápida, por percurso */
+  best: Record<string, GhostLap>;
 }
 
 export function emptyGhosts(): RaceGhosts {
-  return { latest: {}, best: null };
+  return { latest: {}, best: {} };
 }
+
+const latestKey = (playerId: number, course: string) => `${playerId}@${course}`;
 
 export function loadRaceGhosts(): RaceGhosts {
   try {
     const raw = localStorage.getItem(GHOSTS_KEY);
-    return raw ? (JSON.parse(raw) as RaceGhosts) : emptyGhosts();
+    return raw ? migrateGhosts(JSON.parse(raw)) : emptyGhosts();
   } catch {
     return emptyGhosts();
   }
+}
+
+/** formato antigo (antes do sentido invertido): latest por id do piloto e um só best */
+export function migrateGhosts(raw: { latest?: Record<string, GhostLap>; best?: GhostLap | Record<string, GhostLap> | null }): RaceGhosts {
+  const g = emptyGhosts();
+  for (const [k, ghost] of Object.entries(raw.latest ?? {})) g.latest[k.includes('@') ? k : latestKey(Number(k), ghost.trackId)] = ghost;
+  const best = raw.best;
+  if (best && 'frames' in best && Array.isArray(best.frames)) g.best[(best as GhostLap).trackId] = best as GhostLap;
+  else if (best) Object.assign(g.best, best);
+  return g;
 }
 
 export function saveRaceGhosts(g: RaceGhosts): void {
@@ -274,16 +303,19 @@ export function saveRaceGhosts(g: RaceGhosts): void {
 
 /** junta a tentativa (completa) de um piloto aos fantasmas da competição */
 export function addRaceGhost(g: RaceGhosts, playerId: number, ghost: GhostLap): void {
-  g.latest[playerId] = ghost;
-  if (!g.best || ghost.time < g.best.time) g.best = ghost;
+  const course = ghost.trackId;
+  g.latest[latestKey(playerId, course)] = ghost;
+  const best = g.best[course];
+  if (!best || ghost.time < best.time) g.best[course] = ghost;
 }
 
-/** fantasmas a mostrar na tentativa do piloto `playerId`, conforme o modo escolhido */
+/** fantasmas a mostrar na tentativa do piloto `playerId` na manga atual, conforme o modo escolhido */
 export function ghostsForRun(c: Competition, g: RaceGhosts, playerId: number): GhostLap[] {
   if (c.config.ghosts === 'off') return [];
-  if (c.config.ghosts === 'best') return g.best ? [g.best] : [];
+  const course = heatCourseId(c, Math.min(c.heat, c.config.heats - 1));
+  if (c.config.ghosts === 'best') return g.best[course] ? [g.best[course]] : [];
   return Object.entries(g.latest)
-    .filter(([id]) => Number(id) !== playerId)
+    .filter(([k, ghost]) => ghost.trackId === course && k !== latestKey(playerId, course))
     .map(([, ghost]) => ghost);
 }
 

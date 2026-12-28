@@ -12,7 +12,10 @@ import {
   ghostsForRun,
   heatClassification,
   heatComplete,
+  heatCourseId,
+  heatReversed,
   isFinished,
+  migrateGhosts,
   pointsFor,
   recordRun,
   standings,
@@ -119,6 +122,35 @@ check('modo todos: os outros pilotos, não o próprio', ghostsForRun(all, gs, 0)
 check('modo todos: a última da Ana para o Bruno', ghostsForRun(all, gs, 1)[0]?.time === 59);
 check('modo melhor: só o mais rápido', ghostsForRun(make(2, 'best'), gs, 1).map((x) => x.time).join() === '59');
 check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
+
+// sentido por manga
+{
+  const r = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 1, heats: 3, ghosts: 'all', reversed: [false, true, true, true] });
+  check('sentido: só tantas entradas quantas mangas', r.config.reversed?.length === 3);
+  check('sentido: manga 2 invertida', !heatReversed(r, 0) && heatReversed(r, 1) && heatCourseId(r, 1) === 't~inv' && heatCourseId(r, 0) === 't');
+  const old = make(2);
+  delete old.config.reversed;
+  check('sentido: competição antiga (sem campo) é normal', !heatReversed(old, 1));
+
+  // fantasmas: só do mesmo sentido
+  const gs2 = emptyGhosts();
+  addRaceGhost(gs2, 0, ghost('Ana', 60)); // manga 1, normal
+  addRaceGhost(gs2, 1, ghost('Bruno', 58)); // normal
+  recordRun(r, run(60));
+  recordRun(r, run(58));
+  check('sentido: manga 2 (invertida) sem fantasmas do sentido normal', ghostsForRun(r, gs2, 0).length === 0);
+  addRaceGhost(gs2, 1, { ...ghost('Bruno', 63), trackId: 't~inv' });
+  check('sentido: fantasma invertido do Bruno para a Ana', ghostsForRun(r, gs2, 0).map((x) => `${x.carName}:${x.time}`).join() === 'Bruno:63');
+  check('sentido: a última normal do Bruno não foi apagada', gs2.latest['1@t']?.time === 58);
+  const best = createCompetition({ ...r.config, ghosts: 'best' });
+  recordRun(best, run(1));
+  recordRun(best, run(1));
+  check('sentido: melhor por percurso', ghostsForRun(best, gs2, 0)[0]?.time === 63 && gs2.best['t']?.time === 58);
+
+  // formato antigo dos fantasmas gravados
+  const m = migrateGhosts({ latest: { 0: ghost('Ana', 61), 1: ghost('Bruno', 59) }, best: ghost('Bruno', 59) });
+  check('migração dos fantasmas antigos', m.latest['0@t']?.time === 61 && m.latest['1@t']?.time === 59 && m.best['t']?.time === 59);
+}
 
 if (failures) {
   console.log(`\n${failures} falha(s)`);

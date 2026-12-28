@@ -3,6 +3,7 @@ import {
   currentPlayer,
   heatClassification,
   heatComplete,
+  heatReversed,
   isFinished,
   standings,
   type Competition,
@@ -19,7 +20,7 @@ import { esc, ordinal, pilot, safeColor, swatch } from './html';
  * `data-primary` (é o que o Enter carrega).
  */
 
-const heatLabel = (c: Competition, heat: number) => `Manga ${heat + 1}/${c.config.heats}`;
+const heatLabel = (c: Competition, heat: number) => `Manga ${heat + 1}/${c.config.heats}${heatReversed(c, heat) ? ' · sentido invertido' : ''}`;
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 
 function timeOrDnf(r: RunResult | null | undefined): string {
@@ -61,6 +62,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
       ${swatch(p.color, 'big')}
       <div><small>Vez de</small><strong>${esc(p.name)}</strong></div>
     </div>
+    ${heatReversed(c, heat) ? '<p class="dir-warn">← Sentido invertido: a volta faz-se ao contrário, com a meta no mesmo sítio</p>' : ''}
     <p class="target">${
       leader
         ? `Tempo a bater: <strong>${formatTime(leader.result.time)}</strong> · ${esc(leader.player.name)}`

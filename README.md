@@ -19,8 +19,10 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Volta lançada, 3 setores, delta em tempo real contra a melhor volta
 - Carro fantasma da melhor volta (guardado no browser)
 - Nome e cor do carro editáveis
+- Pista nos dois sentidos: no sentido invertido a meta fica no mesmo sítio e a volta faz-se ao contrário
+  (contra-relógio com melhor volta e fantasma próprios; na competição escolhe-se o sentido de cada manga)
 - Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhe-se a pista, 1–8 pilotos com nome e cor,
-  voltas por manga (1–20) e número de mangas (1–10). Em cada manga cada piloto corre sozinho, com partida parada
+  voltas por manga (1–20), número de mangas (1–10) e o sentido de cada manga. Em cada manga cada piloto corre sozinho, com partida parada
   e contagem 3-2-1, e conta o tempo total das voltas. Pontos ao estilo RC (o 1.º recebe tantos pontos quantos os
   pilotos, cada lugar abaixo menos um, desistência 0); na manga seguinte o líder sai em último.
   Fantasmas dos adversários opcionais (todos, só o melhor tempo ou desligados). Resultados de cada manga,
@@ -79,7 +81,7 @@ public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
 A física corre num passo fixo de 1/360 s, independente da taxa de frames.
 
 Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, `?drive=…`, `?stats`,
-`?reflections=off|low|high`; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga;
+`?reflections=off|low|high`; `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido);
 `?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
 (opcional `&players=N&heats=N`), para capturas de ecrã.
 

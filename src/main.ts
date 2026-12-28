@@ -27,6 +27,11 @@ const loading = $('menu-loading');
 const compContinueBtn = $<HTMLButtonElement>('menu-comp-continue');
 const compNewBtn = $<HTMLButtonElement>('menu-comp-new');
 const compAbandonBtn = $<HTMLButtonElement>('menu-comp-abandon');
+const directionSel = $<HTMLSelectElement>('menu-direction');
+
+/** sentido do contra-relógio (melhor volta e fantasma são de cada sentido) */
+const DIR_KEY = 'rc.timeAttack.direction';
+directionSel.value = localStorage.getItem(DIR_KEY) === 'reversed' ? 'reversed' : 'normal';
 
 $('menu-track').textContent = SAMPLE_TRACK.name;
 nameInput.value = settings.name;
@@ -168,6 +173,15 @@ async function init(): Promise<void> {
 
   const g = new Game($<HTMLCanvasElement>('game'), SAMPLE_TRACK, settings);
   game = g;
+  g.setTimeAttackDirection(directionSel.value === 'reversed');
+  directionSel.addEventListener('change', () => {
+    localStorage.setItem(DIR_KEY, directionSel.value);
+    g.setTimeAttackDirection(directionSel.value === 'reversed');
+    // outro sentido, outra sessão: recomeça da partida
+    startBtn.textContent = 'Correr';
+    restartBtn.hidden = true;
+    $('menu-best').textContent = formatTime(g.bestTime);
+  });
   $('menu-track').textContent = g.trackName;
   $('menu-best').textContent = formatTime(g.bestTime);
 
@@ -185,7 +199,7 @@ async function init(): Promise<void> {
     start();
   });
   clearBtn.addEventListener('click', () => {
-    if (confirm('Apagar a melhor volta e o fantasma desta pista?')) {
+    if (confirm('Apagar a melhor volta e o fantasma desta pista, neste sentido?')) {
       g.clearBest();
       $('menu-best').textContent = formatTime(g.bestTime);
     }
@@ -212,6 +226,8 @@ async function init(): Promise<void> {
     s.laps = Number(race) || 3;
     s.heats = 1;
     s.ghosts = 'off';
+    // &rev: no sentido invertido
+    s.reversed[0] = params.has('rev');
     flow.begin(s, { skipHandover: true, confirmReplace: false });
   }
   // ?cam=stand|top escolhe a câmara inicial (depuração / capturas de ecrã)

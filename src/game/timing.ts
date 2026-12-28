@@ -1,4 +1,5 @@
 import type { Track } from '../track/track';
+import { progressIndex } from '../track/direction';
 
 export const SECTORS = 3;
 
@@ -21,9 +22,12 @@ export class LapTimer {
   private lastIndex = -1;
   private nextSector = 1;
   private readonly track: Pick<Track, 'count'>;
+  /** sentido invertido: a volta faz-se ao contrário (meta no mesmo sítio) */
+  readonly reversed: boolean;
 
-  constructor(track: Pick<Track, 'count'>) {
+  constructor(track: Pick<Track, 'count'>, reversed = false) {
     this.track = track;
+    this.reversed = reversed;
   }
 
   reset(): void {
@@ -41,8 +45,11 @@ export class LapTimer {
     if (this.running) this.valid = false;
   }
 
-  update(dt: number, index: number, events: LapEvent[]): void {
+  /** `trackIndex`: índice da pista onde está o carro (no sentido normal da pista) */
+  update(dt: number, trackIndex: number, events: LapEvent[]): void {
     const n = this.track.count;
+    // daqui para baixo tudo em progresso no sentido de corrida
+    const index = progressIndex(n, trackIndex, this.reversed);
     if (this.running) this.lapTime += dt;
     const prev = this.lastIndex;
     this.lastIndex = index;

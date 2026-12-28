@@ -26,6 +26,8 @@ export interface SetupState {
   laps: number;
   heats: number;
   ghosts: GhostMode;
+  /** sentido de cada manga (true = invertido); sempre MAX_HEATS entradas */
+  reversed: boolean[];
 }
 
 const KEY = 'rc.competition.setup';
@@ -45,6 +47,7 @@ export function defaultSetup(trackId: string): SetupState {
     laps: 3,
     heats: 3,
     ghosts: 'all',
+    reversed: Array.from({ length: MAX_HEATS }, () => false),
   };
 }
 
@@ -66,6 +69,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     laps: clamp(raw.laps, 1, MAX_LAPS, d.laps),
     heats: clamp(raw.heats, 1, MAX_HEATS, d.heats),
     ghosts: raw.ghosts && raw.ghosts in GHOST_MODE_LABELS ? raw.ghosts : d.ghosts,
+    reversed: d.reversed.map((_, h) => raw.reversed?.[h] === true),
   };
 }
 
@@ -90,7 +94,15 @@ export function saveSetup(s: SetupState): void {
 export function setupFromCompetition(c: Competition, tracks: TrackOption[], base: SetupState): SetupState {
   const players = base.players.map((p, i) => c.config.players[i] ?? p);
   return normalize(
-    { trackId: c.config.trackId, count: c.config.players.length, players, laps: c.config.laps, heats: c.config.heats, ghosts: c.config.ghosts },
+    {
+      trackId: c.config.trackId,
+      count: c.config.players.length,
+      players,
+      laps: c.config.laps,
+      heats: c.config.heats,
+      ghosts: c.config.ghosts,
+      reversed: c.config.reversed ?? [],
+    },
     tracks,
   );
 }
@@ -104,6 +116,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     laps: s.laps,
     heats: s.heats,
     ghosts: s.ghosts,
+    reversed: s.reversed.slice(0, s.heats),
   };
 }
 
@@ -142,6 +155,11 @@ export function renderSetup(
         <label>Voltas por manga ${stepper('laps', state.laps, 'Voltas por manga')}</label>
         <label>Mangas ${stepper('heats', state.heats, 'Mangas')}</label>
       </div>
+      <div class="directions">
+        <span>Sentido por manga</span>
+        <span class="dir-chips" role="group" aria-label="Sentido de cada manga"></span>
+        <small class="muted">→ normal · ← invertido</small>
+      </div>
       <div class="players-head"><span>Pilotos</span>${stepper('count', state.count, 'Número de pilotos')}</div>
       <div class="players"></div>
       <p class="sub summary"></p>
@@ -156,6 +174,7 @@ export function renderSetup(
   const ghostSel = form.elements.namedItem('ghosts') as HTMLSelectElement;
   const playersEl = form.querySelector('.players') as HTMLElement;
   const summary = form.querySelector('.summary') as HTMLElement;
+  const dirChips = form.querySelector('.dir-chips') as HTMLElement;
   trackSel.value = state.trackId;
   trackSel.disabled = tracks.length < 2;
   ghostSel.value = state.ghosts;
@@ -166,7 +185,10 @@ export function renderSetup(
     const n = state.count;
     summary.textContent =
       `${n} ${n === 1 ? 'piloto' : 'pilotos'} · ${state.heats} ${state.heats === 1 ? 'manga' : 'mangas'} de ${state.laps} ${state.laps === 1 ? 'volta' : 'voltas'}` +
-      ` · pontos por manga ${pointsScale(n)} (desistência 0)`;
+      ` · pontos por manga ${pointsScale(n)} (desistência 0)` +
+      (state.reversed.slice(0, state.heats).some(Boolean)
+        ? ` · ${state.reversed.slice(0, state.heats).filter(Boolean).length} invertida(s)`
+        : '');
     for (const s of form.querySelectorAll<HTMLElement>('.stepper')) {
       const k = s.dataset.k as 'laps' | 'heats' | 'count';
       const [lo, hi] = limits[k];
@@ -174,6 +196,17 @@ export function renderSetup(
       (s.querySelector('[data-d="-1"]') as HTMLButtonElement).disabled = state[k] <= lo;
       (s.querySelector('[data-d="1"]') as HTMLButtonElement).disabled = state[k] >= hi;
     }
+  };
+
+  // uma ficha por manga: clicar troca o sentido dessa manga
+  const renderDirections = () => {
+    dirChips.innerHTML = state.reversed
+      .slice(0, state.heats)
+      .map(
+        (rev, h) =>
+          `<button type="button" class="dir-chip${rev ? ' rev' : ''}" data-h="${h}" aria-pressed="${rev}" title="Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'} (clica para trocar)">${h + 1} ${rev ? '←' : '→'}</button>`,
+      )
+      .join('');
   };
 
   const renderPlayers = () => {
@@ -199,12 +232,19 @@ export function renderSetup(
     const btn = (e.target as HTMLElement).closest('button');
     if (!btn) return;
     if (btn.dataset.act === 'back') return on.back();
+    if (btn.dataset.h != null) {
+      const h = Number(btn.dataset.h);
+      state.reversed[h] = !state.reversed[h];
+      renderDirections();
+      return updateSummary();
+    }
     const step = btn.closest<HTMLElement>('.stepper');
     if (!step || !btn.dataset.d) return;
     const k = step.dataset.k as 'laps' | 'heats' | 'count';
     const [lo, hi] = limits[k];
     state[k] = Math.max(lo, Math.min(hi, state[k] + Number(btn.dataset.d)));
     if (k === 'count') renderPlayers();
+    if (k === 'heats') renderDirections();
     updateSummary();
   });
 
@@ -239,5 +279,6 @@ export function renderSetup(
   });
 
   renderPlayers();
+  renderDirections();
   updateSummary();
 }

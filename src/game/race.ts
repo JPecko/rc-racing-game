@@ -2,6 +2,7 @@ import type { CarInput } from '../physics/car';
 import type { Track } from '../track/track';
 import type { RunResult } from './competition';
 import { LapTimer, type LapEvent } from './timing';
+import { indexAtProgress } from '../track/direction';
 
 /**
  * Tentativa de manga da competição (só contas, sem DOM nem Three.js, para se
@@ -45,10 +46,10 @@ export type RaceEvent =
   /** a tentativa acabou de vez (depois do deslize, ou desistência) */
   | { type: 'done'; result: RunResult };
 
-/** índice da grelha de partida: GRID_BACK metros antes da meta */
-export function gridIndex(track: Pick<Track, 'count' | 'length'>): number {
+/** índice da grelha de partida: GRID_BACK metros antes da meta, no sentido de corrida */
+export function gridIndex(track: Pick<Track, 'count' | 'length'>, reversed = false): number {
   const back = Math.max(1, Math.round(GRID_BACK / (track.length / track.count)));
-  return (track.count - back) % track.count;
+  return indexAtProgress(track.count, -back, reversed);
 }
 
 export class RaceSession {
@@ -71,11 +72,12 @@ export class RaceSession {
   private readonly timer: LapTimer;
   private readonly scratch: LapEvent[] = [];
 
-  constructor(track: Pick<Track, 'count'>, laps: number, countdown = COUNTDOWN, coast = COAST) {
+  /** `reversed`: manga no sentido invertido (a meta fica no mesmo sítio) */
+  constructor(track: Pick<Track, 'count'>, laps: number, countdown = COUNTDOWN, coast = COAST, readonly reversed = false) {
     this.laps = Math.max(1, Math.round(laps));
     this.countdown = countdown;
     this.coastTime = coast;
-    this.timer = new LapTimer(track);
+    this.timer = new LapTimer(track, reversed);
   }
 
   /** os comandos do jogador não chegam ao carro (contagem, deslize final, depois do fim) */

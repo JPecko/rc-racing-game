@@ -14,6 +14,8 @@ export interface RunSpec {
   ghosts: GhostLap[];
   /** texto para o HUD, ex.: "Manga 2/3" */
   label: string;
+  /** manga no sentido invertido (a meta fica no mesmo sítio) */
+  reversed?: boolean;
 }
 
 export interface RunOutcome {

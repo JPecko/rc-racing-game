@@ -40,6 +40,8 @@ export function sampleCompetition(
     laps: 3,
     heats,
     ghosts: 'all',
+    // a 2.ª manga ao contrário, para se ver nas capturas
+    reversed: [false, true],
   });
   let last: { heat: number; player: Player; result: RunResult } | undefined;
   for (let k = 0; k < runs; k++) {

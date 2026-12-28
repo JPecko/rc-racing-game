@@ -20,6 +20,7 @@ import type { PlayerSettings } from './settings';
 import type { GameMode, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
 import { gridIndex, RaceSession, type RaceEvent } from './race';
+import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -67,7 +68,9 @@ export class Game {
   private readonly rig: CameraRig;
   private readonly keys = new Keyboard();
   private readonly hud = new Hud();
-  private readonly timer: LapTimer;
+  private timer: LapTimer;
+  /** contra-relógio no sentido invertido (a competição tem o sentido de cada manga) */
+  private taReversed = false;
   private readonly recorder = new GhostRecorder();
   private best: GhostLap | null;
   private deltaRef: DeltaRef | null = null;
@@ -153,7 +156,7 @@ export class Game {
     this.rig.camera.layers.enable(NO_REFLECTION_LAYER);
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
 
-    this.best = loadGhost(this.track.def.id);
+    this.best = loadGhost(courseId(this.track.def.id, this.taReversed));
     this.applyBest();
 
     this.keys.on(['KeyR'], () => {
@@ -188,6 +191,31 @@ export class Game {
 
   get bestTime(): number | null {
     return this.best?.time ?? null;
+  }
+
+  /** sentido de corrida atual: o da manga em curso, ou o do contra-relógio */
+  private get reversed(): boolean {
+    return this.race ? this.race.reversed : this.taReversed;
+  }
+
+  get timeAttackReversed(): boolean {
+    return this.taReversed;
+  }
+
+  /**
+   * Contra-relógio: muda o sentido de corrida (com o jogo em pausa, no menu).
+   * A melhor volta e o fantasma são de cada sentido; a sessão recomeça.
+   */
+  setTimeAttackDirection(reversed: boolean): void {
+    if (reversed === this.taReversed) return;
+    this.taReversed = reversed;
+    this.timer = new LapTimer(this.track, reversed);
+    this.best = loadGhost(courseId(this.track.def.id, reversed));
+    this.laps.length = 0;
+    // a meio da competição o HUD é da manga: o resto aplica-se em exitRace()
+    if (this.race) return;
+    this.applyBest();
+    this.restart();
   }
 
   /** câmara fixa de depuração (?view=x,y,z,alvoX,alvoY,alvoZ, relativa ao carro) */
@@ -228,7 +256,7 @@ export class Game {
    */
   startRun(spec: RunSpec, onDone: (outcome: RunOutcome) => void): void {
     this.clearRaceGhosts();
-    this.race = new RaceSession(this.track, spec.laps);
+    this.race = new RaceSession(this.track, spec.laps, undefined, undefined, spec.reversed ?? false);
     this.runSpec = spec;
     this.runDone = onDone;
     this.raceGhost = null;
@@ -245,7 +273,7 @@ export class Game {
       this.raceGhosts.push({ lap, mesh });
     }
     const fastest = spec.ghosts.reduce<GhostLap | null>((a, g) => (a == null || g.time < a.time ? g : a), null);
-    this.gapRef = fastest ? { ref: new RaceDeltaRef(this.track, fastest), ghost: fastest } : null;
+    this.gapRef = fastest ? { ref: new RaceDeltaRef(this.track, fastest, this.race.reversed), ghost: fastest } : null;
 
     this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
     this.hud.setGhostLabels(spec.ghosts.map((g) => ({ name: g.carName, color: g.color })));
@@ -285,7 +313,8 @@ export class Game {
     this.carMesh.setColor(this.settings.color);
     this.hud.setLaps(this.laps);
     this.hud.setLast(this.laps.at(-1)?.time ?? null);
-    this.hud.setBest(this.best?.time ?? null, this.best?.carName);
+    // fantasma e melhor volta do contra-relógio (o sentido pode ter mudado entretanto)
+    this.applyBest();
     this.hud.setDelta(null);
     this.skidMarks.clear();
     this.placeAtStart();
@@ -313,8 +342,9 @@ export class Game {
 
   /** competição: carro parado na grelha, GRID_BACK m antes da meta, alinhado com a pista */
   private placeOnGrid(): void {
-    const i = gridIndex(this.track);
-    this.car.reset(this.track.px[i], this.track.pz[i], this.track.headingAt(i));
+    const rev = this.race?.reversed ?? false;
+    const i = gridIndex(this.track, rev);
+    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
     this.carIndex = i;
     this.hopY = this.hopV = 0;
     this.carMesh.root.position.y = 0;
@@ -330,7 +360,7 @@ export class Game {
   }
 
   clearBest(): void {
-    clearGhost(this.track.def.id);
+    clearGhost(courseId(this.track.def.id, this.taReversed));
     this.best = null;
     this.applyBest();
   }
@@ -345,7 +375,7 @@ export class Game {
       hideFromReflections(this.ghostMesh.root);
       this.ghostMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       this.scene.add(this.ghostMesh.root);
-      this.deltaRef = new DeltaRef(this.track, this.best);
+      this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
     }
     this.hud.setBest(this.best?.time ?? null, this.best?.carName);
   }
@@ -353,8 +383,8 @@ export class Game {
   /** coloca o carro uns metros antes da meta, para fazer a volta lançada */
   private placeAtStart(): void {
     const back = Math.round(6 / (this.track.length / this.track.count));
-    const i = (this.track.count - back) % this.track.count;
-    this.car.reset(this.track.px[i], this.track.pz[i], this.track.headingAt(i));
+    const i = indexAtProgress(this.track.count, -back, this.taReversed);
+    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.taReversed));
     this.carIndex = i;
     this.timer.reset();
     this.rig.cut();
@@ -363,7 +393,7 @@ export class Game {
   private resetCar(manual: boolean): void {
     this.track.query(this.car.x, this.car.z, this.carIndex, this.q);
     const i = this.q.index;
-    this.car.reset(this.track.px[i], this.track.pz[i], this.track.headingAt(i));
+    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.reversed));
     if (manual) {
       this.timer.invalidate();
       this.hud.toast('Carro reposto — volta anulada');
@@ -498,7 +528,7 @@ export class Game {
       }
       case 'finish': {
         const total = e.result.time ?? race.time;
-        this.raceGhost = this.raceRecorder.finish(this.track.def.id, spec.player.name, spec.player.color, total, [...e.result.laps]);
+        this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.reversed), spec.player.name, spec.player.color, total, [...e.result.laps]);
         this.hud.toast(`Meta! Tempo total ${formatTime(total)}`, 2600);
         break;
       }
@@ -525,7 +555,7 @@ export class Game {
       this.hud.toast(`Volta ${lapNo} anulada`);
     } else if (isBest) {
       const prev = this.best?.time;
-      this.best = this.recorder.finish(this.track.def.id, this.settings.name, this.settings.color, e.time, e.sectors);
+      this.best = this.recorder.finish(courseId(this.track.def.id, this.taReversed), this.settings.name, this.settings.color, e.time, e.sectors);
       saveGhost(this.best);
       this.applyBest();
       this.hud.toast(prev ? `Melhor volta! ${formatTime(e.time)} (−${(prev - e.time).toFixed(3)})` : `Melhor volta! ${formatTime(e.time)}`, 2600);
@@ -608,13 +638,13 @@ export class Game {
       let delta: number | null = null;
       if (this.deltaRef && this.timer.running && this.timer.valid) {
         this.track.query(car.x, car.z, this.carIndex, this.q);
-        const ref = this.deltaRef.timeAt(this.q.distance);
+        const ref = this.deltaRef.timeAt(progressDistance(this.track.length, this.q, this.taReversed));
         if (ref != null && this.timer.lapTime > 0.5) delta = this.timer.lapTime - ref;
       }
       this.hud.setDelta(delta);
     }
     const ti = this.carIndex;
-    const along = Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti];
+    const along = (Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti]) * directionSign(this.reversed);
     this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
 
     // nível de detalhe das árvores digitalizadas, pela distância à câmara
@@ -678,7 +708,7 @@ export class Game {
       gap = race.result.time - ref.ghost.time;
     } else if (ref && race.phase === 'racing' && race.time > 0.5) {
       this.track.query(car.x, car.z, this.carIndex, this.q);
-      const at = ref.ref.timeAt(raceDistance(this.track.length, race.lapsDone, race.started, this.q.distance));
+      const at = ref.ref.timeAt(raceDistance(this.track.length, race.lapsDone, race.started, progressDistance(this.track.length, this.q, race.reversed)));
       if (at != null) gap = race.time - at;
     }
     this.hud.setGap(gap, ref?.ghost.carName ?? '');
