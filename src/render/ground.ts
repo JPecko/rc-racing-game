@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Track, TrackQuery } from '../track/track';
-import type { EnvPlan } from './layout';
+import { FX } from './fx/settings';
+import { type EnvPlan, TREE_MODELS } from './layout';
 import { patchSurfaceMaterial } from './surfaceShader';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
 
@@ -12,7 +13,8 @@ const BAKE_PX = 2048;
  * manchas de relva seca/escura, a terra gasta e espalhada junto às bermas (com a cor
  * do piso de cada troço), o chão pisado das boxes e do palanque, e as sombras de
  * contacto dos objetos estáticos (árvores, tendas, palanque) — assim estes não
- * precisam de projetar sombras em tempo real. O detalhe fino e as riscas de corte
+ * precisam de projetar sombras em tempo real (com `FX.csm` projetam, e fica só o
+ * escurecer de contacto). O detalhe fino e as riscas de corte
  * vêm do shader, em espaço do mundo.
  */
 export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THREE.Group {
@@ -188,7 +190,8 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
   }
 
   // sombras de contacto dos objetos estáticos
-  for (const b of plan.blobs) blob(b.x, b.z, b.rx, b.rz, b.rot, '#16220f', b.alpha);
+  if (FX.csm) paintContactOnly(plan, blob);
+  else for (const b of plan.blobs) blob(b.x, b.z, b.rx, b.rz, b.rot, '#16220f', b.alpha);
 
   // borda: esbate para a relva lisa (a textura "estica" o píxel da borda até ao horizonte)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -210,6 +213,29 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
   const tex = canvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
+}
+
+type BlobFn = (x: number, z: number, rx: number, rz: number, rot: number, color: string, alpha: number) => void;
+
+/**
+ * Com sombras em cascata (`FX.csm`) as árvores, o palanque, as boxes, o contentor,
+ * a torre, a ponte e o túnel já projetam sombra a sério: as sombras pintadas e
+ * deslocadas na direção do sol (layout.ts) ficavam a dobrar. Fica só o escurecer
+ * de contacto (oclusão de ambiente) que um mapa de sombras não dá: centrado em
+ * cada objeto, mais pequeno e mais leve. As pedras não projetam, por isso
+ * mantêm a sombra de contacto de sempre.
+ */
+function paintContactOnly(plan: EnvPlan, blob: BlobFn): void {
+  const C = '#16220f';
+  for (const t of plan.trees) {
+    const sc = t.s * TREE_MODELS[t.model].scale;
+    blob(t.x, t.z, 0.9 * sc, 0.9 * sc, 0, C, 0.3);
+  }
+  if (plan.stand) blob(plan.stand.x, plan.stand.z, 4.6, 1.6, plan.stand.rot, C, 0.3);
+  for (const p of plan.pits) blob(p.x, p.z, 1.8, 1.8, p.rot, C, 0.22);
+  if (plan.container) blob(plan.container.x, plan.container.z, 1.5, 3.3, plan.container.rot, C, 0.35);
+  if (plan.tower) blob(plan.tower.x, plan.tower.z, 0.8, 0.8, 0, C, 0.3);
+  for (const r of plan.rocks) blob(r.x, r.z, r.size * 0.62, r.size * 0.55, r.rot, C, 0.55);
 }
 
 /** troços consecutivos da pista com o mesmo piso */
