@@ -13,6 +13,7 @@
     "sim-test": "tsx scripts/sim-test.ts",
     "bot-lap": "tsx scripts/bot-lap.ts",
     "slalom-test": "tsx scripts/slalom-test.ts",
+    "brake-test": "tsx scripts/brake-test.ts",
     "collision-test": "tsx scripts/collision-test.ts"
   },
   "repository": {

@@ -44,6 +44,7 @@ npm run sim-test     # testes de física sem gráficos
 npm run bot-lap      # piloto automático (trajetória ideal + perfil de velocidade com travagens)
 npm run collision-test # colisões com as barreiras (impactos, raspões, fuzz)
 npm run slalom-test  # trocas rápidas de direção (estabilidade)
+npm run brake-test   # travagem, trail braking e ESC
 ```
 
 ### Estrutura
