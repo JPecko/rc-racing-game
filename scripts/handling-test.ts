@@ -188,9 +188,11 @@ if (isMain) {
   if (r.coastBeta > 30) fails.push(`a levantar o pé em curva o carro atravessa-se (β ${r.coastBeta.toFixed(0)}° > 30°)`);
   if (r.decel < 8) fails.push(`travagem fraca (${r.decel.toFixed(1)} m/s² < 8)`);
   if (r.spins > 0) fails.push(`${r.spins} piões no slalom`);
-  // ao largar a direção o carro tem de endireitar logo (pedido do dono do jogo)
+  // ao largar a direção o carro tem de endireitar logo (pedido do dono do jogo); o
+  // limite tem folga porque a direção só conta como largada ao fim de ~70 ms, para os
+  // toques curtos ao teclado não tirarem brecagem a meio da curva
   const worstRelease = Math.max(...r.release);
-  if (worstRelease > 10) fails.push(`ao largar a direção o carro continua a rodar ${worstRelease.toFixed(0)}° (máx. 10°)`);
+  if (worstRelease > 13) fails.push(`ao largar a direção o carro continua a rodar ${worstRelease.toFixed(0)}° (máx. 13°)`);
   if (fails.length) {
     fails.forEach((f) => console.log(`  ✗ ${f}`));
     process.exit(1);

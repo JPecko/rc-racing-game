@@ -57,6 +57,12 @@ export interface CarParams {
   steerReturnRate: number;
   /** rad/s, servo a voltar ao centro (as rodas endireitam mais depressa do que viram) */
   steerReturnServo: number;
+  /**
+   * s: a direção só conta como "largada" (retorno rápido + gyro) depois de a tecla
+   * estar solta este tempo — os toques curtos de quem dosa a curva ao teclado não
+   * tiram brecagem.
+   */
+  steerReleaseDelay: number;
   motorForce: number; // N, força máxima nas rodas a 0 km/h
   topSpeed: number; // m/s, onde a força do motor chega a 0
   brakeForce: number; // N
@@ -145,10 +151,11 @@ export const BUGGY_1_10: CarParams = {
   steerRate: 6.0,
   steerSpeedFalloff: 14,
   steerLimitMargin: 1.8,
-  steerInputRate: 10,
+  steerInputRate: 20,
   steerInputFalloff: 14,
   steerReturnRate: 25,
   steerReturnServo: 10,
+  steerReleaseDelay: 0.07,
   motorForce: 26,
   topSpeed: 20,
   brakeForce: 20,
@@ -173,7 +180,7 @@ export const BUGGY_1_10: CarParams = {
   frontStiffness: 1,
   rearStiffness: 1.3, // pneus traseiros mais largos: respondem mais depressa e seguram a traseira
   gyroGain: 0,
-  yawGyroGain: 0.15,
+  yawGyroGain: 0.3,
   stabilityGain: 0, // desligado: lutava contra o piloto ao travar e virar
   dragCoef: 0.012,
   throttleRate: 6,
@@ -206,6 +213,8 @@ export class Car {
   steer = 0; // ângulo atual das rodas (rad)
   /** comando de direção do rádio, -1..1, depois da "velocidade de direção" */
   steerCmd = 0;
+  /** s com a tecla de direção solta */
+  private handsOff = 0;
   throttle = 0; // acelerador filtrado
   brake = 0;
   /** acelerações no referencial do carro, filtradas (suspensão) */
@@ -266,6 +275,7 @@ export class Car {
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = 0;
     this.steer = this.steerCmd = this.throttle = this.brake = 0;
+    this.handsOff = 0;
     this.accLong = this.accLat = this.ayRaw = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
@@ -284,8 +294,12 @@ export class Car {
     const steerMax = this.steerLimit(u, surface);
     // comando do rádio com "velocidade de direção" (mais lenta a alta velocidade)
     // a voltar ao centro (a largar, ou a meio de inverter) usa a rampa de retorno
+    this.handsOff = Math.abs(input.steer) < 0.05 ? this.handsOff + dt : 0;
+    // 0 → 1 a partir do momento em que a tecla conta como largada
+    const released = clamp((this.handsOff - p.steerReleaseDelay) / 0.05, 0, 1);
     const returning = Math.abs(input.steer) < Math.abs(this.steerCmd) || input.steer * this.steerCmd < 0;
-    const inRate = (returning ? p.steerReturnRate : p.steerInputRate) / (1 + Math.abs(u) / p.steerInputFalloff);
+    const baseRate = returning ? p.steerInputRate + (p.steerReturnRate - p.steerInputRate) * released : p.steerInputRate;
+    const inRate = baseRate / (1 + Math.abs(u) / p.steerInputFalloff);
     this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
     // deriva do carro (β): ângulo entre a frente e a direção do movimento
     const beta = Math.abs(u) > 1 ? Math.atan2(v, Math.abs(u)) : 0;
@@ -296,7 +310,7 @@ export class Car {
     const betaRate = stabFade > 0 ? (this.ayRaw / u - r) * stabFade : 0;
     // gyro de guinada: ganho total com o stick ao centro, nenhum com o stick a fundo
     // (conta a posição pedida pelo piloto, não a rampa: ao virar não atrasa a entrada)
-    const hands = 1 - Math.abs(input.steer);
+    const hands = released;
     const yawGyro = u > 2 ? -p.yawGyroGain * r * hands * hands * Math.min(1, (u - 2) / 4) : 0;
     const steerTarget = clamp(
       this.steerCmd * steerMax + p.gyroGain * beta + p.stabilityGain * betaRate + yawGyro,
@@ -306,7 +320,7 @@ export class Car {
     const ds = steerTarget - this.steer;
     // servo: mais rápido quando as rodas vão para o centro
     const toCentre = ds * this.steer < 0;
-    const maxDs = (toCentre ? p.steerReturnServo : p.steerRate) * dt;
+    const maxDs = (toCentre ? p.steerRate + (p.steerReturnServo - p.steerRate) * released : p.steerRate) * dt;
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
     // o travão sobe com a rampa e solta-se depressa
