@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUGGY_1_10, Car, type CarInput } from '../physics/car';
 import { collideWithBarriers } from '../physics/collision';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
+import { WheelSurfaceSampler } from '../track/surfaceSampler';
 import { buildTrackScene } from '../render/trackMesh';
 import { CarMesh } from '../render/carMesh';
 import { Dust } from '../render/dust';
@@ -22,6 +23,8 @@ export class Game {
   private readonly scene = new THREE.Scene();
   private readonly sun: THREE.DirectionalLight;
   private readonly track: Track;
+  /** piso debaixo de cada roda (pistas mistas, corretores) */
+  private readonly surfaces: WheelSurfaceSampler;
   private readonly car = new Car(BUGGY_1_10);
   private readonly carMesh: CarMesh;
   private ghostMesh: CarMesh | null = null;
@@ -49,6 +52,7 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, trackDef: TrackDef, settings: PlayerSettings) {
     this.settings = settings;
     this.track = new Track(trackDef);
+    this.surfaces = new WheelSurfaceSampler(this.track);
     this.timer = new LapTimer(this.track);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -197,7 +201,7 @@ export class Game {
 
   private physicsStep(): void {
     const car = this.car;
-    const surface = this.track.surfaceAt(this.carIndex);
+    const surface = this.surfaces.update(car, this.carIndex);
     car.step(PHYSICS_DT, this.input, surface);
     collideWithBarriers(car, this.track, this.carIndex);
 
@@ -241,7 +245,7 @@ export class Game {
 
   private emitDust(dt: number): void {
     const car = this.car;
-    const surface = this.track.surfaceAt(this.carIndex);
+    const surface = this.surfaces.blended;
     if (surface.dust <= 0) return;
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
@@ -286,7 +290,7 @@ export class Game {
     this.hud.setCurrent(this.timer.lapTime, this.timer.running, this.timer.valid);
     this.hud.setLap(this.timer.running ? this.timer.lap + 1 : 0);
     this.hud.setSpeed(car.speed);
-    this.hud.setSurface(this.track.surfaceAt(this.carIndex).name);
+    this.hud.setSurface(this.surfaces.dominant().name);
     this.hud.setSectors(this.timer.sectorTimes, this.best?.sectors ?? null);
     let delta: number | null = null;
     if (this.deltaRef && this.timer.running && this.timer.valid) {

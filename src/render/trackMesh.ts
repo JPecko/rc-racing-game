@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Track, TrackQuery } from '../track/track';
 import { noiseTexture } from './textures';
+import { buildTrackFeatures } from './trackFeatures';
 
 const BARRIER_R = 0.07;
 
@@ -9,6 +10,7 @@ export function buildTrackScene(track: Track): THREE.Group {
   const g = new THREE.Group();
   g.add(buildGround());
   g.add(buildSurface(track));
+  g.add(buildTrackFeatures(track));
   g.add(buildBarrier(track, 1));
   g.add(buildBarrier(track, -1));
   g.add(buildStartLine(track));
