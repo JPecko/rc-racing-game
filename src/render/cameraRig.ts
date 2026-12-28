@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Car } from '../physics/car';
-import type { Track } from '../track/track';
+import { TUNNEL_LENGTH, type Track, type TrackQuery } from '../track/track';
 
 export type CameraMode = 'chase' | 'stand' | 'top';
 export const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -12,7 +12,8 @@ const ORDER: CameraMode[] = ['chase', 'stand', 'top'];
 
 /**
  * Câmaras:
- *  - chase: atrás e acima do carro, suavizada
+ *  - chase: atrás e acima do carro, suavizada; num túnel desce e aproxima-se
+ *           do carro (não atravessa o teto nem as paredes)
  *  - stand: fixa no palanque dos pilotos, como num RC real (só roda e faz zoom)
  *  - top:   vista de cima, norte fixo, segue o carro
  */
@@ -27,6 +28,9 @@ export class CameraRig {
   private snap = true;
   private camYaw = 0;
   private chaseSpeed = 0;
+  /** 0..1: quanto a câmara de perseguição está em "modo túnel" (baixa e perto do carro) */
+  private tunnel = 0;
+  private readonly cq: TrackQuery = { index: 0, lateral: 0, distance: 0 };
 
   constructor(track: Track, aspect: number) {
     this.track = track;
@@ -43,7 +47,11 @@ export class CameraRig {
     this.snap = true;
   }
 
-  update(dt: number, car: Car): void {
+  /**
+   * `groundY`: altura do chão debaixo do carro (ponte e rampas; 0 numa pista
+   * plana); `index`: índice do carro na pista (para saber se vai no túnel).
+   */
+  update(dt: number, car: Car, groundY = 0, index = -1): void {
     const cam = this.camera;
     const k = this.snap ? 1 : 1 - Math.exp(-dt * 6);
 
@@ -65,14 +73,18 @@ export class CameraRig {
       const dx = Math.cos(this.camYaw);
       const dz = -Math.sin(this.camYaw);
       this.chaseSpeed += (sp - this.chaseSpeed) * (this.snap ? 1 : 1 - Math.exp(-dt * 2));
-      const dist = 2.6 + this.chaseSpeed * 0.04;
-      this.pos.set(car.x - dx * dist, 1.55 + this.chaseSpeed * 0.02, car.z - dz * dist);
-      this.look.set(car.x + dx * 1.2, 0.1, car.z + dz * 1.2);
+      // túnel: desce para debaixo do teto e chega-se ao carro (sem saltos: segue a posição)
+      const c = this.tunnelFactor(dt, car, index);
+      const dist = lerp(2.6 + this.chaseSpeed * 0.04, 1.2, c);
+      const ahead = lerp(1.2, 2.5, c);
+      this.pos.set(car.x - dx * dist, groundY + lerp(1.55 + this.chaseSpeed * 0.02, 0.33, c), car.z - dz * dist);
+      if (c > 0) this.keepInsideTunnel(index, c);
+      this.look.set(car.x + dx * ahead, groundY + lerp(0.1, 0.13, c), car.z + dz * ahead);
       cam.fov = 58;
     } else if (this.mode === 'stand') {
       const [sx, sz] = this.track.def.driverStand ?? [0, -10];
       this.pos.set(sx, 3.65, sz);
-      this.tmp.set(car.x, 0.05, car.z);
+      this.tmp.set(car.x, groundY + 0.05, car.z);
       this.look.lerp(this.tmp, 1 - Math.exp(-dt * 12) || 1);
       if (this.snap) this.look.copy(this.tmp);
       // zoom em função da distância, como quem segue o carro com os olhos
@@ -90,6 +102,57 @@ export class CameraRig {
     cam.lookAt(this.look);
     cam.updateProjectionMatrix();
   }
+
+  /**
+   * Quanto a câmara de perseguição tem de estar em modo túnel (0..1): pela
+   * distância do carro ao túnel ao longo do troço de baixo (começa antes da
+   * entrada, mais cedo a alta velocidade) e pela da própria câmara, que vem
+   * atrás e ainda está lá dentro quando o carro sai. Baixa logo; volta a subir
+   * devagar.
+   */
+  private tunnelFactor(dt: number, car: Car, index: number): number {
+    const tr = this.track;
+    let target = 0;
+    if (index >= 0) {
+      const half = TUNNEL_LENGTH / 2;
+      const lead = 2.5 + car.speed * 0.25;
+      for (const x of tr.crossings) {
+        const s = Math.abs(tr.signedAlong(index, x.lower));
+        if (s > half + lead + 30) continue;
+        target = Math.max(target, 1 - smoothstep(half, half + lead, s));
+        // a câmara (posição do frame anterior), procurada a partir do carro; num corte
+        // (reposição, troca de câmara) a posição anterior não conta
+        if (this.snap) continue;
+        tr.query(this.pos.x, this.pos.z, index, this.cq);
+        const sc = Math.abs(tr.signedAlong(this.cq.index, x.lower));
+        target = Math.max(target, 1 - smoothstep(half + 0.3, half + 1.5, sc));
+      }
+    }
+    if (this.snap || target >= this.tunnel) this.tunnel = target;
+    else this.tunnel = Math.max(target, this.tunnel - dt * 1.2);
+    return this.tunnel;
+  }
+
+  /** no túnel, a câmara não sai para lá das paredes (fica dentro da largura do troço de baixo) */
+  private keepInsideTunnel(index: number, c: number): void {
+    const tr = this.track;
+    tr.query(this.pos.x, this.pos.z, index, this.cq);
+    const lim = tr.halfWidth - 0.15;
+    const lat = this.cq.lateral;
+    if (Math.abs(lat) <= lim) return;
+    const d = (Math.abs(lat) - lim) * Math.sign(lat) * c;
+    this.pos.x -= tr.leftX(this.cq.index) * d;
+    this.pos.z -= tr.leftZ(this.cq.index) * d;
+  }
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 }
 
 function wrapAngle(a: number): number {

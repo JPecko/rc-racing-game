@@ -1,4 +1,4 @@
-import type { Track, TrackQuery } from '../track/track';
+import { TUNNEL_LENGTH, type Track, type TrackQuery } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -169,6 +169,9 @@ export function planEnvironment(track: Track): EnvPlan {
     keepOut: [],
   };
 
+  // --- ponte e túnel: nada de cenário por baixo ou encostado; sombra pintada no chão
+  planCrossings(track, plan);
+
   // --- palanque dos pilotos, virado para o centro da pista
   const sd = track.def.driverStand;
   const sx = sd ? sd[0] : cx;
@@ -253,7 +256,7 @@ export function planEnvironment(track: Track): EnvPlan {
     const off = hw + 0.7 + rnd() * 0.6;
     const x = track.px[i] + track.leftX(i) * off * side;
     const z = track.pz[i] + track.leftZ(i) * off * side;
-    if (edgeDist(x, z) < 0.5) continue;
+    if (edgeDist(x, z) < 0.5 || plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + 0.4)) continue;
     plan.tires.push({ x, z, h: 1 + Math.floor(rnd() * 3), rot: rnd() * Math.PI });
   }
 
@@ -306,6 +309,35 @@ export function planEnvironment(track: Track): EnvPlan {
 
   planRocks(track, plan, edgeDist, mulberry32(11));
   return plan;
+}
+
+/**
+ * Cruzamentos em dois níveis: zonas sem cenário ao longo do troço elevado
+ * (rampas, pilares) e do túnel, e a sombra do tabuleiro e do túnel pintada no
+ * chão (as sombras em tempo real só existem perto do carro).
+ */
+function planCrossings(track: Track, plan: EnvPlan): void {
+  const n = track.count;
+  const spacing = track.length / n;
+  const hw = track.halfWidth;
+  for (const c of track.crossings) {
+    const step = Math.max(1, Math.round(1 / spacing));
+    for (let i = c.deckFrom; i !== c.deckTo; i = (i + step) % n) {
+      if (track.along(i, c.deckTo) < spacing * step) break;
+      plan.keepOut.push({ x: track.px[i], z: track.pz[i], r: hw + 0.9 });
+      const h = track.py[i];
+      if (h < 0.05) continue;
+      const [bx, bz] = shadowOffset(h);
+      plan.blobs.push({ x: track.px[i] + bx, z: track.pz[i] + bz, rx: 0.9, rz: hw + 0.3, rot: track.headingAt(i), alpha: 0.32 * Math.min(1, h / 0.4) });
+    }
+    const half = Math.round(TUNNEL_LENGTH / 2 / spacing);
+    for (let k = -half; k <= half; k += step) {
+      const i = (c.lower + k + n) % n;
+      plan.keepOut.push({ x: track.px[i], z: track.pz[i], r: hw + 1.2 });
+      const [bx, bz] = shadowOffset(c.upperY);
+      plan.blobs.push({ x: track.px[i] + bx, z: track.pz[i] + bz, rx: 0.9, rz: hw + 0.6, rot: track.headingAt(i), alpha: 0.4 });
+    }
+  }
 }
 
 function treeSpot(x: number, z: number, s: number, pine: boolean, rnd: () => number): TreeSpot {

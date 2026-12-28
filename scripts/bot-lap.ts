@@ -7,6 +7,7 @@
  *   npm run bot-lap -- --lat=8 --brake=9  # aceleração lateral / travagem (m/s²)
  *   npm run bot-lap -- --no-brake         # nunca trava: só levanta o pé, mais cedo
  *   npm run bot-lap -- --track=<id>       # outra pista (ids em src/track/tracks.ts)
+ *   npm run bot-lap -- --grip             # perfil de velocidade conforme o grip de cada piso
  *
  * A velocidade alvo vem de um perfil (passagens para trás e para a frente
  * sobre a curvatura, com limites de aceleração e travagem), por isso o bot
@@ -14,6 +15,8 @@
  */
 import { BUGGY_1_10, Car, type CarInput } from '../src/physics/car';
 import { collideWithBarriers } from '../src/physics/collision';
+import { applySlope } from '../src/physics/slope';
+import { SURFACES } from '../src/physics/surfaces';
 import { Track, type TrackQuery } from '../src/track/track';
 import { trackFromArgs } from '../src/track/tracks';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
@@ -32,6 +35,7 @@ const noBrake = args.has('no-brake');
 const brakeDecel = noBrake ? 0.8 : Number(args.get('brake') ?? 8);
 const useCenter = args.get('line') === 'center';
 const quiet = args.has('quiet');
+const gripAware = args.has('grip');
 
 const dt = 1 / 360;
 const p = BUGGY_1_10;
@@ -44,7 +48,9 @@ const n = track.count;
 const spacing = track.length / n;
 
 const line = useCenter ? lineFromOffset(track, new Float64Array(n)) : computeRacingLine(track, 0.4);
-const profile = speedProfile(line, {
+// --grip: menos grip (relva, terra solta) conta como curva mais apertada (referência: terra batida)
+const profileLine = gripAware ? { ...line, curvature: line.curvature.map((k, i) => k / Math.min(1.2, track.surfaceAt(i).grip / SURFACES.clay.grip)) } : line;
+const profile = speedProfile(profileLine, {
   latAccel,
   brakeDecel,
   // motor (força decrescente com a velocidade) menos arrasto, limitado pelo grip
@@ -85,7 +91,7 @@ const kerbTime = { t: 0 };
 const results: { time: number; brake: number; lift: number; vmax: number; vmin: number; kerb: number }[] = [];
 
 let laps = 0;
-for (let t = 0; t < 160 && laps < 4; t += dt) {
+for (let t = 0; t < 160 * Math.max(1, track.length / 191) && laps < 4; t += dt) {
   const u = car.forwardSpeed;
 
   // direção: "pure pursuit" sobre a trajetória
@@ -118,6 +124,8 @@ for (let t = 0; t < 160 && laps < 4; t += dt) {
 
   const surface = sampler.update(car, idx);
   car.step(dt, input, surface);
+  // rampas (pistas com ponte): nada numa pista plana
+  applySlope(car, track, idx, dt);
   const h = collideWithBarriers(car, track, idx);
   if (h > 0.2) {
     hits++;

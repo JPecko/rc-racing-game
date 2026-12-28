@@ -49,6 +49,8 @@ function markStyle(s: Surface): MarkStyle {
 
 interface WheelTrail {
   x: number;
+  /** altura do chão na ponta da marca (pistas com rampas) */
+  y: number;
   z: number;
   lx: number;
   lz: number;
@@ -74,7 +76,7 @@ export class SkidMarks {
   private total = 0;
   private dirtyFrom = -1;
   private dirtyTo = -1;
-  private readonly trails: WheelTrail[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, alpha: 0, active: false }));
+  private readonly trails: WheelTrail[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, alpha: 0, active: false }));
 
   constructor() {
     const idx = new Uint32Array(MAX_SEGMENTS * 6);
@@ -118,8 +120,9 @@ export class SkidMarks {
    * `surfaces`: piso debaixo de cada roda (FL, FR, RL, RR), ou um só para as quatro.
    * Cada piso marca à sua maneira: sulcos escuros na terra, borracha preta no
    * asfalto, fibra calcada (pouco visível) na alcatifa e relva arrancada na relva.
+   * `groundY`: altura do chão debaixo do carro (0 numa pista plana; ponte e rampas).
    */
-  update(car: Car, surfaces: Surface | readonly Surface[]): void {
+  update(car: Car, surfaces: Surface | readonly Surface[], groundY = 0): void {
     const p = car.params;
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
@@ -139,11 +142,13 @@ export class SkidMarks {
       if (d > 0.6 || alpha < 0.03) {
         // salto (carro reposto) ou roda sem deslizar: termina a tira
         this.startTrail(t, x, z, fx, fz, alpha);
+        t.y = groundY;
         t.active = alpha >= 0.03;
         continue;
       }
       if (!t.active) {
         this.startTrail(t, x, z, fx, fz, alpha);
+        t.y = groundY;
         t.active = true;
         continue;
       }
@@ -158,8 +163,9 @@ export class SkidMarks {
       const nlz = z - dx * hw;
       const nrx = x - dz * hw;
       const nrz = z + dx * hw;
-      this.pushQuad(t.lx, t.lz, t.rx, t.rz, nrx, nrz, nlx, nlz, t.alpha, alpha, style.color);
+      this.pushQuad(t.lx, t.lz, t.rx, t.rz, nrx, nrz, nlx, nlz, t.alpha, alpha, style.color, t.y, groundY);
       t.x = x;
+      t.y = groundY;
       t.z = z;
       t.lx = nlx;
       t.lz = nlz;
@@ -181,10 +187,12 @@ export class SkidMarks {
     t.alpha = alpha * 0.3; // começa a esbater, sem corte seco
   }
 
-  private pushQuad(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number, a0: number, a1: number, tint: THREE.Color): void {
+  private pushQuad(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number, a0: number, a1: number, tint: THREE.Color, y0: number, y1: number): void {
     const q = this.next;
     const v = q * 12;
-    this.pos.set([ax, Y, az, bx, Y, bz, cx, Y, cz, dx, Y, dz], v);
+    y0 += Y;
+    y1 += Y;
+    this.pos.set([ax, y0, az, bx, y0, bz, cx, y1, cz, dx, y1, dz], v);
     const c = q * 16;
     const { r, g, b } = tint;
     this.col.set([r, g, b, a0, r, g, b, a0, r, g, b, a1, r, g, b, a1], c);

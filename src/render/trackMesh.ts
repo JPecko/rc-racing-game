@@ -7,6 +7,7 @@ import { planEnvironment } from './layout';
 import { patchTrackSurfaceMaterial } from './surfaceShader';
 import { bannerTexture, canvasTexture, clamp255, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildTrackFeatures } from './trackFeatures';
+import { buildCrossings } from './bridge';
 
 const BARRIER_R = 0.07;
 
@@ -20,6 +21,8 @@ export function buildTrackScene(track: Track): THREE.Group {
   g.add(buildBarrier(track, 1));
   g.add(buildBarrier(track, -1));
   g.add(buildStartLine(track));
+  // ponte, rampas e túnel (só pistas com cruzamento em dois níveis)
+  if (track.crossings.length) g.add(buildCrossings(track, BARRIER_R));
   g.add(buildEnvironment(track, plan));
   return g;
 }
@@ -374,7 +377,7 @@ function buildSurface(track: Track): THREE.Mesh {
       const sign = side === 0 ? 1 : -1;
       const v = (k * 2 + side) * 3;
       pos[v] = track.px[i] + lx * hw * sign;
-      pos[v + 1] = 0.002;
+      pos[v + 1] = track.py[i] + 0.002;
       pos[v + 2] = track.pz[i] + lz * hw * sign;
       nrm[v + 1] = 1;
       const t = (k * 2 + side) * 2;
@@ -410,7 +413,7 @@ function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   const off = track.halfWidth + BARRIER_R;
   for (let i = 0; i < track.count; i += 3) {
     pts.push(
-      new THREE.Vector3(track.px[i] + track.leftX(i) * off * sign, BARRIER_R, track.pz[i] + track.leftZ(i) * off * sign),
+      new THREE.Vector3(track.px[i] + track.leftX(i) * off * sign, track.py[i] + BARRIER_R, track.pz[i] + track.leftZ(i) * off * sign),
     );
   }
   const curve = new THREE.CatmullRomCurve3(pts, true);
@@ -455,7 +458,8 @@ function buildStartLine(track: Track): THREE.Group {
   );
   line.rotation.x = -Math.PI / 2;
   line.rotation.z = track.headingAt(0) + Math.PI / 2;
-  line.position.set(track.px[0], 0.004, track.pz[0]);
+  const y0 = track.py[0];
+  line.position.set(track.px[0], y0 + 0.004, track.pz[0]);
   line.receiveShadow = true;
   g.add(line);
 
@@ -466,12 +470,12 @@ function buildStartLine(track: Track): THREE.Group {
   const off = track.halfWidth + 0.35;
   for (const s of [1, -1]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.7, 0.1), postMat);
-    post.position.set(track.px[0] + lx * off * s, 0.85, track.pz[0] + lz * off * s);
+    post.position.set(track.px[0] + lx * off * s, y0 + 0.85, track.pz[0] + lz * off * s);
     post.rotation.y = track.headingAt(0);
     post.castShadow = true;
     g.add(post);
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.4), postMat);
-    foot.position.set(post.position.x, 0.02, post.position.z);
+    foot.position.set(post.position.x, y0 + 0.02, post.position.z);
     foot.rotation.y = track.headingAt(0);
     foot.castShadow = foot.receiveShadow = true;
     g.add(foot);
@@ -480,7 +484,7 @@ function buildStartLine(track: Track): THREE.Group {
     new THREE.BoxGeometry(off * 2 + 0.1, 0.32, 0.04),
     new THREE.MeshStandardMaterial({ map: bannerTexture('META · ' + track.def.name.toUpperCase(), '#c8302a'), roughness: 0.7 }),
   );
-  banner.position.set(track.px[0], 1.55, track.pz[0]);
+  banner.position.set(track.px[0], y0 + 1.55, track.pz[0]);
   banner.rotation.y = track.headingAt(0) + Math.PI / 2;
   banner.castShadow = true;
   g.add(banner);

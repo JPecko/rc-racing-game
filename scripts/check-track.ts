@@ -1,12 +1,15 @@
 /**
  * Valida a geometria de uma pista: secções demasiado próximas (barreiras a
  * sobrepor-se) e curvas mais apertadas do que meia largura (a borda interior
- * dobraria sobre si mesma). Desenha também um mapa ASCII.
+ * dobraria sobre si mesma). Numa pista com desníveis, dois troços podem
+ * sobrepor-se no plano só num cruzamento em dois níveis (ponte/túnel), com
+ * pelo menos CROSSING_CLEARANCE de diferença de altura; valida também os
+ * declives das rampas. Desenha também um mapa ASCII (^ ponte, = túnel).
  *
  *   npm run check-track                 # todas as pistas
  *   npm run check-track -- --track=<id> # só uma
  */
-import { Track } from '../src/track/track';
+import { CROSSING_CLEARANCE, Track } from '../src/track/track';
 import { TRACKS, trackById } from '../src/track/tracks';
 import type { TrackDef } from '../src/track/track';
 
@@ -52,6 +55,8 @@ function checkTrack(def: TrackDef): boolean {
     for (let j = i + 1; j < n; j += 2) {
       const along = Math.min(Math.abs(track.dist[i] - track.dist[j]), track.length - Math.abs(track.dist[i] - track.dist[j]));
       if (along < 15) continue;
+      // cruzamento em dois níveis: um troço passa por cima do outro
+      if (Math.abs(track.py[i] - track.py[j]) >= CROSSING_CLEARANCE) continue;
       const d = Math.hypot(track.px[i] - track.px[j], track.pz[i] - track.pz[j]);
       if (d < worst) {
         worst = d;
@@ -65,6 +70,58 @@ function checkTrack(def: TrackDef): boolean {
   if (worst < clearance) {
     console.log(`  ✗ abaixo de ${clearance.toFixed(1)} m`);
     ok = false;
+  }
+
+  // desníveis: declive máximo, continuidade e cruzamentos
+  if (track.hasElevation) {
+    let maxGrade = 0;
+    let maxGradeAt = 0;
+    let maxStep = 0;
+    let maxBend = 0;
+    let top = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      top = Math.max(top, track.py[i]);
+      if (Math.abs(track.grade[i]) > maxGrade) {
+        maxGrade = Math.abs(track.grade[i]);
+        maxGradeAt = i;
+      }
+      maxStep = Math.max(maxStep, Math.abs(track.py[j] - track.py[i]));
+      maxBend = Math.max(maxBend, Math.abs(track.grade[j] - track.grade[i]));
+    }
+    console.log(
+      `Desníveis: altura máx ${top.toFixed(2)} m, declive máx ${(maxGrade * 100).toFixed(1)}% em ${track.dist[maxGradeAt].toFixed(1)} m` +
+        ` (maior salto entre amostras ${(maxStep * 1000).toFixed(1)} mm, de declive ${(maxBend * 100).toFixed(2)}%)`,
+    );
+    if (maxGrade > 0.15) {
+      console.log('  ✗ rampa demasiado inclinada (> 15%)');
+      ok = false;
+    }
+    // sem quinas: o declive muda pouco de amostra para amostra
+    if (maxBend > 0.01) {
+      console.log('  ✗ quina no perfil de altura');
+      ok = false;
+    }
+    for (const c of track.crossings) {
+      const ang = Math.acos(Math.min(1, Math.abs(track.tx[c.upper] * track.tx[c.lower] + track.tz[c.upper] * track.tz[c.lower])));
+      console.log(
+        `Cruzamento: ponte em ${track.dist[c.upper].toFixed(1)} m (${c.upperY.toFixed(2)} m), túnel em ${track.dist[c.lower].toFixed(1)} m (${c.lowerY.toFixed(2)} m),` +
+          ` ângulo ${((ang * 180) / Math.PI).toFixed(0)}°, rampas ${track.dist[c.deckFrom].toFixed(1)}–${track.dist[c.deckTo].toFixed(1)} m`,
+      );
+      if (c.upperY - c.lowerY < CROSSING_CLEARANCE) {
+        console.log(`  ✗ altura livre abaixo de ${CROSSING_CLEARANCE} m`);
+        ok = false;
+      }
+      // o túnel tem de ser plano (o teto e as paredes são retos)
+      for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) {
+        if (Math.abs(track.py[i] - c.lowerY) > 0.005) {
+          console.log(`  ✗ piso do túnel não é plano em ${track.dist[i].toFixed(1)} m`);
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (track.crossings.length === 0) console.log('Cruzamentos: nenhum');
   }
 
   // lista de curvas (troços com raio < 12 m)
@@ -134,7 +191,10 @@ function checkTrack(def: TrackDef): boolean {
   for (let i = 0; i < n; i++) {
     const c = Math.floor((track.px[i] - minX + 2) * scale);
     const r = Math.floor((track.pz[i] - minZ + 2) * scale * 0.5);
-    if (grid[r] && c >= 0 && c < cols) grid[r][c] = i < 10 ? 'S' : track.kerbSideAt(i) !== 0 ? 'k' : '#';
+    const inTunnel = track.crossings.some((x) => (x.tunnelFrom <= x.tunnelTo ? i >= x.tunnelFrom && i < x.tunnelTo : i >= x.tunnelFrom || i < x.tunnelTo));
+    const mark = i < 10 ? 'S' : track.py[i] > 0.3 ? '^' : inTunnel ? '=' : track.kerbSideAt(i) !== 0 ? 'k' : '#';
+    // a ponte fica por cima do túnel no mapa
+    if (grid[r] && c >= 0 && c < cols && !(grid[r][c] === '^' && mark === '=')) grid[r][c] = mark;
   }
   const cell = (x: number, z: number): [number, number] => [Math.floor((z - minZ + 2) * scale * 0.5), Math.floor((x - minX + 2) * scale)];
   corners.forEach((c, k) => {

@@ -29,6 +29,22 @@ export interface TrackDef {
   kerbs?: 'auto' | { from: number; to: number; side: 1 | -1 }[];
   /** onde fica o palanque dos pilotos (para a câmara "palanque") */
   driverStand?: [number, number];
+  /**
+   * Perfil de altura ao longo da volta (pistas com ponte e túnel). Pontos-chave
+   * em fração da volta (por ordem crescente de `at`), com a altura do piso em
+   * metros; entre dois pontos a altura segue meia onda de cosseno (declive
+   * nulo em cada ponto-chave, portanto sem "quinas" no início e no fim das
+   * rampas). Depois do último ponto volta ao primeiro, dando a volta. Sem este
+   * campo a pista é plana (altura 0 em todo o lado), exatamente como antes.
+   */
+  elevation?: ElevationKey[];
+}
+
+export interface ElevationKey {
+  /** posição na volta (0..1, como as zonas) */
+  at: number;
+  /** altura do piso (m) */
+  height: number;
 }
 
 export interface TrackZone {
@@ -71,6 +87,39 @@ export interface TrackQuery {
 
 const SAMPLE_SPACING = 0.2;
 
+/**
+ * Diferença de altura mínima (m) para dois troços se poderem sobrepor no plano
+ * (cruzamento ponte/túnel): o piso de cima tem de passar por cima do carro e
+ * da câmara do troço de baixo, com a laje da ponte pelo meio.
+ */
+export const CROSSING_CLEARANCE = 0.55;
+/** distância entre eixos (m) abaixo da qual dois troços contam como sobrepostos (largura + 1,5 m, como no check-track) */
+const OVERLAP_MARGIN = 1.5;
+/** comprimento (m) do túnel do troço de baixo, centrado no cruzamento */
+export const TUNNEL_LENGTH = 9;
+
+/**
+ * Cruzamento em dois níveis (figura de 8): o troço de cima passa numa ponte
+ * por cima do troço de baixo, que vai num túnel curto. Índices de amostra.
+ */
+export interface Crossing {
+  /** amostras dos dois troços onde os eixos se cruzam */
+  upper: number;
+  lower: number;
+  /** ponto do cruzamento (no plano) */
+  x: number;
+  z: number;
+  /** altura do piso de cima e do de baixo no cruzamento */
+  upperY: number;
+  lowerY: number;
+  /** troço coberto do piso de baixo (túnel), to exclusivo, pode dar a volta */
+  tunnelFrom: number;
+  tunnelTo: number;
+  /** troço elevado do piso de cima (rampas + tabuleiro, onde a altura > 0), to exclusivo */
+  deckFrom: number;
+  deckTo: number;
+}
+
 export class Track {
   readonly def: TrackDef;
   readonly halfWidth: number;
@@ -92,6 +141,15 @@ export class Track {
   private readonly kerbSide: Int8Array;
   /** zonas com faixa lateral, em índices de amostra (tratadas por ponto em surfaceAtPoint; o renderer desenha-as) */
   readonly lateralZones: LateralZone[] = [];
+  /** altura do piso no eixo, por amostra (tudo 0 numa pista plana) */
+  readonly py: Float64Array;
+  /** declive (dh/ds, no sentido normal da pista) por amostra */
+  readonly grade: Float64Array;
+  /** a pista tem desníveis (perfil de altura não nulo) */
+  readonly hasElevation: boolean;
+  /** cruzamentos em dois níveis (ponte por cima, túnel por baixo) */
+  readonly crossings: Crossing[] = [];
+  private readonly elevKeys: { s: number; h: number }[];
   private readonly sq: TrackQuery = { index: 0, lateral: 0, distance: 0 };
 
   constructor(def: TrackDef) {
@@ -177,6 +235,142 @@ export class Track {
     for (const k of this.kerbs) {
       for (let i = k.from; i !== k.to; i = (i + 1) % n) this.kerbSide[i] = k.side;
     }
+
+    // 6) altura e declive (perfil ao longo da volta) e cruzamentos em dois níveis
+    this.elevKeys = (def.elevation ?? []).map((k) => ({ s: k.at * total, h: k.height })).sort((a, b) => a.s - b.s);
+    this.hasElevation = this.elevKeys.some((k) => k.h !== 0);
+    this.py = new Float64Array(n);
+    this.grade = new Float64Array(n);
+    if (this.hasElevation) {
+      for (let i = 0; i < n; i++) {
+        this.py[i] = this.heightAtDistance(this.dist[i]);
+        this.grade[i] = this.gradeAtDistance(this.dist[i]);
+      }
+      this.findCrossings();
+    }
+  }
+
+  /**
+   * Altura do piso (m) à distância `d` ao longo da volta (no sentido normal;
+   * dá a volta). Contínua e com declive contínuo: serve para o carro, as
+   * rodas, os fantasmas e a câmara.
+   */
+  heightAtDistance(d: number): number {
+    const seg = this.elevSegment(d);
+    if (!seg) return 0;
+    const [h0, h1, t] = seg;
+    return h0 + (h1 - h0) * 0.5 * (1 - Math.cos(Math.PI * t));
+  }
+
+  /** declive (dh/ds) à distância `d` ao longo da volta, no sentido normal */
+  gradeAtDistance(d: number): number {
+    const seg = this.elevSegment(d);
+    if (!seg) return 0;
+    const [h0, h1, t, len] = seg;
+    return ((h1 - h0) * 0.5 * Math.PI * Math.sin(Math.PI * t)) / len;
+  }
+
+  /** altura do piso na amostra `index` */
+  heightAt(index: number): number {
+    return this.py[((index % this.count) + this.count) % this.count];
+  }
+
+  /** troço do perfil onde cai `d`: [altura inicial, final, fração 0..1, comprimento] */
+  private elevSegment(d: number): [number, number, number, number] | null {
+    const keys = this.elevKeys;
+    if (!this.hasElevation) return null;
+    const L = this.length;
+    const s = ((d % L) + L) % L;
+    const m = keys.length;
+    if (m === 1) return [keys[0].h, keys[0].h, 0, 1];
+    // último ponto-chave antes de s (o último da lista se s está antes do primeiro)
+    let k = m - 1;
+    for (let j = 0; j < m; j++) {
+      if (keys[j].s <= s) k = j;
+      else break;
+    }
+    const a = keys[k];
+    const b = keys[(k + 1) % m];
+    let len = b.s - a.s;
+    if (len <= 0) len += L;
+    let off = s - a.s;
+    if (off < 0) off += L;
+    return [a.h, b.h, Math.min(1, off / len), len];
+  }
+
+  /**
+   * Procura troços que se sobrepõem no plano a alturas diferentes (ponte e
+   * túnel). Os troços têm de estar longe ao longo da volta — com a janela de
+   * `query` (±12 m) o carro nunca salta de um para o outro.
+   */
+  private findCrossings(): void {
+    const n = this.count;
+    const L = this.length;
+    const near = this.def.width + OVERLAP_MARGIN;
+    // par mais próximo (no plano) de cada grupo de amostras sobrepostas
+    const found: { i: number; j: number; d: number }[] = [];
+    for (let i = 0; i < n; i += 2) {
+      for (let j = i + 1; j < n; j += 2) {
+        const ds = Math.abs(this.dist[i] - this.dist[j]);
+        if (Math.min(ds, L - ds) < 15) continue;
+        if (Math.abs(this.py[i] - this.py[j]) < CROSSING_CLEARANCE) continue;
+        const d = Math.hypot(this.px[i] - this.px[j], this.pz[i] - this.pz[j]);
+        if (d >= near) continue;
+        const g = found.find((f) => this.along(f.i, i) < 20 && this.along(f.j, j) < 20);
+        if (!g) found.push({ i, j, d });
+        else if (d < g.d) Object.assign(g, { i, j, d });
+      }
+    }
+    const step = L / n;
+    for (const f of found) {
+      // afinar com todas as amostras à volta do par
+      let bi = f.i, bj = f.j, bd = f.d;
+      for (let a = -4; a <= 4; a++) {
+        for (let b = -4; b <= 4; b++) {
+          const i = (f.i + a + n) % n;
+          const j = (f.j + b + n) % n;
+          const d = Math.hypot(this.px[i] - this.px[j], this.pz[i] - this.pz[j]);
+          if (d < bd) [bi, bj, bd] = [i, j, d];
+        }
+      }
+      const [upper, lower] = this.py[bi] > this.py[bj] ? [bi, bj] : [bj, bi];
+      const half = Math.round(TUNNEL_LENGTH / 2 / step);
+      // troço elevado: daqui para os dois lados enquanto a altura não for ~0
+      let a = upper;
+      while (this.py[(a - 1 + n) % n] > 0.002 && this.along(a, upper) < L / 4) a = (a - 1 + n) % n;
+      let b = upper;
+      while (this.py[b] > 0.002 && this.along(b, upper) < L / 4) b = (b + 1) % n;
+      this.crossings.push({
+        upper,
+        lower,
+        x: (this.px[upper] + this.px[lower]) / 2,
+        z: (this.pz[upper] + this.pz[lower]) / 2,
+        upperY: this.py[upper],
+        lowerY: this.py[lower],
+        tunnelFrom: (lower - half + n) % n,
+        tunnelTo: (lower + half + 1) % n,
+        deckFrom: a,
+        deckTo: b,
+      });
+    }
+  }
+
+  /** distância (m) ao longo da volta entre duas amostras, pelo caminho mais curto */
+  along(i: number, j: number): number {
+    const ds = Math.abs(this.dist[i] - this.dist[j]);
+    return Math.min(ds, this.length - ds);
+  }
+
+  /**
+   * Distância (m) com sinal da amostra `i` à amostra `j`, no sentido normal
+   * (positiva se `i` está depois de `j`), entre −L/2 e L/2.
+   */
+  signedAlong(i: number, j: number): number {
+    const L = this.length;
+    let d = this.dist[i] - this.dist[j];
+    if (d > L / 2) d -= L;
+    if (d < -L / 2) d += L;
+    return d;
   }
 
   /** piso da faixa central na amostra `index` (ignora corretores e zonas laterais) */
@@ -261,9 +455,16 @@ export class Track {
   /**
    * Ponto do eixo mais próximo de (x, z). Com `hint` >= 0 procura só numa
    * janela à volta dessa amostra (evita saltar para outra parte da pista
-   * quando duas secções passam perto uma da outra).
+   * quando duas secções passam perto uma da outra — e, num cruzamento em dois
+   * níveis, mantém o carro no seu nível: os dois troços estão longe ao longo
+   * da volta, fora da janela).
+   *
+   * Sem `hint` (< 0) a procura é em toda a pista, só no plano — serve para o
+   * cenário (que tem de evitar os dois níveis). Para pôr um carro na pista
+   * sem índice conhecido numa pista com desníveis, dá-se a altura `y` do
+   * carro: a diferença de altura também conta, e o carro fica no seu nível.
    */
-  query(x: number, z: number, hint: number, out: TrackQuery): TrackQuery {
+  query(x: number, z: number, hint: number, out: TrackQuery, y?: number): TrackQuery {
     const n = this.count;
     let best = -1;
     let bestD = Infinity;
@@ -280,10 +481,12 @@ export class Track {
         }
       }
     } else {
+      const wy = y != null && this.hasElevation ? 6 : 0;
       for (let i = 0; i < n; i++) {
         const dx = x - this.px[i];
         const dz = z - this.pz[i];
-        const d = dx * dx + dz * dz;
+        const dy = wy * ((y ?? 0) - this.py[i]);
+        const d = dx * dx + dz * dz + dy * dy;
         if (d < bestD) {
           bestD = d;
           best = i;
