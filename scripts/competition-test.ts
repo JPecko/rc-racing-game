@@ -123,6 +123,19 @@ check('modo todos: a última da Ana para o Bruno', ghostsForRun(all, gs, 1)[0]?.
 check('modo melhor: só o mais rápido', ghostsForRun(make(2, 'best'), gs, 1).map((x) => x.time).join() === '59');
 check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
 
+// ordem de saída
+{
+  const mk = (startOrder?: 'leaderFirst' | 'leaderLast' | 'fixed') => {
+    const x = createCompetition({ trackId: 't', trackName: 'P', players, laps: 1, heats: 2, ghosts: 'off', startOrder });
+    for (const t of [62, 60, null, 61]) recordRun(x, run(t)); // Ana, Bruno, Carla (DNF), Duarte
+    return x.order.map((id) => players[id].name).join(',');
+  };
+  check('ordem: líder primeiro', mk('leaderFirst') === 'Bruno,Duarte,Ana,Carla', mk('leaderFirst'));
+  check('ordem: líder em último', mk('leaderLast') === 'Carla,Ana,Duarte,Bruno', mk('leaderLast'));
+  check('ordem: sempre a mesma', mk('fixed') === 'Ana,Bruno,Carla,Duarte', mk('fixed'));
+  check('ordem: sem opção (gravada antes) = líder em último', mk() === 'Carla,Ana,Duarte,Bruno', mk());
+}
+
 // sentido por manga
 {
   const r = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 1, heats: 3, ghosts: 'all', reversed: [false, true, true, true] });

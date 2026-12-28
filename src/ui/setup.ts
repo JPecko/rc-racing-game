@@ -4,9 +4,11 @@ import {
   MAX_LAPS,
   MAX_PLAYERS,
   PLAYER_COLORS,
+  START_ORDER_LABELS,
   type Competition,
   type CompetitionConfig,
   type GhostMode,
+  type StartOrder,
 } from '../game/competition';
 import { esc, safeColor } from './html';
 
@@ -28,6 +30,8 @@ export interface SetupState {
   ghosts: GhostMode;
   /** sentido de cada manga (true = invertido); sempre MAX_HEATS entradas */
   reversed: boolean[];
+  /** ordem de saída a partir da 2.ª manga */
+  startOrder: StartOrder;
 }
 
 const KEY = 'rc.competition.setup';
@@ -48,6 +52,7 @@ export function defaultSetup(trackId: string): SetupState {
     heats: 3,
     ghosts: 'all',
     reversed: Array.from({ length: MAX_HEATS }, () => false),
+    startOrder: 'leaderFirst',
   };
 }
 
@@ -70,6 +75,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     heats: clamp(raw.heats, 1, MAX_HEATS, d.heats),
     ghosts: raw.ghosts && raw.ghosts in GHOST_MODE_LABELS ? raw.ghosts : d.ghosts,
     reversed: d.reversed.map((_, h) => raw.reversed?.[h] === true),
+    startOrder: raw.startOrder && raw.startOrder in START_ORDER_LABELS ? raw.startOrder : d.startOrder,
   };
 }
 
@@ -102,6 +108,7 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
       heats: c.config.heats,
       ghosts: c.config.ghosts,
       reversed: c.config.reversed ?? [],
+      startOrder: c.config.startOrder,
     },
     tracks,
   );
@@ -117,6 +124,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     heats: s.heats,
     ghosts: s.ghosts,
     reversed: s.reversed.slice(0, s.heats),
+    startOrder: s.startOrder,
   };
 }
 
@@ -154,6 +162,9 @@ export function renderSetup(
           .join('')}</select></label>
         <label>Voltas por manga ${stepper('laps', state.laps, 'Voltas por manga')}</label>
         <label>Mangas ${stepper('heats', state.heats, 'Mangas')}</label>
+        <label title="A partir da 2.ª manga, pela classificação geral (na 1.ª é a ordem dos pilotos). Correr no fim dá uma ligeira vantagem.">Ordem de saída <select name="startOrder">${(Object.keys(START_ORDER_LABELS) as StartOrder[])
+          .map((o) => `<option value="${o}">${esc(START_ORDER_LABELS[o])}</option>`)
+          .join('')}</select></label>
       </div>
       <div class="directions">
         <span>Sentido por manga</span>
@@ -178,6 +189,8 @@ export function renderSetup(
   trackSel.value = state.trackId;
   trackSel.disabled = tracks.length < 2;
   ghostSel.value = state.ghosts;
+  const orderSel = form.elements.namedItem('startOrder') as HTMLSelectElement;
+  orderSel.value = state.startOrder;
 
   const limits: Record<string, [number, number]> = { laps: [1, MAX_LAPS], heats: [1, MAX_HEATS], count: [1, MAX_PLAYERS] };
 
@@ -259,6 +272,7 @@ export function renderSetup(
   form.addEventListener('change', () => {
     state.trackId = trackSel.value;
     state.ghosts = ghostSel.value as GhostMode;
+    state.startOrder = orderSel.value as StartOrder;
   });
 
   // Enter num nome passa ao nome seguinte; no último vai para "Começar competição"

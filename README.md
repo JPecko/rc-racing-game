@@ -24,7 +24,8 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 - Modo **Competição** (vários pilotos à vez no mesmo teclado): escolhe-se a pista, 1–8 pilotos com nome e cor,
   voltas por manga (1–20), número de mangas (1–10) e o sentido de cada manga. Em cada manga cada piloto corre sozinho, com partida parada
   e contagem 3-2-1, e conta o tempo total das voltas. Pontos ao estilo RC (o 1.º recebe tantos pontos quantos os
-  pilotos, cada lugar abaixo menos um, desistência 0); na manga seguinte o líder sai em último.
+  pilotos, cada lugar abaixo menos um, desistência 0). Ordem de saída a partir da 2.ª manga pela
+  classificação geral: líder primeiro (por omissão), líder em último, ou sempre a mesma.
   Fantasmas dos adversários opcionais (todos, só o melhor tempo ou desligados). Resultados de cada manga,
   classificação geral e pódio final; a competição fica gravada no browser para continuar mais tarde
 - Câmaras: perseguição, palanque (como um piloto RC real) e vista de cima

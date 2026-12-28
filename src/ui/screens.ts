@@ -1,5 +1,6 @@
 import {
   GHOST_MODE_LABELS,
+  START_ORDER_LABELS,
   currentPlayer,
   heatClassification,
   heatComplete,
@@ -71,7 +72,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
           : 'Ainda não há tempo a bater nesta manga'
     }</p>
     <table class="tbl">
-      <thead><tr><th class="num">#</th><th>Ordem de saída</th><th class="t">Tempo</th><th class="num">Lugar</th></tr></thead>
+      <thead><tr><th class="num">#</th><th>Ordem de saída${heat > 0 ? ` <small class="muted">· ${esc(START_ORDER_LABELS[c.config.startOrder ?? 'leaderLast'].toLowerCase())}</small>` : ''}</th><th class="t">Tempo</th><th class="num">Lugar</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <p class="sub">Partida parada com contagem · conta o tempo total das ${lapsLabel(c.config.laps)} · ${ghosts}</p>

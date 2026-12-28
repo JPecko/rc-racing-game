@@ -26,6 +26,18 @@ export const GHOST_MODE_LABELS: Record<GhostMode, string> = {
   off: 'Desligados',
 };
 
+/**
+ * Ordem de saída a partir da 2.ª manga (na 1.ª é a ordem dos pilotos). Correr
+ * no fim dá uma ligeira vantagem (já se sabe o tempo a bater).
+ */
+export type StartOrder = 'leaderFirst' | 'leaderLast' | 'fixed';
+
+export const START_ORDER_LABELS: Record<StartOrder, string> = {
+  leaderFirst: 'Líder primeiro',
+  leaderLast: 'Líder em último',
+  fixed: 'Sempre a mesma',
+};
+
 /** cores por omissão dos pilotos (bem distintas entre si) */
 export const PLAYER_COLORS = ['#e8462a', '#2a7de8', '#3ddc84', '#f2c230', '#c77dff', '#ff8fb1', '#22d3ee', '#f5f5f5'];
 
@@ -47,6 +59,8 @@ export interface CompetitionConfig {
   ghosts: GhostMode;
   /** sentido de cada manga (true = invertido); em falta = normal */
   reversed?: boolean[];
+  /** ordem de saída a partir da 2.ª manga; em falta = líder em último (competições gravadas antes da opção) */
+  startOrder?: StartOrder;
 }
 
 /** resultado de uma tentativa (uma manga de um piloto) */
@@ -111,6 +125,7 @@ export function createCompetition(config: CompetitionConfig): Competition {
     heats: clampInt(config.heats, 1, MAX_HEATS),
   };
   cfg.reversed = Array.from({ length: cfg.heats }, (_, h) => config.reversed?.[h] === true);
+  cfg.startOrder = config.startOrder && config.startOrder in START_ORDER_LABELS ? config.startOrder : 'leaderLast';
   return {
     version: 1,
     config: cfg,
@@ -153,8 +168,9 @@ export function pointsFor(position: number, players: number, dnf: boolean): numb
 
 /**
  * Guarda o resultado do piloto atual e avança a vez. Quando todos correram a
- * manga, passa à seguinte, com a ordem de saída invertida pela classificação
- * geral (o líder sai em último, já a saber o tempo a bater).
+ * manga, passa à seguinte, com a ordem de saída escolhida (startOrder): pela
+ * classificação geral com o líder primeiro, ou com o líder em último (já a
+ * saber o tempo a bater), ou sempre a ordem dos pilotos.
  */
 export function recordRun(c: Competition, result: RunResult): void {
   const p = currentPlayer(c);
@@ -164,7 +180,15 @@ export function recordRun(c: Competition, result: RunResult): void {
   if (c.turn < c.order.length) return;
   c.heat++;
   c.turn = 0;
-  if (!isFinished(c)) c.order = standings(c).map((s) => s.player.id).reverse();
+  if (!isFinished(c)) c.order = startOrderFor(c);
+}
+
+/** ordem de saída da manga seguinte, conforme a opção da competição */
+export function startOrderFor(c: Competition): number[] {
+  const mode = c.config.startOrder ?? 'leaderLast';
+  if (mode === 'fixed') return c.config.players.map((p) => p.id);
+  const byStanding = standings(c).map((s) => s.player.id);
+  return mode === 'leaderFirst' ? byStanding : byStanding.reverse();
 }
 
 /** classificação de uma manga, só com quem já correu (mais rápido primeiro, DNF no fim) */
