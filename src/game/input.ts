@@ -4,16 +4,23 @@ import type { CarInput } from '../physics/car';
 export class Keyboard {
   private readonly down = new Set<string>();
   private readonly handlers = new Map<string, () => void>();
+  /** false enquanto o jogo está suspenso (editor de pistas aberto): as teclas não contam */
+  enabled = true;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (!this.enabled || (e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
       if (!e.repeat) this.handlers.get(e.code)?.();
       this.down.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
     window.addEventListener('blur', () => this.down.clear());
+  }
+
+  /** larga as teclas carregadas (ao suspender: um keyup perdido deixava o carro a acelerar) */
+  clear(): void {
+    this.down.clear();
   }
 
   on(codes: string[], fn: () => void): void {

@@ -363,6 +363,20 @@ export function loadCompetition(): Competition | null {
   }
 }
 
+/**
+ * Pistas usadas pela competição gravada que ainda não acabou (todas as mangas).
+ * O editor não deixa apagar estas pistas e pede confirmação para as alterar.
+ * Sem DOM: só lê o localStorage (em Node, sem localStorage, devolve vazio).
+ */
+export function tracksInUse(): Set<string> {
+  const ids = new Set<string>();
+  if (typeof localStorage === 'undefined') return ids;
+  const c = loadCompetition();
+  if (!c || isFinished(c)) return ids;
+  for (let h = 0; h < c.config.heats; h++) ids.add(heatTrack(c, h).id);
+  return ids;
+}
+
 export function clearCompetition(): void {
   localStorage.removeItem(KEY);
   localStorage.removeItem(GHOSTS_KEY);

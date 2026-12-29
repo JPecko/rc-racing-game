@@ -529,6 +529,19 @@ button:disabled {
 
 /* ---------- menu principal: separadores de modo ---------- */
 
+/* botão do editor de pistas, no fundo do cartão do menu */
+.menu-editor {
+  margin-top: 10px;
+  width: 100%;
+  font-size: 13px;
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.8;
+}
+.menu-editor:hover {
+  opacity: 1;
+}
+
 .tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;

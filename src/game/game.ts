@@ -218,6 +218,35 @@ export class Game {
     return this.track.def.id;
   }
 
+  /** a definição da pista carregada (o mesmo objeto que se passou a loadTrack) */
+  get trackDef(): TrackDef {
+    return this.track.def;
+  }
+
+  /** mensagem curta no HUD (ex.: o teste do editor de pistas) */
+  toast(msg: string, ms?: number): void {
+    this.hud.toast(msg, ms);
+  }
+
+  private suspended = false;
+
+  /**
+   * Suspende o jogo por trás de um ecrã que o tapa todo (editor de pistas):
+   * pausa, não desenha (poupa a GPU) e ignora as teclas.
+   */
+  setSuspended(s: boolean): void {
+    if (s === this.suspended) return;
+    this.suspended = s;
+    this.keys.enabled = !s;
+    this.keys.clear();
+    if (s) this.paused = true;
+    this.lastFrame = performance.now();
+  }
+
+  get isSuspended(): boolean {
+    return this.suspended;
+  }
+
   /**
    * Troca de pista (com o jogo em pausa, nos menus): constrói a cena nova,
    * recomeça a sessão de contra-relógio e carrega a melhor volta dessa pista.
@@ -489,6 +518,7 @@ export class Game {
     // o carimbo do rAF pode ser anterior ao performance.now() de start(): nunca negativo
     const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
+    if (this.suspended) return;
 
     if (!this.paused) {
       this.keys.read(this.input);
