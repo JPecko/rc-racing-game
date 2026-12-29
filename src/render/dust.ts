@@ -27,6 +27,9 @@ export class Dust {
   private readonly size = new Float32Array(MAX);
   private readonly seed = new Float32Array(MAX);
   private next = 0;
+  /** escala das nuvens (disciplina: `fx.dustSize`; 1 = RC): tamanho, espalhamento, velocidade e crescimento */
+  scale = 1;
+  private readonly grow = new Float32Array(MAX);
   private readonly geo: THREE.BufferGeometry;
   private readonly mat: THREE.ShaderMaterial;
   private readonly color = new THREE.Color('#c49a74');
@@ -107,19 +110,21 @@ export class Dust {
       this.surfaceColors.set(surface.id, color);
     }
     if (this.volumetric) {
-      this.volumetric.emit(x, y, z, vx, vz, amount, color);
+      this.volumetric.emit(x, y, z, vx, vz, amount, color, this.scale);
       return;
     }
     const i = this.next;
     this.next = (this.next + 1) % MAX;
-    this.pos[i * 3] = x + (Math.random() - 0.5) * 0.04;
+    const k = this.scale;
+    this.pos[i * 3] = x + (Math.random() - 0.5) * 0.04 * k;
     this.pos[i * 3 + 1] = y;
-    this.pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.04;
-    this.vel[i * 3] = vx * 0.25 + (Math.random() - 0.5) * 0.6;
-    this.vel[i * 3 + 1] = 0.3 + Math.random() * 0.5 * amount;
-    this.vel[i * 3 + 2] = vz * 0.25 + (Math.random() - 0.5) * 0.6;
+    this.pos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.04 * k;
+    this.vel[i * 3] = vx * 0.25 + (Math.random() - 0.5) * 0.6 * k;
+    this.vel[i * 3 + 1] = (0.3 + Math.random() * 0.5 * amount) * k;
+    this.vel[i * 3 + 2] = vz * 0.25 + (Math.random() - 0.5) * 0.6 * k;
     this.maxLife[i] = this.life[i] = 0.7 + Math.random() * 1.0;
-    this.size[i] = 0.05 + Math.random() * 0.06;
+    this.size[i] = (0.05 + Math.random() * 0.06) * k;
+    this.grow[i] = 0.32 * k;
     this.seed[i] = Math.random();
     const v = 0.9 + Math.random() * 0.2;
     this.col[i * 3] = color.r * v;
@@ -146,7 +151,7 @@ export class Dust {
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] = Math.max(0.01, this.pos[i * 3 + 1] + this.vel[i * 3 + 1] * dt);
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      this.size[i] += dt * 0.32;
+      this.size[i] += dt * this.grow[i];
       this.alpha[i] = 0.4 * k * k * Math.min(1, (this.maxLife[i] - this.life[i]) * 10);
     }
     this.geo.attributes.position.needsUpdate = true;

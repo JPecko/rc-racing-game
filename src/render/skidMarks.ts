@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Vehicle } from '../physics/vehicle';
 import { RC } from '../discipline/rc';
-import type { FeelScale } from '../discipline/types';
+import type { FeelScale, FxScale } from '../discipline/types';
 import type { Surface } from '../physics/surfaces';
 
 const MAX_SEGMENTS = 6000;
@@ -78,6 +78,8 @@ export class SkidMarks {
   private dirtyTo = -1;
   /** medidas da disciplina da pista atual (largura do pneu, segmento) */
   feel: FeelScale = RC.feel;
+  /** largura do pneu da frente e corte da marca, da disciplina */
+  fx: FxScale = RC.fx;
   private readonly trails: WheelTrail[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, alpha: 0, active: false }));
 
   constructor() {
@@ -140,15 +142,15 @@ export class SkidMarks {
       const slide = THREE.MathUtils.clamp((w.slip - 0.7) * 1.6, 0, 1);
       const alpha = car.speed > 0.4 ? slide * style.strength : 0;
       const d = Math.hypot(x - t.x, z - t.z);
-      if (d > 0.6 || alpha < 0.03) {
+      if (d > this.fx.skidBreak || alpha < 0.03) {
         // salto (carro reposto) ou roda sem deslizar: termina a tira
-        this.startTrail(t, x, z, fx, fz, alpha);
+        this.startTrail(t, x, z, fx, fz, alpha, i);
         t.y = groundY;
         t.active = alpha >= 0.03;
         continue;
       }
       if (!t.active) {
-        this.startTrail(t, x, z, fx, fz, alpha);
+        this.startTrail(t, x, z, fx, fz, alpha, i);
         t.y = groundY;
         t.active = true;
         continue;
@@ -158,7 +160,7 @@ export class SkidMarks {
       const dz = (z - t.z) / d;
       // perpendicular ao movimento da roda (num pião a marca alarga-se)
       const lateral = Math.abs(dx * -fz + dz * fx);
-      const hw = (this.feel.skidWidth / 2) * (1 + lateral * 1.5);
+      const hw = (this.tyreWidth(i) / 2) * (1 + lateral * 1.5);
       // esquerda do movimento = (dz, -dx), a mesma convenção de startTrail
       const nlx = x + dz * hw;
       const nlz = z - dx * hw;
@@ -177,8 +179,13 @@ export class SkidMarks {
     this.flush();
   }
 
-  private startTrail(t: WheelTrail, x: number, z: number, fx: number, fz: number, alpha: number): void {
-    const hw = this.feel.skidWidth / 2;
+  /** largura do pneu (m): FL, FR à frente, RL, RR atrás */
+  private tyreWidth(i: number): number {
+    return i < 2 ? this.fx.skidWidthFront : this.feel.skidWidth;
+  }
+
+  private startTrail(t: WheelTrail, x: number, z: number, fx: number, fz: number, alpha: number, i: number): void {
+    const hw = this.tyreWidth(i) / 2;
     t.x = x;
     t.z = z;
     t.lx = x + fz * hw;

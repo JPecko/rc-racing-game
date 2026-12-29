@@ -1,6 +1,6 @@
 # Kart 125 cc — levantamento das constantes de escala e plano por fases
 
-Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fases 1 e 2 feitas e aceites** (conduzido à mão: "parece giro, um bom primeiro teste"); a seguir, as fases 3–5.
+Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fases 1 e 2 feitas e aceites** (conduzido à mão: "parece giro, um bom primeiro teste"); fase 4 feita, à espera da tua opinião; a seguir, as fases 3 e 5.
 Base: `main` em 0e0acec.
 
 ## 0. Conclusões do levantamento
@@ -245,6 +245,16 @@ Preciso do teu briefing (como fizeste com as pistas 1–3): comprimento, caráct
 ### Fase 4 — kart e piloto, câmaras
 
 `KartMesh` procedimental, no estilo do `buggy.ts`: tubos do chassis, pontões, painel frontal com número, para-choques traseiro, motor, escape, piloto com capacete e fato (cores do jogador), volante e cabeça a acompanhar a direção, e a roda de dentro a levantar visivelmente. Inclui a câmara de perseguição baixa, a de bordo e a do palanque; as marcas e o pó à escala do kart; e o fantasma com a malha do kart.
+
+**Feito:** `src/render/kart/` (`kartModel.ts`: chassis de tubo de 32 mm, nariz, pontões, painel frontal e para-choques na cor do jogador com as placas do número, banco de fibra, coluna e volante com mostrador, pedais, depósito, motor 2T à direita com cilindro, embraiagem, carburador, caixa de ar, radiador à esquerda e mangueiras, escape com câmara de expansão e silenciador, corrente e coroa, eixo de 50 mm com disco e pinça, slicks de 10×4,5" e 11×7,1" em jantes de 5"; `driver.ts`: piloto com fato e capacete na cor do jogador, luvas, botas e viseira) e a `KartMesh` nova. As rodas da frente viram à volta do pino da manga, o volante roda 3× o ângulo das rodas, os braços seguem o volante (cinemática inversa de dois segmentos), a cabeça olha para dentro da curva e inclina-se, o tronco inclina-se com as acelerações, e **a roda de trás no ar levanta mesmo**: a malha lê `Kart.wheels[i].load` (`VehicleMesh.follow`) e o chassis roda à volta do contacto da roda de fora (`?lift=0|1|2` força-o, para capturas). No fantasma, as rodas giram pela distância percorrida.
+
+Câmaras do kart: perseguição baixa (3,4 m + 0,035·v atrás, 1,25 m + 0,006·v de altura, olha 3 m à frente a 0,55 m, fov 62); **bordo** (olho em x −0,24 m e y 0,83 m, dentro do capacete, que se esconde; fov 75; olha 5 m à frente a 0,05 m; a cabeça roda 0,5× a direção e inclina como a malha); palanque com zoom mais largo (`1100/(d + 10)`, 8–55°, olha a 0,3 m); vista de cima a 60 m. A tecla C só passa pela de bordo no kart.
+
+Os efeitos leem `Discipline.fx` (o RC tem os valores de antes, tal e qual): pó ×3 (tamanho, espalhamento, velocidade e crescimento, nas duas versões do pó); marcas de 0,20 m atrás e 0,13 m à frente, com segmento de 0,15 m e corte a 3 m (no RC 0,6 m); sombra do carro com 25 m de meia largura; cascatas até 300 m a partir de 8 m; reflexos com a captura a 0,5 m, recorte 0,1–300 m e avanço até 2 m; LOD das árvores a 50/120 m; sem poças. A desfocagem de movimento passou a refazer a máscara do jogador quando o veículo muda de disciplina e a usar os planos de recorte da câmara atual (o kart usa 0,1–1500 m). Ficam como estavam, porque já estão à escala humana: o ar quente (camada de 0,25 m), os raios de sol, o relevo do piso (POM) e a luz através das folhas.
+
+HUD do kart: conta-rotações por cima da velocidade (zona vermelha a partir das 14 500 rpm) e, com `?stats`, um painel com as rpm, a embraiagem, o acelerador e o travão, o κ do eixo, as acelerações e a carga e o deslize das 4 rodas ("no ar" com carga 0).
+
+Notas para depois: com a direção a fundo a baixa velocidade, o "jacking" põe a 0 N a roda da frente de fora e a de trás de dentro (a malha mostra-o: a da frente sobe 2 cm); o nevoeiro (70–480 m) é o do RC e, numa pista de kart grande, vê-se desde o palanque.
 
 ### Fase 5 — som do 2 tempos
 

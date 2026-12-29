@@ -2,18 +2,22 @@ import * as THREE from 'three';
 import type { Vehicle } from '../physics/vehicle';
 import type { Track, TrackQuery } from '../track/track';
 
-export type CameraMode = 'chase' | 'stand' | 'top';
+export type CameraMode = 'chase' | 'onboard' | 'stand' | 'top';
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Perseguição',
+  onboard: 'Bordo',
   stand: 'Palanque',
   top: 'Vista de cima',
 };
-const ORDER: CameraMode[] = ['chase', 'stand', 'top'];
+/** ordem da tecla C (a de bordo só nas disciplinas que a têm, ex.: kart) */
+const ORDER: CameraMode[] = ['chase', 'onboard', 'stand', 'top'];
 
 /**
  * Câmaras:
  *  - chase: atrás e acima do carro, suavizada; num túnel desce e aproxima-se
  *           do carro (não atravessa o teto nem as paredes)
+ *  - onboard: no capacete do piloto (só kart): presa ao kart, olha um pouco
+ *           para dentro da curva e inclina com a cabeça
  *  - stand: fixa no palanque dos pilotos, como num RC real (só roda e faz zoom)
  *  - top:   vista de cima, norte fixo, segue o carro
  */
@@ -23,6 +27,7 @@ export class CameraRig {
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
   /** pista atual (muda com Game.loadTrack) */
   track: Track;
   private snap = true;
@@ -39,9 +44,15 @@ export class CameraRig {
   }
 
   cycle(): CameraMode {
-    this.mode = ORDER[(ORDER.indexOf(this.mode) + 1) % ORDER.length];
+    const modes = this.modes;
+    this.mode = modes[(modes.indexOf(this.mode) + 1) % modes.length];
     this.snap = true;
     return this.mode;
+  }
+
+  /** câmaras disponíveis na disciplina da pista atual */
+  get modes(): CameraMode[] {
+    return this.track.disc.camera.onboard ? ORDER : ORDER.filter((m) => m !== 'onboard');
   }
 
   cut(): void {
@@ -57,6 +68,8 @@ export class CameraRig {
       this.camera.far = c.far;
       this.camera.updateProjectionMatrix();
     }
+    // a câmara de bordo não existe nesta disciplina: volta à de perseguição
+    if (!this.modes.includes(this.mode)) this.mode = 'chase';
     this.snap = true;
   }
 
@@ -95,15 +108,35 @@ export class CameraRig {
       if (c > 0) this.keepInsideTunnel(index, c);
       this.look.set(car.x + dx * ahead, groundY + lerp(ch.lookY, 0.13, c), car.z + dz * ahead);
       cam.fov = ch.fov;
+    } else if (this.mode === 'onboard' && this.track.disc.camera.onboard) {
+      // presa ao kart: o olho no capacete, a cabeça olha para dentro da curva
+      const ob = this.track.disc.camera.onboard;
+      const cos = Math.cos(car.yaw);
+      const sin = Math.sin(car.yaw);
+      this.pos.set(car.x + ob.x * cos + ob.z * sin, groundY + ob.y, car.z - ob.x * sin + ob.z * cos);
+      const yaw = car.yaw + car.steer * ob.headYaw;
+      this.look.set(this.pos.x + Math.cos(yaw) * ob.ahead, groundY + ob.lookY, this.pos.z - Math.sin(yaw) * ob.ahead);
+      cam.fov = ob.fov;
+      // a cabeça inclina para dentro da curva (o mesmo ângulo da malha do piloto)
+      const lean = headLean(car.bodyRoll);
+      this.up.set(Math.sin(yaw) * Math.sin(lean), Math.cos(lean), Math.cos(yaw) * Math.sin(lean));
+      this.snap = false;
+      cam.up.copy(this.up);
+      cam.position.copy(this.pos);
+      cam.lookAt(this.look);
+      cam.updateProjectionMatrix();
+      cam.up.set(0, 1, 0);
+      return;
     } else if (this.mode === 'stand') {
+      const st = this.track.disc.camera.stand;
       const [sx, sz] = this.track.def.driverStand ?? [0, -10];
-      this.pos.set(sx, 3.65, sz);
-      this.tmp.set(car.x, groundY + 0.05, car.z);
+      this.pos.set(sx, st.height, sz);
+      this.tmp.set(car.x, groundY + st.lookY, car.z);
       this.look.lerp(this.tmp, 1 - Math.exp(-dt * 12) || 1);
       if (this.snap) this.look.copy(this.tmp);
       // zoom em função da distância, como quem segue o carro com os olhos
       const d = this.pos.distanceTo(this.look);
-      cam.fov = THREE.MathUtils.clamp(900 / (d + 8), 18, 55);
+      cam.fov = THREE.MathUtils.clamp(st.zoomGain / (d + st.zoomOffset), st.fovMin, st.fovMax);
     } else {
       const sc = this.track.disc.camera;
       this.tmp.set(car.x + car.vx * 0.25, sc.topHeight, car.z + car.vz * 0.25 + sc.topBack);
@@ -159,6 +192,15 @@ export class CameraRig {
     this.pos.x -= tr.leftX(this.cq.index) * d;
     this.pos.z -= tr.leftZ(this.cq.index) * d;
   }
+}
+
+/**
+ * Inclinação da cabeça do piloto (rad, + = para a direita) pela atitude do
+ * chassis: contra a força lateral, para dentro da curva. A malha do kart usa a
+ * mesma função, para a câmara de bordo ficar dentro do capacete.
+ */
+export function headLean(bodyRoll: number): number {
+  return -bodyRoll * 2.4;
 }
 
 function lerp(a: number, b: number, t: number): number {

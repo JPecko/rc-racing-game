@@ -73,7 +73,11 @@ export const KART: Discipline = {
     slop: 0.005,
   },
   camera: {
-    chase: { dist: 4.2, distPerSpeed: 0.05, height: 1.5, heightPerSpeed: 0.01, ahead: 3, lookY: 0.5, fov: 62 },
+    chase: { dist: 3.4, distPerSpeed: 0.035, height: 1.25, heightPerSpeed: 0.006, ahead: 3, lookY: 0.55, fov: 62 },
+    // olho dentro do capacete (a malha do capacete fica de costas para a câmara e não se vê)
+    onboard: { x: -0.24, y: 0.83, z: 0, ahead: 5, lookY: 0.05, fov: 75, headYaw: 0.5 },
+    // câmara "TV": o kart é 4× maior do que o buggy, o zoom fica mais largo
+    stand: { height: 3.65, zoomGain: 1100, zoomOffset: 10, fovMin: 8, fovMax: 55, lookY: 0.3 },
     topHeight: 60,
     topBack: 15,
     near: 0.1,
@@ -90,6 +94,21 @@ export const KART: Discipline = {
     dustSpeedGain: 0.004,
     skidWidth: 0.2,
     skidSegment: 0.15,
+  },
+  fx: {
+    dustSize: 3,
+    skidWidthFront: 0.13,
+    skidBreak: 3,
+    shadowHalf: 25,
+    csmFar: 300,
+    csmSplitFrom: 8,
+    reflectionHeight: 0.5,
+    reflectionNear: 0.1,
+    reflectionFar: 300,
+    reflectionMaxLead: 2,
+    vegetationLod: [50, 120],
+    // sem poças no kart v1 (no asfalto não há e as de 1–3 m na relva ficam para depois)
+    puddles: false,
   },
   audio: {
     kerbStripe: 1,

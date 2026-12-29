@@ -27,14 +27,21 @@ export type ReflectionQuality = 'off' | 'low' | 'high';
  */
 export const NO_REFLECTION_LAYER = 1;
 
-/** altura do centro da captura acima do chão (m): dentro da carroçaria, que está escondida */
-const CAPTURE_HEIGHT = 0.1;
-/** o carro é pequeno: plano próximo curto para apanhar o chão logo por baixo */
-const NEAR = 0.05;
-/** o céu desenha-se sempre no plano distante (Sky.js), por isso 150 m chegam para o recinto */
-const FAR = 150;
-/** avanço máximo do ponto de captura em relação ao carro (m) */
-const MAX_LEAD = 0.6;
+/**
+ * Medidas da captura (os valores do RC; cada disciplina dá as suas em `fx`, ver
+ * {@link CarReflections.setScale}):
+ *  - height: altura do centro da captura acima do chão (m), dentro da carroçaria, que está escondida
+ *  - near: o carro é pequeno: plano próximo curto para apanhar o chão logo por baixo
+ *  - far: o céu desenha-se sempre no plano distante (Sky.js), por isso 150 m chegam para o recinto
+ *  - maxLead: avanço máximo do ponto de captura em relação ao carro (m)
+ */
+export interface ReflectionScale {
+  height: number;
+  near: number;
+  far: number;
+  maxLead: number;
+}
+const RC_SCALE: ReflectionScale = { height: 0.1, near: 0.05, far: 150, maxLead: 0.6 };
 
 interface QualitySpec {
   /** lado de cada face do cubo capturado (px) */
@@ -105,6 +112,7 @@ export class CarReflections {
   private ready = false;
   private readonly center = new THREE.Vector3();
   private readonly halfFloat: boolean;
+  private scale: ReflectionScale = RC_SCALE;
   private cycleCalls = 0;
   private cycleMs = 0;
   readonly stats: ReflectionStats = { quality: 'off', callsPerCycle: 0, cpuMsPerCycle: 0, framesPerCycle: 0 };
@@ -149,7 +157,7 @@ export class CarReflections {
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
     });
-    this.cubeCamera = new THREE.CubeCamera(NEAR, FAR, this.cubeTarget);
+    this.cubeCamera = new THREE.CubeCamera(this.scale.near, this.scale.far, this.cubeTarget);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.face = 0;
     this.ready = false;
@@ -172,8 +180,9 @@ export class CarReflections {
       // ~1,5 ciclos de avanço, limitado a 0,6 m (não capturar do outro lado de uma barreira)
       const speed = Math.hypot(vx, vz);
       let lead = 1.5 * Math.ceil(6 / this.spec.facesPerFrame) * Math.min(dt, 1 / 20);
-      if (speed * lead > MAX_LEAD) lead = MAX_LEAD / speed;
-      this.center.set(carX + vx * lead, CAPTURE_HEIGHT, carZ + vz * lead);
+      const { maxLead, height } = this.scale;
+      if (speed * lead > maxLead) lead = maxLead / speed;
+      this.center.set(carX + vx * lead, height, carZ + vz * lead);
       cam.position.copy(this.center);
       cam.updateMatrixWorld();
       this.cycleCalls = 0;
@@ -224,6 +233,18 @@ export class CarReflections {
       this.stats.framesPerCycle = Math.ceil(6 / this.spec.facesPerFrame);
     }
     return fresh;
+  }
+
+  /** medidas da disciplina da pista (o kart é maior: captura mais alta e mais longe) */
+  setScale(s: ReflectionScale): void {
+    if (s.height === this.scale.height && s.near === this.scale.near && s.far === this.scale.far && s.maxLead === this.scale.maxLead) return;
+    this.scale = { ...s };
+    if (!this.cubeCamera) return;
+    for (const c of this.cubeCamera.children as THREE.PerspectiveCamera[]) {
+      c.near = s.near;
+      c.far = s.far;
+      c.updateProjectionMatrix();
+    }
   }
 
   private disposeTargets(): void {

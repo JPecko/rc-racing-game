@@ -50,7 +50,9 @@ class MotionBlurPass extends Pass {
   private readonly gatherQuad: FullScreenQuad;
   /** material do jogador e um por fantasma (uniformes próprios) */
   private readonly objMats: THREE.ShaderMaterial[] = [];
-  private readonly playerMeshes: THREE.Mesh[];
+  private playerMeshes: THREE.Mesh[];
+  /** malha do veículo do jogador de que `playerMeshes` são as peças (muda com a disciplina: buggy ↔ kart) */
+  private playerRoot: THREE.Object3D | undefined;
   private readonly ghosts = new WeakMap<THREE.Object3D, GhostState>();
   /** fantasmas visíveis neste frame e a sua matriz "anterior ← atual" */
   private readonly live: { root: THREE.Object3D; state: GhostState; prevFromCur: THREE.Matrix4 }[] = [];
@@ -108,6 +110,7 @@ class MotionBlurPass extends Pass {
     this.velQuad = new FullScreenQuad(this.velMat);
     this.gatherQuad = new FullScreenQuad(this.gatherMat);
     this.playerMeshes = meshesOf(ctx.playerCar);
+    this.playerRoot = ctx.playerCar.children[0];
   }
 
   /** material de carro n (0 = jogador); criados à medida, partilham o programa */
@@ -161,6 +164,18 @@ class MotionBlurPass extends Pass {
     this.hasPrev = true;
 
     this.findGhosts(cut);
+    // o veículo do jogador trocou (pista de outra disciplina): peças novas para a máscara
+    if (this.ctx.playerCar.children[0] !== this.playerRoot) {
+      this.playerRoot = this.ctx.playerCar.children[0];
+      this.playerMeshes = meshesOf(this.ctx.playerCar);
+    }
+    // planos de recorte da disciplina (o kart usa outros)
+    if (this.velMat.uniforms.cameraNear.value !== cam.near || this.velMat.uniforms.cameraFar.value !== cam.far) {
+      for (const m of [this.velMat, ...this.objMats]) {
+        m.uniforms.cameraNear.value = cam.near;
+        m.uniforms.cameraFar.value = cam.far;
+      }
+    }
 
     this.gatherMat.uniforms.scale.value = SHUTTER / Math.max(frame.dt, 1 / 240);
     this.velMat.uniforms.reproj.value.multiplyMatrices(this.prevVP, this.invVP.copy(this.curVP).invert());

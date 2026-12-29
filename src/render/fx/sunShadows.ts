@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { Track } from '../../track/track';
 import { SUN_DIR } from '../sky';
-import { type CameraCascade, cameraCascades, enableFarCasters, SUN_RIGHT, SUN_UP } from './csmCascades';
+import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SUN_RIGHT, SUN_UP } from './csmCascades';
 import { installCsmShaderChunks } from './csmShader';
 import { FX, loadGraphicsLevel } from './settings';
 
-/** meia largura da zona com sombras em tempo real, à volta do carro (m) */
+/** meia largura da zona com sombras em tempo real, à volta do carro (m; a do RC — a disciplina dá a sua em `fx.shadowHalf`) */
 const SHADOW_HALF = 11;
 
 /**
@@ -30,6 +30,8 @@ export class SunShadows {
   private frame = 0;
   /** distância da cascata do carro ao sol: com árvores a projetar é preciso mais altura */
   private readonly lift: number;
+  /** meia largura do mapa do carro (m), da disciplina da pista */
+  private half = SHADOW_HALF;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -66,8 +68,18 @@ export class SunShadows {
   }
 
   /** nova cena de pista (materiais novos, que podem precisar de preparação) */
-  onTrackScene(root: THREE.Object3D, _track: Track): void {
+  onTrackScene(root: THREE.Object3D, track: Track): void {
     if (this.cascades.length) enableFarCasters(root);
+    // escala da disciplina: mapa do carro e cascatas
+    const fx = track.disc.fx;
+    if (fx.shadowHalf !== this.half) {
+      this.half = fx.shadowHalf;
+      const sc = this.sun.shadow.camera;
+      sc.left = sc.bottom = -this.half;
+      sc.right = sc.top = this.half;
+      sc.updateProjectionMatrix();
+    }
+    setCascadeRanges(this.cascades, fx.csmSplitFrom, fx.csmFar);
   }
 
   /**
@@ -76,7 +88,7 @@ export class SunShadows {
    * espaço da luz (evita que as sombras tremam quando o carro anda).
    */
   update(camera: THREE.PerspectiveCamera, focus: THREE.Vector3): void {
-    const texel = (SHADOW_HALF * 2) / this.sun.shadow.mapSize.x;
+    const texel = (this.half * 2) / this.sun.shadow.mapSize.x;
     const c = this.center.copy(focus);
     const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
     const u = Math.round(c.dot(SUN_UP) / texel) * texel;

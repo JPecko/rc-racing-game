@@ -202,21 +202,22 @@ export class VolumetricDust {
     };
   }
 
-  emit(x: number, y: number, z: number, vx: number, vz: number, amount: number, color: THREE.Color): void {
+  /** `scale`: tamanho das nuvens da disciplina (1 = RC; o kart é ×3–4) */
+  emit(x: number, y: number, z: number, vx: number, vz: number, amount: number, color: THREE.Color, scale = 1): void {
     if (Math.random() > ACCEPT) return;
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     const p = i * P;
-    this.pos[p] = x + (Math.random() - 0.5) * 0.06;
+    this.pos[p] = x + (Math.random() - 0.5) * 0.06 * scale;
     this.pos[p + 1] = y + 0.02;
-    this.pos[p + 2] = z + (Math.random() - 0.5) * 0.06;
-    this.vel[i * 3] = vx * 0.22 + (Math.random() - 0.5) * 0.7;
-    this.vel[i * 3 + 1] = 0.25 + Math.random() * 0.45 * amount;
-    this.vel[i * 3 + 2] = vz * 0.22 + (Math.random() - 0.5) * 0.7;
+    this.pos[p + 2] = z + (Math.random() - 0.5) * 0.06 * scale;
+    this.vel[i * 3] = vx * 0.22 + (Math.random() - 0.5) * 0.7 * scale;
+    this.vel[i * 3 + 1] = (0.25 + Math.random() * 0.45 * amount) * scale;
+    this.vel[i * 3 + 2] = vz * 0.22 + (Math.random() - 0.5) * 0.7 * scale;
     // deslizes fortes (amount alto) deixam nuvens maiores que ficam no ar
     this.maxLife[i] = this.life[i] = 0.9 + Math.random() * (0.8 + 2.2 * amount);
-    this.r0[i] = 0.04 + Math.random() * 0.04;
-    this.grow[i] = 0.22 + Math.random() * 0.2 + 0.18 * amount;
+    this.r0[i] = (0.04 + Math.random() * 0.04) * scale;
+    this.grow[i] = (0.22 + Math.random() * 0.2 + 0.18 * amount) * scale;
     this.peak[i] = 0.28 + 0.2 * amount;
     this.pos[p + 3] = this.r0[i];
     const d = i * D;

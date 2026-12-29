@@ -67,8 +67,36 @@ export interface ChaseCamera {
   fov: number;
 }
 
+/** câmara de bordo (capacete do piloto), no referencial do veículo */
+export interface OnboardCamera {
+  /** m: posição do olho (x = frente, y = altura, z = para a direita) */
+  x: number;
+  y: number;
+  z: number;
+  /** m à frente do olho para onde olha, e a que altura (abaixo do olho: vê o volante e o nariz) */
+  ahead: number;
+  lookY: number;
+  fov: number;
+  /** fração do ângulo da direção com que a cabeça olha para dentro da curva */
+  headYaw: number;
+}
+
+/** câmara do palanque ("TV"): fixa, só roda e faz zoom pela distância d (fov = gain/(d + offset)) */
+export interface StandCamera {
+  height: number;
+  zoomGain: number;
+  zoomOffset: number;
+  fovMin: number;
+  fovMax: number;
+  /** m acima do chão para onde aponta (no veículo) */
+  lookY: number;
+}
+
 export interface CameraScale {
   chase: ChaseCamera;
+  /** câmara de bordo (só as disciplinas com piloto à vista; sem ela não entra no ciclo) */
+  onboard?: OnboardCamera;
+  stand: StandCamera;
   /** vista de cima: altura e recuo (m) */
   topHeight: number;
   topBack: number;
@@ -91,6 +119,30 @@ export interface FeelScale {
   /** marcas de pneu: largura e comprimento de segmento (m) */
   skidWidth: number;
   skidSegment: number;
+}
+
+/** efeitos e render à escala do veículo (pó, marcas, sombras, reflexos, vegetação, poças) */
+export interface FxScale {
+  /** pó: multiplicador do tamanho, do espalhamento, da velocidade e do crescimento das partículas */
+  dustSize: number;
+  /** marcas: largura do pneu da frente (m; a de trás é `feel.skidWidth`) */
+  skidWidthFront: number;
+  /** m entre duas posições da roda acima dos quais a marca é cortada (salto, reposição) */
+  skidBreak: number;
+  /** m, meia largura do mapa de sombras centrado no veículo */
+  shadowHalf: number;
+  /** sombras em cascata: até onde (m) e a partir de onde se divide (m) */
+  csmFar: number;
+  csmSplitFrom: number;
+  /** reflexos dinâmicos: altura da captura, planos de recorte e avanço máximo (m) */
+  reflectionHeight: number;
+  reflectionNear: number;
+  reflectionFar: number;
+  reflectionMaxLead: number;
+  /** m: distâncias de troca do nível de detalhe das árvores */
+  vegetationLod: readonly [number, number];
+  /** poças com ondulação nos troços de terra/relva */
+  puddles: boolean;
 }
 
 export interface AudioScale {
@@ -149,6 +201,7 @@ export interface Discipline {
   barrier: BarrierParams;
   camera: CameraScale;
   feel: FeelScale;
+  fx: FxScale;
   audio: AudioScale;
   rules: TrackRules;
   editor: EditorScale;
