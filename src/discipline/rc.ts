@@ -58,6 +58,7 @@ export const RC: Discipline = {
     skidSegment: 0.05,
   },
   audio: {
+    voice: 'electric',
     kerbStripe: 0.5,
     near: 3,
     distFalloff: 12,

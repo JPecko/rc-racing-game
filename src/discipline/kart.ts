@@ -92,6 +92,7 @@ export const KART: Discipline = {
     skidSegment: 0.15,
   },
   audio: {
+    voice: 'twoStroke',
     kerbStripe: 1,
     near: 6,
     distFalloff: 30,
