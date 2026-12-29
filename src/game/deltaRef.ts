@@ -49,7 +49,8 @@ export class DeltaRef {
  * que não conta faz a distância recuar uma volta (a volta tem de ser refeita).
  */
 export function raceDistance(trackLength: number, lapsDone: number, started: boolean, lapDistance: number): number {
-  if (!started) return lapDistance > trackLength / 2 ? lapDistance - trackLength : lapDistance;
+  // antes de passar a meta (grelha, ou meia-volta a meio da manga) o carro está "antes" da meta
+  if (!started) return lapsDone * trackLength + (lapDistance > trackLength / 2 ? lapDistance - trackLength : lapDistance);
   return lapsDone * trackLength + lapDistance;
 }
 
@@ -63,8 +64,12 @@ export class RaceDeltaRef {
   private readonly dist: number[] = [];
   private readonly time: number[] = [];
 
-  /** `reversed`: a tentativa foi no sentido invertido (distâncias no sentido de corrida) */
-  constructor(track: Track, ghost: GhostLap, reversed = false) {
+  /**
+   * `reversed`: a tentativa foi no sentido invertido (distâncias no sentido de
+   * corrida); `flipAt` > 0: o sentido inverteu-se ao fim dessa volta (até voltar
+   * a passar a meta, na meia-volta, o fantasma está "antes" da meta)
+   */
+  constructor(track: Track, ghost: GhostLap, reversed = false, flipAt = 0) {
     const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
     const L = track.length;
     const ends: number[] = [];
@@ -74,16 +79,22 @@ export class RaceDeltaRef {
     let prevD = -1;
     let started = false;
     let laps = 0;
+    let flipped = false;
     let maxD = -Infinity;
     for (let f = 0; f < ghost.frames.length / 4; f++) {
       const t = f * GHOST_DT;
       track.query(ghost.frames[f * 4], ghost.frames[f * 4 + 1], hint, q);
       hint = q.index;
-      const d = progressDistance(L, q, reversed);
+      while (laps < ends.length && ends[laps] <= t) laps++;
+      if (flipAt > 0 && !flipped && laps >= flipAt) {
+        flipped = true;
+        started = false;
+        prevD = -1;
+      }
+      const d = progressDistance(L, q, flipped ? !reversed : reversed);
       // primeira passagem pela meta: a distância salta do fim da volta para o início
       if (!started && prevD > L * 0.8 && d < L * 0.2) started = true;
       prevD = d;
-      while (laps < ends.length && ends[laps] <= t) laps++;
       let rd = raceDistance(L, laps, started, d);
       // tempos das voltas arredondados (gravação): a volta pode "fechar" uns
       // centésimos antes de o fantasma passar a meta — nunca salta uma volta

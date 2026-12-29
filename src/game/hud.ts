@@ -201,8 +201,13 @@ export class Hud {
     this.el.camera.textContent = name;
   }
 
-  setWrongWay(v: boolean): void {
-    this.el.wrongWay.hidden = !v;
+  /** faixa de aviso ("SENTIDO ERRADO", ou outro texto, ex.: a inversão a meio da manga) */
+  setWrongWay(v: boolean, text = 'SENTIDO ERRADO', kind = ''): void {
+    const el = this.el.wrongWay;
+    el.hidden = !v;
+    if (!v) return;
+    if (el.textContent !== text) el.textContent = text;
+    if (el.className !== kind) el.className = kind;
   }
 
   setSectors(current: number[], best: number[] | null): void {

@@ -51,6 +51,8 @@ export interface SetupState {
   ghosts: GhostMode;
   /** sentido de cada manga (true = invertido); sempre MAX_HEATS entradas */
   reversed: boolean[];
+  /** a manga inverte o sentido a meio (`reversed` = sentido da 1.ª metade) */
+  flip: boolean[];
   /** ordem de saída a partir da 2.ª manga */
   startOrder: StartOrder;
   /** a 1.ª manga sai por sorteio */
@@ -78,6 +80,7 @@ export function defaultSetup(trackId: string): SetupState {
     heats: 3,
     ghosts: 'all',
     reversed: Array.from({ length: MAX_HEATS }, () => false),
+    flip: Array.from({ length: MAX_HEATS }, () => false),
     startOrder: 'leaderFirst',
     drawFirst: false,
     points: 'f1',
@@ -112,6 +115,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     heats: clamp(raw.heats, 1, MAX_HEATS, d.heats),
     ghosts: raw.ghosts && raw.ghosts in GHOST_MODE_LABELS ? raw.ghosts : d.ghosts,
     reversed: d.reversed.map((_, h) => raw.reversed?.[h] === true),
+    flip: d.flip.map((_, h) => raw.flip?.[h] === true),
     startOrder: raw.startOrder && raw.startOrder in START_ORDER_LABELS ? raw.startOrder : d.startOrder,
     drawFirst: raw.drawFirst === true,
     points: raw.points && raw.points in POINTS_SYSTEM_LABELS ? raw.points : d.points,
@@ -149,6 +153,7 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
       heats: c.config.heats,
       ghosts: c.config.ghosts,
       reversed: c.config.reversed ?? [],
+      flip: c.config.flip ?? [],
       startOrder: c.config.startOrder,
       // com sorteio em cada manga a caixa não conta: fica como estava na configuração gravada
       drawFirst: c.config.startOrder === 'random' ? base.drawFirst : c.config.drawFirst,
@@ -173,6 +178,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     heats: s.heats,
     ghosts: s.ghosts,
     reversed: s.reversed.slice(0, s.heats),
+    flip: s.flip.slice(0, s.heats).map((f) => f && s.laps >= 2),
     startOrder: s.startOrder,
     drawFirst: s.drawFirst,
     points: s.points,
@@ -217,7 +223,7 @@ export function renderSetup(
           .map((p) => `<option value="${p}">${esc(POINTS_SYSTEM_LABELS[p])}</option>`)
           .join('')}</select></label>
       </div>
-      <div class="heats-head"><span>Mangas</span><small class="muted">pista e sentido de cada manga · → normal · ← invertido</small></div>
+      <div class="heats-head"><span>Mangas</span><small class="muted">pista e sentido de cada manga · → normal · ← invertido · ⇄ inverte a meio</small></div>
       <div class="heat-rows" role="group" aria-label="Pista e sentido de cada manga"></div>
       <div class="players-head"><span>Pilotos</span>${stepper('count', state.count, 'Número de pilotos')}</div>
       <div class="players"></div>
@@ -258,14 +264,20 @@ export function renderSetup(
 
   const limits: Record<string, [number, number]> = { laps: [1, MAX_LAPS], heats: [1, MAX_HEATS], count: [1, MAX_PLAYERS] };
 
+  // inversão a meio só com 2 voltas ou mais
+  const flips = (h: number) => state.flip[h] && state.laps >= 2;
+
   const updateSummary = () => {
     const n = state.count;
     summary.textContent =
       `${n} ${n === 1 ? 'piloto' : 'pilotos'} · ${state.heats} ${state.heats === 1 ? 'manga' : 'mangas'} de ${state.laps} ${state.laps === 1 ? 'volta' : 'voltas'}` +
       ` · pontos por manga ${pointsScale(state.points, n)} (desistência 0)` +
       (state.tracks.slice(0, state.heats).some((id) => multOf(id) > 1) ? ' · ×2 = pontos a dobrar' : '') +
-      (state.reversed.slice(0, state.heats).some(Boolean)
-        ? ` · ${state.reversed.slice(0, state.heats).filter(Boolean).length} invertida(s)`
+      (state.reversed.slice(0, state.heats).some((r, h) => r && !flips(h))
+        ? ` · ${state.reversed.slice(0, state.heats).filter((r, h) => r && !flips(h)).length} invertida(s)`
+        : '') +
+      (state.flip.slice(0, state.heats).some((_, h) => flips(h))
+        ? ` · ${state.flip.slice(0, state.heats).filter((_, h) => flips(h)).length} com inversão a meio (depois da volta ${Math.ceil(state.laps / 2)})`
         : '') +
       (new Set(state.tracks.slice(0, state.heats)).size > 1 ? ` · ${new Set(state.tracks.slice(0, state.heats)).size} pistas` : '');
     for (const s of form.querySelectorAll<HTMLElement>('.stepper')) {
@@ -291,12 +303,19 @@ export function renderSetup(
     heatRows.innerHTML = state.reversed
       .slice(0, state.heats)
       .map(
-        (rev, h) => `<div class="heat-row">
+        (rev, h) => {
+          const flip = flips(h);
+          const label = flip ? (rev ? '← ⇄ →' : '→ ⇄ ←') : rev ? '← invertido' : '→ normal';
+          const title = flip
+            ? `Manga ${h + 1}: ${rev ? 'invertido' : 'normal'} e, a meio, ${rev ? 'normal' : 'invertido'} (o piloto dá meia-volta depois da meta)`
+            : `Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'}`;
+          return `<div class="heat-row">
           <span class="num">${h + 1}</span>
           <select data-heat="${h}" aria-label="Pista da manga ${h + 1}"${tracks.length < 2 ? ' disabled' : ''}>${trackOptions}</select>
           <span class="mult" title="Pontos a dobrar nesta manga"></span>
-          <button type="button" class="dir-chip${rev ? ' rev' : ''}" data-h="${h}" aria-pressed="${rev}" title="Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'} (clica para trocar)">${rev ? '← invertido' : '→ normal'}</button>
-        </div>`,
+          <button type="button" class="dir-chip${rev || flip ? ' rev' : ''}${flip ? ' flip' : ''}" data-h="${h}" aria-pressed="${rev || flip}" title="${title} (clica para trocar)">${label}</button>
+        </div>`;
+        },
       )
       .join('');
     for (const sel of heatRows.querySelectorAll<HTMLSelectElement>('select')) sel.value = state.tracks[Number(sel.dataset.heat)];
@@ -329,7 +348,11 @@ export function renderSetup(
     if (btn.dataset.act === 'back') return on.back();
     if (btn.dataset.h != null) {
       const h = Number(btn.dataset.h);
-      state.reversed[h] = !state.reversed[h];
+      // normal → invertido → normal⇄invertido → invertido⇄normal → normal (sem inversão a meio com 1 volta)
+      const k = (state.reversed[h] ? 1 : 0) + (flips(h) ? 2 : 0);
+      const next = (k + 1) % (state.laps >= 2 ? 4 : 2);
+      state.reversed[h] = next % 2 === 1;
+      state.flip[h] = next >= 2;
       renderHeats();
       return updateSummary();
     }
@@ -342,7 +365,7 @@ export function renderSetup(
     // manga nova: na pista da anterior
     if (k === 'heats' && state.heats > before) state.tracks[state.heats - 1] = state.tracks[state.heats - 2];
     if (k === 'count') renderPlayers();
-    if (k === 'heats') renderHeats();
+    if (k === 'heats' || (k === 'laps' && (before < 2) !== (state.laps < 2))) renderHeats();
     updateSummary();
   });
 

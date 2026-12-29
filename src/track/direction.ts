@@ -50,10 +50,16 @@ export function directionSign(reversed: boolean): 1 | -1 {
 
 /**
  * Identificador do "percurso" (pista + sentido): melhores voltas e fantasmas
- * guardam-se à parte para cada sentido.
+ * guardam-se à parte para cada sentido. `flip`: manga que inverte o sentido a
+ * meio (`reversed` é o sentido da primeira metade).
  */
-export function courseId(trackId: string, reversed: boolean): string {
-  return reversed ? `${trackId}~inv` : trackId;
+export function courseId(trackId: string, reversed: boolean, flip = false): string {
+  return `${trackId}${reversed ? '~inv' : ''}${flip ? '~mix' : ''}`;
+}
+
+/** volta depois da qual uma manga com inversão a meio muda de sentido (a 1.ª metade fica com a volta a mais) */
+export function flipLap(laps: number): number {
+  return laps >= 2 ? Math.ceil(laps / 2) : 0;
 }
 
 /**

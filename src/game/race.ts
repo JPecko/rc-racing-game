@@ -17,6 +17,10 @@ import { indexAtProgress } from '../track/direction';
  *  - cada passagem seguinte, para a frente e com todos os setores pela ordem,
  *    fecha uma volta; uma passagem sem setores (corte, marcha-atrás) não conta
  *    e o cronómetro continua a contar (a volta tem de ser refeita);
+ *  - manga com inversão a meio (`flipAt` > 0): ao fechar a volta `flipAt` o
+ *    sentido de corrida passa a ser o contrário e o piloto dá meia-volta (o
+ *    cronómetro não pára); a volta seguinte abre quando voltar a passar a meta,
+ *    já no sentido novo, e conta desde a passagem anterior (inclui a meia-volta);
  *  - depois da última volta o carro desliza uns segundos sem comandos e só
  *    então a tentativa acaba (evento `done`, uma única vez).
  */
@@ -37,6 +41,10 @@ export type RaceEvent =
   | { type: 'go' }
   /** primeira passagem pela meta depois do verde: volta 1 em curso */
   | { type: 'start' }
+  /** manga com inversão: fechou a volta da inversão, o piloto tem de dar meia-volta */
+  | { type: 'flip' }
+  /** depois da meia-volta, passou a meta no sentido novo: a volta seguinte está em curso */
+  | { type: 'turned' }
   /** volta contada (`lap` = número da volta, 1..V) */
   | { type: 'lap'; lap: number; time: number; best: boolean }
   /** passagem pela meta que não conta como volta (corte, sentido errado) */
@@ -69,15 +77,40 @@ export class RaceSession {
   private lapStart = 0;
   private coast = 0;
   private readonly coastTime: number;
-  private readonly timer: LapTimer;
+  private timer: LapTimer;
   private readonly scratch: LapEvent[] = [];
+  private readonly track: Pick<Track, 'count'>;
+  /** sentido de corrida no arranque (a meta fica no mesmo sítio) */
+  readonly startReversed: boolean;
+  /** volta ao fim da qual o sentido se inverte (0 = nunca) */
+  readonly flipAt: number;
+  /** já inverteu o sentido (desde o fecho da volta `flipAt`) */
+  flipped = false;
+  /** a dar meia-volta: inverteu, mas ainda não voltou a passar a meta no sentido novo */
+  turning = false;
 
-  /** `reversed`: manga no sentido invertido (a meta fica no mesmo sítio) */
-  constructor(track: Pick<Track, 'count'>, laps: number, countdown = COUNTDOWN, coast = COAST, readonly reversed = false) {
+  /**
+   * `reversed`: manga (ou a 1.ª metade dela) no sentido invertido; `flipAt` > 0:
+   * inverte o sentido ao fim dessa volta (tem de ficar antes da última)
+   */
+  constructor(track: Pick<Track, 'count'>, laps: number, countdown = COUNTDOWN, coast = COAST, reversed = false, flipAt = 0) {
     this.laps = Math.max(1, Math.round(laps));
     this.countdown = countdown;
     this.coastTime = coast;
+    this.track = track;
+    this.startReversed = reversed;
+    this.flipAt = flipAt > 0 && flipAt < this.laps ? Math.round(flipAt) : 0;
     this.timer = new LapTimer(track, reversed);
+  }
+
+  /** sentido de corrida atual (muda a meio numa manga com inversão) */
+  get reversed(): boolean {
+    return this.flipped ? !this.startReversed : this.startReversed;
+  }
+
+  /** já passou a meta no sentido atual (para a distância de corrida): falso na grelha e na meia-volta */
+  get legStarted(): boolean {
+    return this.started && !this.turning;
   }
 
   /** os comandos do jogador não chegam ao carro (contagem, deslize final, depois do fim) */
@@ -162,8 +195,13 @@ export class RaceSession {
     this.timer.update(dt, index, this.scratch);
     for (const e of this.scratch) {
       if (e.type === 'start') {
-        this.started = true;
-        events.push({ type: 'start' });
+        if (this.turning) {
+          this.turning = false;
+          events.push({ type: 'turned' });
+        } else {
+          this.started = true;
+          events.push({ type: 'start' });
+        }
       } else if (e.type === 'lap') {
         if (!e.valid) {
           events.push({ type: 'invalid' });
@@ -182,6 +220,10 @@ export class RaceSession {
           if (this.coastTime <= 0) this.end(events);
           return;
         }
+        if (this.lapTimes.length === this.flipAt && !this.flipped) {
+          this.flip(index, events);
+          return;
+        }
       }
     }
   }
@@ -196,6 +238,19 @@ export class RaceSession {
     if (!this.result) this.result = { time: null, laps: [...this.lapTimes], bestLap: this.bestLap };
     this.phase = 'done';
     return this.result;
+  }
+
+  /**
+   * Inverte o sentido de corrida logo a seguir à meta: cronometragem nova no
+   * sentido contrário, à espera que o carro volte a passar a meta (meia-volta).
+   * A volta em curso continua a contar desde esta passagem.
+   */
+  private flip(index: number, events: RaceEvent[]): void {
+    this.flipped = true;
+    this.turning = true;
+    this.timer = new LapTimer(this.track, this.reversed);
+    this.timer.update(0, index, this.scratch);
+    events.push({ type: 'flip' });
   }
 
   private end(events: RaceEvent[]): void {

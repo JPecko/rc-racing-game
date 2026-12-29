@@ -16,6 +16,8 @@ export interface RunSpec {
   label: string;
   /** manga no sentido invertido (a meta fica no mesmo sítio) */
   reversed?: boolean;
+  /** inverte o sentido ao fim desta volta (o piloto dá meia-volta); 0/em falta = nunca */
+  flipAt?: number;
 }
 
 export interface RunOutcome {

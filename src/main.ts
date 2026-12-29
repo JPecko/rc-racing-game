@@ -353,6 +353,8 @@ async function init(): Promise<void> {
     s.ghosts = 'off';
     // &rev: no sentido invertido
     s.reversed[0] = params.has('rev');
+    // &flip: inverte o sentido a meio
+    s.flip[0] = params.has('flip');
     flow.begin(s, { skipHandover: true, confirmReplace: false });
   }
   // ?editor[=<id>|tpl:<nome>]: abre o editor de pistas

@@ -13,6 +13,8 @@ import {
   heatClassification,
   heatComplete,
   heatCourseId,
+  heatFlipAt,
+  heatFlips,
   heatTrack,
   singleTrack,
   heatReversed,
@@ -178,6 +180,13 @@ check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
   const r = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 1, heats: 3, ghosts: 'all', reversed: [false, true, true, true] });
   check('sentido: só tantas entradas quantas mangas', r.config.reversed?.length === 3);
   check('sentido: manga 2 invertida', !heatReversed(r, 0) && heatReversed(r, 1) && heatCourseId(r, 1) === 't~inv' && heatCourseId(r, 0) === 't');
+  // inversão a meio
+  const f = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 5, heats: 3, ghosts: 'all', reversed: [false, true, false], flip: [false, true, true] });
+  check('inversão: por manga', !heatFlips(f, 0) && heatFlips(f, 1) && heatFlips(f, 2));
+  check('inversão: depois da volta 3 de 5', heatFlipAt(f, 1) === 3 && heatFlipAt(f, 0) === 0);
+  check('inversão: percurso à parte', heatCourseId(f, 1) === 't~inv~mix' && heatCourseId(f, 2) === 't~mix' && heatCourseId(f, 0) === 't');
+  const f1 = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 2), laps: 1, heats: 1, ghosts: 'all', flip: [true] });
+  check('inversão: com 1 volta não há', !heatFlips(f1, 0) && heatFlipAt(f1, 0) === 0 && heatCourseId(f1, 0) === 't');
   const old = make(2);
   delete old.config.reversed;
   check('sentido: competição antiga (sem campo) é normal', !heatReversed(old, 1));

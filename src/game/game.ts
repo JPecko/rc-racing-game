@@ -343,7 +343,7 @@ export class Game {
    */
   startRun(spec: RunSpec, onDone: (outcome: RunOutcome) => void): void {
     this.clearRaceGhosts();
-    this.race = new RaceSession(this.track, spec.laps, undefined, undefined, spec.reversed ?? false);
+    this.race = new RaceSession(this.track, spec.laps, undefined, undefined, spec.reversed ?? false, spec.flipAt ?? 0);
     this.runSpec = spec;
     this.runDone = onDone;
     this.raceGhost = null;
@@ -357,7 +357,7 @@ export class Game {
       mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
       this.scene.add(mesh.root);
-      this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.reversed) });
+      this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt) });
     }
     const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
     this.gapRef = fastest ? { ref: fastest.ref, ghost: fastest.lap } : null;
@@ -487,7 +487,9 @@ export class Game {
     // com o índice atual: no cruzamento fica no seu nível (ponte ou túnel)
     this.track.query(this.car.x, this.car.z, this.carIndex, this.q, this.carY);
     const i = this.q.index;
-    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.reversed));
+    // a meio da meia-volta (inversão na manga) fica virado para onde vinha: repor não dá a volta ao carro
+    const rev = this.race?.turning ? !this.race.reversed : this.reversed;
+    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
     this.carIndex = i;
     this.carY = this.track.py[i];
     if (manual) {
@@ -640,6 +642,12 @@ export class Game {
         break;
       case 'start':
         break;
+      case 'flip':
+        this.hud.toast(`Volta ${race.lapsDone}/${race.laps}: ${formatTime(race.lapTimes.at(-1)!)} · inverte o sentido!`, 2600);
+        break;
+      case 'turned':
+        this.hud.toast(race.lapsDone === race.laps - 1 ? 'Sentido invertido · última volta!' : 'Sentido invertido — continua!');
+        break;
       case 'invalid':
         this.hud.toast('Volta não conta');
         break;
@@ -649,7 +657,7 @@ export class Game {
         this.hud.setLaps(this.raceLaps);
         this.hud.setLast(e.time);
         this.hud.setBest(race.bestLap);
-        if (e.lap < race.laps) {
+        if (e.lap < race.laps && e.lap !== race.flipAt) {
           const last = e.lap === race.laps - 1 ? ' · última volta!' : '';
           this.hud.toast(`Volta ${e.lap}/${race.laps}: ${formatTime(e.time)}${last}`);
         }
@@ -657,7 +665,7 @@ export class Game {
       }
       case 'finish': {
         const total = e.result.time ?? race.time;
-        this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.reversed), spec.player.name, spec.player.color, total, [...e.result.laps]);
+        this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.startReversed, race.flipAt > 0), spec.player.name, spec.player.color, total, [...e.result.laps]);
         this.hud.toast(`Meta! Tempo total ${formatTime(total)}`, 2600);
         break;
       }
@@ -802,7 +810,12 @@ export class Game {
     this.minimap.draw(this.dots);
     const ti = this.carIndex;
     const along = (Math.cos(car.yaw) * this.track.tx[ti] - Math.sin(car.yaw) * this.track.tz[ti]) * directionSign(this.reversed);
-    this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
+    if (this.race?.turning && this.race.phase === 'racing') {
+      // inversão a meio da manga: dar meia-volta e passar a meta no sentido novo
+      this.hud.setWrongWay(true, along > 0.4 ? '→ PASSA A META' : '↺ INVERTE — DÁ MEIA-VOLTA', 'flip');
+    } else {
+      this.hud.setWrongWay(!this.paused && along < -0.4 && car.speed > 1.5);
+    }
 
     // nível de detalhe das árvores digitalizadas, pela distância à câmara
     updateEnvironmentLod(this.rig.camera);
@@ -869,7 +882,7 @@ export class Game {
 
     // diferença para cada fantasma, pela distância de corrida (− = à frente)
     this.track.query(car.x, car.z, this.carIndex, this.q);
-    const myDist = raceDistance(this.track.length, race.lapsDone, race.started, progressDistance(this.track.length, this.q, race.reversed));
+    const myDist = raceDistance(this.track.length, race.lapsDone, race.legStarted, progressDistance(this.track.length, this.q, race.reversed));
     const myTime = race.result?.time ?? null;
     const gapTo = (g: { ref: RaceDeltaRef; lap: GhostLap }): number | null => {
       if (myTime != null) return myTime - g.lap.time;

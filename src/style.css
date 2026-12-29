@@ -199,6 +199,12 @@ body:has(#editor:not([hidden])) #hud {
   letter-spacing: 0.1em;
   border-radius: 4px;
 }
+/* inversão a meio da manga: dar meia-volta (não é um erro) */
+#hud-wrongway.flip {
+  background: var(--accent);
+  color: #15120a;
+  white-space: nowrap;
+}
 
 #hud-toast {
   transform: translateY(-10px);

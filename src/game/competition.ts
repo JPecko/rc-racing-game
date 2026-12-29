@@ -1,5 +1,5 @@
 import type { GhostLap } from './ghost';
-import { courseId } from '../track/direction';
+import { courseId, flipLap } from '../track/direction';
 
 /**
  * Modo Competição: vários pilotos no mesmo computador, cada um corre sozinho
@@ -101,6 +101,8 @@ export interface CompetitionConfig {
   ghosts: GhostMode;
   /** sentido de cada manga (true = invertido); em falta = normal */
   reversed?: boolean[];
+  /** mangas que invertem o sentido a meio (o piloto dá meia-volta); `reversed` é o sentido da 1.ª metade */
+  flip?: boolean[];
   /** ordem de saída a partir da 2.ª manga; em falta = líder em último (competições gravadas antes da opção) */
   startOrder?: StartOrder;
   /** a 1.ª manga sai por sorteio (com 'random' é sempre) */
@@ -171,6 +173,8 @@ export function createCompetition(config: CompetitionConfig, rng: Rng = Math.ran
     heats: clampInt(config.heats, 1, MAX_HEATS),
   };
   cfg.reversed = Array.from({ length: cfg.heats }, (_, h) => config.reversed?.[h] === true);
+  // inversão a meio só com 2 voltas ou mais
+  cfg.flip = Array.from({ length: cfg.heats }, (_, h) => cfg.laps >= 2 && config.flip?.[h] === true);
   // manga sem pista: fica com a da manga anterior (a 1.ª, com `trackId`)
   const heatTracks: HeatTrack[] = [];
   for (let h = 0; h < cfg.heats; h++) {
@@ -205,6 +209,23 @@ export function heatReversed(c: Competition, heat: number): boolean {
   return c.config.reversed?.[heat] === true;
 }
 
+/** a manga `heat` inverte o sentido a meio? */
+export function heatFlips(c: Competition, heat: number): boolean {
+  return c.config.flip?.[heat] === true && c.config.laps >= 2;
+}
+
+/** volta ao fim da qual a manga `heat` inverte o sentido (0 = não inverte) */
+export function heatFlipAt(c: Competition, heat: number): number {
+  return heatFlips(c, heat) ? flipLap(c.config.laps) : 0;
+}
+
+/** sentido da manga em texto, ou '' no sentido normal sem inversão */
+export function heatDirectionLabel(c: Competition, heat: number): string {
+  const rev = heatReversed(c, heat);
+  if (!heatFlips(c, heat)) return rev ? 'sentido invertido' : '';
+  return rev ? 'invertido, a meio normal' : 'normal, a meio invertido';
+}
+
 /** pista da manga `heat` */
 export function heatTrack(c: Competition, heat: number): HeatTrack {
   return c.config.heatTracks?.[heat] ?? { id: c.config.trackId, name: c.config.trackName };
@@ -219,7 +240,7 @@ export function singleTrack(c: Competition): boolean {
 
 /** percurso (pista + sentido) da manga: os fantasmas só servem na mesma pista e no mesmo sentido */
 export function heatCourseId(c: Competition, heat: number): string {
-  return courseId(heatTrack(c, heat).id, heatReversed(c, heat));
+  return courseId(heatTrack(c, heat).id, heatReversed(c, heat), heatFlips(c, heat));
 }
 
 export function isFinished(c: Competition): boolean {

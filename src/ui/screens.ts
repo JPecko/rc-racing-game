@@ -5,6 +5,9 @@ import {
   currentPlayer,
   heatClassification,
   heatComplete,
+  heatDirectionLabel,
+  heatFlipAt,
+  heatFlips,
   heatReversed,
   heatMultiplier,
   heatTrack,
@@ -26,7 +29,7 @@ import { esc, ordinal, pilot, safeColor, swatch } from './html';
  */
 
 const heatLabel = (c: Competition, heat: number) =>
-  `Manga ${heat + 1}/${c.config.heats}${heatReversed(c, heat) ? ' · sentido invertido' : ''}${heatMultiplier(c, heat) > 1 ? ` · pontos ×${heatMultiplier(c, heat)}` : ''}`;
+  `Manga ${heat + 1}/${c.config.heats}${heatDirectionLabel(c, heat) ? ` · ${heatDirectionLabel(c, heat)}` : ''}${heatMultiplier(c, heat) > 1 ? ` · pontos ×${heatMultiplier(c, heat)}` : ''}`;
 /** como se chegou à ordem de saída desta manga */
 function orderNote(c: Competition, heat: number): string {
   const mode = c.config.startOrder ?? 'leaderLast';
@@ -78,7 +81,13 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
     </div>
     ${heat > 0 && c.turn === 0 && heatTrack(c, heat).id !== heatTrack(c, heat - 1).id ? `<p class="dir-warn">Pista nova nesta manga: ${esc(heatTrack(c, heat).name)}</p>` : ''}
     ${heatMultiplier(c, heat) > 1 ? `<p class="dir-warn">Esta manga vale pontos a dobrar (×${heatMultiplier(c, heat)})</p>` : ''}
-    ${heatReversed(c, heat) ? '<p class="dir-warn">← Sentido invertido: a volta faz-se ao contrário, com a meta no mesmo sítio</p>' : ''}
+    ${
+      heatFlips(c, heat)
+        ? `<p class="dir-warn">⇄ Inversão a meio: ${heatReversed(c, heat) ? 'começa no sentido invertido' : 'começa no sentido normal'}; depois da volta ${heatFlipAt(c, heat)} dás meia-volta logo a seguir à meta e acabas no sentido ${heatReversed(c, heat) ? 'normal' : 'invertido'} (o cronómetro não pára)</p>`
+        : heatReversed(c, heat)
+          ? '<p class="dir-warn">← Sentido invertido: a volta faz-se ao contrário, com a meta no mesmo sítio</p>'
+          : ''
+    }
     <p class="target">${
       leader
         ? `Tempo a bater: <strong>${formatTime(leader.result.time)}</strong> · ${esc(leader.player.name)}`

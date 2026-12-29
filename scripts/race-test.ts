@@ -315,6 +315,100 @@ realRace(true);
   check('normal a andar ao contrário: nenhuma volta conta', wl === 0, `${wl} voltas, ${inv} passagens inválidas`);
 }
 
+/* ---------- inversão a meio da manga (carro "sobre carris" no eixo da pista) ---------- */
+/**
+ * O carro anda pelo eixo da pista real, amostra a amostra. Depois da volta da
+ * inversão continua uns metros, dá meia-volta e passa outra vez a meta, já no
+ * sentido contrário. A diferença para o próprio fantasma tem de dar ~0 (fora
+ * da meia-volta, onde o carro anda para trás em distância de corrida).
+ */
+function flipRace(startRev: boolean): void {
+  const tag = `inversão (${startRev ? 'invertido → normal' : 'normal → invertido'}): `;
+  const LAPS = 4;
+  const FLIP = 2;
+  const track = new Track(SAMPLE_TRACK);
+  const n = track.count;
+  const L = track.length;
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  const race = new RaceSession(track, LAPS, 0.5, 0, startRev, FLIP);
+  const rec = new GhostRecorder();
+  const ev: RaceEvent[] = [];
+  const all: RaceEvent[] = [];
+  let i = gridIndex(track, startRev);
+  let dir = startRev ? -1 : 1;
+  let overshoot = -1;
+  let revAfterFlip: boolean | null = null;
+  let turnedAt = -1;
+  const distLog: { t: number; d: number; turning: boolean }[] = [];
+  for (let step = 0; step < 200000 && race.phase !== 'done'; step++) {
+    if (race.phase === 'racing') {
+      // meia-volta: 40 amostras depois da meta, para trás
+      if (overshoot > 0 && --overshoot === 0) dir = -dir;
+      i = (i + dir + n) % n;
+    }
+    ev.length = 0;
+    race.update(DT, i, ev);
+    for (const e of ev) {
+      all.push(e);
+      if (e.type === 'go') rec.start();
+      if (e.type === 'flip') {
+        overshoot = 40;
+        revAfterFlip = race.reversed;
+      }
+      if (e.type === 'turned') turnedAt = race.time;
+    }
+    if (race.phase === 'racing') {
+      const x = track.px[i];
+      const z = track.pz[i];
+      rec.sample(race.time, x, z, 0, 0);
+      track.query(x, z, i, q);
+      distLog.push({ t: race.time, d: raceDistance(L, race.lapsDone, race.legStarted, progressDistance(L, q, race.reversed)), turning: race.turning });
+    }
+  }
+  const count = (t: RaceEvent['type']) => all.filter((e) => e.type === t).length;
+  const r = race.result;
+  const flipIdx = all.findIndex((e) => e.type === 'flip');
+  const lapsBefore = all.slice(0, flipIdx).filter((e) => e.type === 'lap').length;
+  const turnedIdx = all.findIndex((e) => e.type === 'turned');
+  const lapsWhileTurning = all.slice(flipIdx, turnedIdx).filter((e) => e.type === 'lap').length;
+  check(`${tag}inverte uma vez, ao fim da volta ${FLIP}`, count('flip') === 1 && lapsBefore === FLIP && revAfterFlip === !startRev, `${count('flip')} inversões, ${lapsBefore} voltas antes`);
+  check(`${tag}meia-volta acaba ao passar a meta no sentido novo`, count('turned') === 1 && !race.turning && lapsWhileTurning === 0);
+  check(`${tag}${LAPS} voltas e fim`, r?.time != null && r.laps.length === LAPS && count('invalid') === 0, r ? r.laps.map(formatTime).join(' / ') : 'sem resultado');
+  const sum = r?.laps.reduce((a, b) => a + b, 0) ?? 0;
+  check(`${tag}total = soma das voltas (o cronómetro não pára)`, r?.time != null && near(r.time, sum));
+  // a volta a seguir à inversão inclui a meia-volta (80 amostras a mais)
+  check(`${tag}volta da meia-volta mais lenta`, r != null && r.laps[FLIP] > r.laps[FLIP + 1] + 70 * DT, r ? `${r.laps[FLIP].toFixed(3)} vs ${r.laps[FLIP + 1].toFixed(3)} s` : '');
+  let jumps = 0;
+  for (let k = 1; k < distLog.length; k++) if (Math.abs(distLog[k].d - distLog[k - 1].d) > 1) jumps++;
+  check(`${tag}distância de corrida sem saltos`, jumps === 0 && distLog[distLog.length - 1].d > L * (LAPS - 0.05), `${distLog[distLog.length - 1].d.toFixed(1)} m`);
+  if (r?.time == null) return;
+  const ghost = rec.finish(track.def.id, 'Bot', '#fff', r.time, r.laps);
+  const rounded = JSON.parse(JSON.stringify(ghost, (_k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
+  for (const [name, g, eps] of [['', ghost, 0.06], [' (arredondado)', rounded, 0.08]] as const) {
+    const ref = new RaceDeltaRef(track, g, startRev, FLIP);
+    let worst = 0;
+    let checked = 0;
+    for (const s of distLog) {
+      // na meia-volta (e logo a seguir, até passar o ponto onde inverteu) a distância de corrida repete-se
+      if (s.t < 0.5 || s.turning || (s.t >= turnedAt && s.d < FLIP * L + 2)) continue;
+      const at = ref.timeAt(s.d);
+      if (at == null) continue;
+      checked++;
+      worst = Math.max(worst, Math.abs(s.t - at));
+    }
+    check(`${tag}diferença para o próprio fantasma${name} ≈ 0`, worst < eps && checked > distLog.length * 0.8, `máx ${worst.toFixed(3)} s em ${checked} amostras`);
+  }
+}
+
+flipRace(false);
+flipRace(true);
+
+// inversão só antes da última volta: com 1 volta (ou flipAt ≥ voltas) não inverte
+{
+  check('inversão: com 1 volta não inverte', new RaceSession(fake, 1, 0, 0, false, 1).flipAt === 0);
+  check('inversão: flipAt na última volta é ignorado', new RaceSession(fake, 3, 0, 0, false, 3).flipAt === 0);
+}
+
 if (failures) {
   console.log(`\n${failures} falha(s)`);
   process.exit(1);

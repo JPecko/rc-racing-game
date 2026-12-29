@@ -40,8 +40,9 @@ export function sampleCompetition(
     laps: 3,
     heats,
     ghosts: 'all',
-    // a 2.ª manga ao contrário, para se ver nas capturas
+    // a 2.ª manga começa ao contrário e inverte a meio, para se ver nas capturas
     reversed: [false, true],
+    flip: [false, true],
     startOrder: 'leaderFirst',
     points: 'f1',
   });
