@@ -1,3 +1,5 @@
+import '@fontsource-variable/archivo/wdth.css';
+import '@fontsource-variable/archivo/wdth-italic.css';
 import { Game } from './game/game';
 import { isFinished, tracksInUse } from './game/competition';
 import { loadSettings, saveSettings } from './game/settings';
@@ -12,6 +14,7 @@ import { createTrackEditor, type EditorHost } from './editor/editor';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
+import { enhanceSelects } from './ui/select';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
 import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
 
@@ -19,6 +22,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const settings = loadSettings();
 const params = new URLSearchParams(location.search);
+enhanceSelects();
 
 /** pistas que se podem escolher: as do jogo e as do editor (lidas de cada vez: podem mudar) */
 const trackOptions = (): TrackOption[] => allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
@@ -117,7 +121,7 @@ function refreshCompetitionPanel(): void {
   compAbandonBtn.hidden = !c;
   compAbandonBtn.textContent = c && isFinished(c) ? 'Apagar competição' : 'Abandonar competição';
   compNewBtn.classList.toggle('primary', !c);
-  $('menu-comp-hint').textContent = c ? 'Enter para continuar' : 'Enter para configurar';
+  $('menu-comp-hint').innerHTML = `<kbd>Enter</kbd> para ${c ? 'continuar' : 'configurar'}`;
 }
 
 compContinueBtn.addEventListener('click', () => {

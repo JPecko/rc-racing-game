@@ -30,6 +30,7 @@
     "url": "git+https://github.com/JPecko/rc-racing-game.git"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.1",
     "three": "^0.188.0"
   },
   "devDependencies": {

@@ -96,7 +96,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
       <button type="button" data-act="menu">Menu principal</button>
       <button type="button" class="primary" data-act="run" data-primary>Correr</button>
     </div>
-    <p class="hint">Enter para correr · Esc/P pausa</p>`;
+    <p class="hint"><kbd>Enter</kbd> para correr, <kbd>Esc</kbd> ou <kbd>P</kbd> para pausa</p>`;
 }
 
 /** resultados de uma manga: lugar, tempo total, melhor volta, pontos */

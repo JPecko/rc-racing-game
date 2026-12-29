@@ -374,7 +374,7 @@ export class EditorView {
     c.stroke();
     c.setLineDash([]);
     c.fillStyle = '#e9e4d8';
-    c.font = '600 11px ui-monospace, Menlo, monospace';
+    c.font = '600 11px "Archivo Variable", system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.fillText(auto ? 'Palanque (auto)' : 'Palanque', sx, sy + h / 2 + 3);
@@ -385,7 +385,7 @@ export class EditorView {
     if (!r?.stats) return;
     const c = this.ctx;
     c.save();
-    c.font = '700 11px ui-monospace, Menlo, monospace';
+    c.font = '700 11px "Archivo Variable", system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     r.stats.corners.forEach((k, i) => {
@@ -468,7 +468,7 @@ export class EditorView {
       }
     }
     // vértices
-    c.font = '600 11px ui-monospace, Menlo, monospace';
+    c.font = '600 11px "Archivo Variable", system-ui, sans-serif';
     c.textBaseline = 'middle';
     pts.forEach(([x, y], i) => {
       const selected = i === si;
@@ -500,7 +500,7 @@ export class EditorView {
     const issues = s.report?.issues ?? [];
     const v = s.file.vertices;
     c.save();
-    c.font = '800 12px ui-monospace, Menlo, monospace';
+    c.font = '800 12px "Archivo Variable", system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     for (const is of issues) {
@@ -535,7 +535,7 @@ export class EditorView {
     // polígono que não dá pista: aviso por cima de tudo
     if (s.error) {
       const msg = s.error.message;
-      c.font = '600 13px ui-monospace, Menlo, monospace';
+      c.font = '600 13px "Archivo Variable", system-ui, sans-serif';
       const w = Math.min(this.w - 24, c.measureText(msg).width + 24);
       c.fillStyle = 'rgba(120,20,16,0.92)';
       c.fillRect(this.w / 2 - w / 2, 56, w, 30);
@@ -562,7 +562,7 @@ export class EditorView {
     c.lineTo(x + px, y - 5);
     c.stroke();
     c.fillStyle = '#f4f1ea';
-    c.font = '600 11px ui-monospace, Menlo, monospace';
+    c.font = '600 11px "Archivo Variable", system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'bottom';
     c.fillText(`${m} m`, x + px / 2, y - 3);

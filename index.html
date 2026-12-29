@@ -42,36 +42,45 @@
     <!-- editor de pistas: preenchido em TypeScript (src/editor) -->
     <div id="editor" class="overlay editor" hidden></div>
 
-    <div id="menu" class="overlay">
-      <div class="card">
-        <h1>RC Racing</h1>
+    <div id="menu" class="overlay menu-overlay">
+      <div class="card menu-card">
+        <header class="brand" aria-label="RC Racing">
+          <span class="plate">RC</span><span class="brand-word">Racing</span>
+        </header>
         <div class="tabs" role="tablist">
           <button id="tab-timeAttack" class="tab" role="tab" data-mode="timeAttack">Contra-relógio</button>
           <button id="tab-competition" class="tab" role="tab" data-mode="competition">Competição</button>
         </div>
 
         <div id="menu-timeAttack" class="tab-panel" role="tabpanel">
-          <p class="sub">Volta lançada · <span id="menu-track"></span></p>
-          <label>Pista <select id="menu-track-select"></select></label>
-          <label>Nome do piloto <input id="menu-name" maxlength="16" /></label>
-          <label>Cor do carro <input id="menu-color" type="color" /></label>
-          <label>Sentido
-            <select id="menu-direction">
-              <option value="normal">Normal →</option>
-              <option value="reversed">Invertido ←</option>
-            </select>
-          </label>
-          <p class="best">Melhor volta: <strong id="menu-best">--:--.---</strong></p>
+          <p class="sub">Volta lançada, sozinho contra o relógio e o teu fantasma.</p>
+          <div class="fields">
+            <label class="field"><span>Pista</span><select id="menu-track-select"></select></label>
+            <div class="field-row">
+              <label class="field grow"><span>Piloto</span><input id="menu-name" maxlength="16" autocomplete="off" /></label>
+              <label class="field"><span>Cor</span><input id="menu-color" type="color" /></label>
+            </div>
+            <label class="field"><span>Sentido</span>
+              <select id="menu-direction">
+                <option value="normal">Normal →</option>
+                <option value="reversed">Invertido ←</option>
+              </select>
+            </label>
+          </div>
+          <div class="best-lap">
+            <span>Melhor volta em <b id="menu-track"></b></span>
+            <strong id="menu-best">--:--.---</strong>
+          </div>
           <div class="buttons">
             <button id="menu-start" class="primary">Correr</button>
             <button id="menu-restart" hidden>Recomeçar sessão</button>
-            <button id="menu-clear">Apagar melhor volta</button>
+            <button id="menu-clear" class="quiet">Apagar melhor volta</button>
           </div>
-          <p class="hint">Enter para correr</p>
+          <p class="hint"><kbd>Enter</kbd> para correr</p>
         </div>
 
         <div id="menu-competition" class="tab-panel" role="tabpanel" hidden>
-          <p class="sub">Vários pilotos à vez no mesmo teclado. Cada um corre sozinho contra o relógio; pontos por manga à F1, MotoGP ou RC.</p>
+          <p class="sub">Vários pilotos à vez no mesmo teclado. Cada um corre sozinho contra o relógio e soma pontos em cada manga.</p>
           <div id="menu-comp-saved" class="saved" hidden>
             <small>Competição gravada</small>
             <strong id="menu-comp-status"></strong>
@@ -79,16 +88,18 @@
           <div class="buttons">
             <button id="menu-comp-continue" class="primary" hidden>Continuar competição</button>
             <button id="menu-comp-new">Nova competição</button>
-            <button id="menu-comp-abandon" hidden>Abandonar competição</button>
+            <button id="menu-comp-abandon" class="quiet" hidden>Abandonar competição</button>
           </div>
-          <p id="menu-comp-hint" class="hint">Enter para configurar</p>
+          <p id="menu-comp-hint" class="hint"><kbd>Enter</kbd> para configurar</p>
         </div>
 
-        <label class="graphics" title="Efeitos gráficos (Baixo = sem efeitos extra). Mudar recarrega o jogo.">Gráficos
-          <select id="menu-graphics"></select>
-        </label>
-        <button id="menu-editor" class="menu-editor" title="Desenhar uma pista nova ou alterar uma pista guardada">✎ Editor de pistas</button>
-        <p id="menu-loading" class="loading" hidden></p>
+        <footer class="menu-foot">
+          <label class="field inline graphics" title="Efeitos gráficos (Baixo = sem efeitos extra). Mudar recarrega o jogo."><span>Gráficos</span>
+            <select id="menu-graphics"></select>
+          </label>
+          <button id="menu-editor" class="menu-editor" title="Desenhar uma pista nova ou alterar uma pista guardada">Editor de pistas</button>
+          <p id="menu-loading" class="loading" hidden></p>
+        </footer>
       </div>
     </div>
 
