@@ -4,6 +4,7 @@ import type { Vehicle } from '../physics/vehicle';
 import { collideWithBarriers, type BarrierContact } from '../physics/collision';
 import { audio } from '../audio/audio';
 import { impactGain, SoundModel } from '../audio/soundModel';
+import { createSoundModel, type CarSoundModel } from '../audio/carSound';
 import { applySlope } from '../physics/slope';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
 import { WheelSurfaceSampler } from '../track/surfaceSampler';
@@ -535,7 +536,7 @@ export class Game {
     const disc = this.track.disc;
     this.skidMarks.feel = disc.feel;
     audio.scale = disc.audio;
-    this.sound = new SoundModel(disc.audio);
+    this.sound = createSoundModel(disc.audio);
     this.shadows.onTrackScene(this.trackScene, this.track);
     this.puddles.setTrack(this.track);
     this.post.setTrack(this.track);
@@ -597,7 +598,7 @@ export class Game {
 
   private readonly events: LapEvent[] = [];
   /** som: modelo do carro, contacto com a barreira e maior impacto desde o último frame */
-  private sound = new SoundModel();
+  private sound: CarSoundModel = new SoundModel();
   private readonly contact: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
   private frameImpact = 0;
   private touching = false;

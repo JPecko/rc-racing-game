@@ -250,6 +250,20 @@ Preciso do teu briefing (como fizeste com as pistas 1–3): comprimento, caráct
 
 Um `KartSoundModel` puro (testado como o `audio-test`) mais a síntese: um ronco de 4–16 mil rpm com harmónicas de escape, a admissão, a embraiagem a patinar no arranque, o "corte" ao levantar o pé e os pneus slick por piso. A velocidade das rpm vem do estado do motor, não da velocidade do kart.
 
+**Feito:** `src/audio/kartSoundModel.ts` (`KartSoundModel`, `KART_TYRE_PROFILES`), `src/audio/kartVoice.ts` (a síntese do 2 tempos), `src/audio/carSound.ts` (`createSoundModel` escolhe o modelo pela voz da disciplina, `AudioScale.voice`: `electric` no RC, `twoStroke` no kart) e `npm run kart-audio-test` (no CI). O RC fica exatamente como estava: o mesmo modelo e a mesma síntese, e o `audio-test` e o `rc-golden-test` passam sem mudanças. Com `?audiodebug`, `rcAudio.renderOffline(estados, dt, escala)` renderiza uma sequência num OfflineAudioContext (para ouvir uma volta fora do jogo).
+
+Como soa:
+- **explosões** a rpm/60 (um 2 tempos dispara a cada volta): ~42 Hz ao ralenti (2500 rpm), ~110 Hz com a embraiagem a patinar, ~230 Hz às 14 mil, 267 Hz no corte. Um oscilador com uma onda de impulso (64 harmónicas a cair devagar) passa por um filtro do escape que abre com a carga e as rpm, mais uma ressonância grave do silenciador (~420 Hz);
+- **"entrar no escape"** entre as 10,5 e as 12,8 mil rpm: o mesmo sinal saturado, com uma ressonância a ~2,4 kHz e um passa-baixo a 5,2 kHz (áspero mas não estridente às 16 mil); fica ~4 dB mais alto do que fora da banda;
+- **admissão** e **ruído do escape**: ruído filtrado pulsado pelas próprias explosões (a admissão segue as rpm, 260 Hz + 6 × explosões);
+- **irregularidade** de ciclo para ciclo (ruído grave na afinação) e **falhas alternadas** (uma quadrada a metade da frequência): fortes ao ralenti e a levantar o pé, quase nenhumas a fundo;
+- **levantar o pé**: o motor "quatro-tempeia", fica mais baixo e escuro, e estala no escape logo a seguir (~13 estalidos/s, que se espaçam em ~1 s); as rpm caem com o travão-motor da física;
+- **embraiagem**: o motor sobe à frente do eixo enquanto ela patina (sai de `Kart.clutchLocked` e das rpm contra as do eixo), com um atrito leve; ao agarrar, o som passa a seguir o eixo;
+- **corte de ignição** a fundo nas `maxRpm`: o motor todo cortado por uma quadrada de ~20 Hz irregular;
+- **slicks**: os mesmos sintetizadores de pneus do RC com perfis do kart (chiar no asfalto a ~1350 Hz só a deslizar, e não com a roda no ar; relva abafada; gravilha a estalar; corretores a trepidar a velocidade / 1 m); a parede de pneus soa a um baque grave de borracha (`(v − 0,5)/6`).
+
+Níveis medidos no `master` (AnalyserNode no browser, nível "Médio"): kart ao ralenti −36,5 dB RMS, a fundo −29,9 dB (−25 dB no escape, numa volta), a levantar −35 dB; o RC na mesma medida dá −28,7 dB a fundo. A física de hoje deixa a embraiagem a patinar ~3,6 s no arranque (agarra às ~6700 rpm, a ~50 km/h): o som mostra-o tal como está; se a embraiagem for afinada, o som acompanha sozinho.
+
 ### Fase 6 — integração
 
 - seletor RC / Kart no menu principal, guardado em `rc.discipline`;

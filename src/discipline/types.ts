@@ -93,7 +93,11 @@ export interface FeelScale {
   skidSegment: number;
 }
 
+/** voz do motor: brushless do RC ou 2 tempos do kart (modelo e síntese diferentes) */
+export type EngineVoice = 'electric' | 'twoStroke';
+
 export interface AudioScale {
+  voice: EngineVoice;
   /** m por risca do corretor (o "trrr" do som) */
   kerbStripe: number;
   /** m até onde o som do veículo não se atenua com a distância da câmara */

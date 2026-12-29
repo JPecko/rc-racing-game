@@ -1,11 +1,14 @@
-import { emptySoundState, type SoundState } from './soundModel';
+import { emptySoundState } from './soundModel';
 import { RC } from '../discipline/rc';
 import type { AudioScale } from '../discipline/types';
+import { isKartSound, type CarSoundState } from './carSound';
+import { emptyKartSoundState } from './kartSoundModel';
+import { KartVoice } from './kartVoice';
 
 /**
- * Som do jogo, todo sintetizado com Web Audio (sem ficheiros): motor elétrico,
- * pneus por piso, corretores, barreiras, sinais da cronometragem e um fundo de
- * vento. O estado do carro chega já em níveis (soundModel.ts); aqui só se
+ * Som do jogo, todo sintetizado com Web Audio (sem ficheiros): motor elétrico
+ * do RC ou 2 tempos do kart (kartVoice.ts, pela voz da disciplina), pneus por
+ * piso, corretores, barreiras, sinais da cronometragem e um fundo de vento. O estado do carro chega já em níveis (soundModel.ts); aqui só se
  * seguem esses valores com rampas curtas.
  *
  * O AudioContext só nasce no primeiro gesto do utilizador (tecla ou clique),
@@ -34,7 +37,7 @@ function loadLevel(): SoundLevel {
 }
 
 export class GameAudio {
-  private ctx: Ctx | null = null;
+  private ctx: BaseAudioContext | null = null;
   private level: SoundLevel = loadLevel();
   /** nível antes de silenciar (tecla N) */
   private unmuteLevel: SoundLevel = this.level === 'off' ? 'mid' : this.level;
@@ -43,6 +46,12 @@ export class GameAudio {
   private lastImpact = -1;
   private lastImpactGain = 0;
   private readonly cur = emptySoundState();
+  private readonly curKart = emptyKartSoundState();
+  /** o último estado foi o do kart */
+  private kartActive = false;
+  /** a renderizar para um OfflineAudioContext (depuração): sem suspender nem retomar */
+  private offline = false;
+  private kart: KartVoice | null = null;
   /** medidas da disciplina da pista atual (atenuação com a distância) */
   scale: AudioScale = RC.audio;
 
@@ -71,8 +80,8 @@ export class GameAudio {
   private ambientGain!: GainNode;
   private noise!: AudioBuffer;
 
-  constructor() {
-    if (typeof window === 'undefined') return;
+  constructor(unlockOnGesture = true) {
+    if (typeof window === 'undefined' || !unlockOnGesture) return;
     const unlock = () => {
       this.ensure();
       if (this.ctx) {
@@ -111,7 +120,7 @@ export class GameAudio {
     this.applyMaster();
     // sem frames (editor aberto) não há update para suspender: suspende daqui a pouco
     setTimeout(() => {
-      if (!this.active && this.ctx?.state === 'running') void this.ctx.suspend();
+      if (!this.active && !this.offline && this.ctx?.state === 'running') void (this.ctx as Ctx).suspend();
     }, 300);
   }
 
@@ -119,7 +128,7 @@ export class GameAudio {
    * Um frame: `state` do modelo do carro, `camDist` = distância da câmara ao
    * carro (m), `active` = o jogo está a correr (não em pausa nem nos menus).
    */
-  update(dt: number, state: SoundState, camDist: number, active: boolean): void {
+  update(dt: number, state: CarSoundState, camDist: number, active: boolean): void {
     const ctx = this.ctx;
     if (!ctx) return;
     if (active !== this.active) {
@@ -129,14 +138,27 @@ export class GameAudio {
     if (!active || this.level === 'off') {
       // depois de o som descer, suspende o contexto
       this.idleTime += dt;
-      if (this.idleTime > 0.5 && ctx.state === 'running') void ctx.suspend();
+      if (this.idleTime > 0.5 && !this.offline && ctx.state === 'running') void (ctx as Ctx).suspend();
       return;
     }
     this.idleTime = 0;
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (!this.offline && ctx.state === 'suspended') void (ctx as Ctx).resume();
 
     const t = ctx.currentTime;
     const k = 0.025;
+    this.kartActive = isKartSound(state);
+    if (isKartSound(state)) {
+      // kart: o 2 tempos no lugar do elétrico; os pneus e a distância são os mesmos
+      Object.assign(this.curKart, state);
+      if (!this.kart) this.kart = new KartVoice(ctx, this.carIn(), this.noise);
+      this.kart.update(dt, state);
+      this.motorGain.gain.setTargetAtTime(0, t, k);
+      this.launchGain.gain.setTargetAtTime(0, t, k);
+      this.hissGain.gain.setTargetAtTime(0, t, k);
+      this.tyres(state, t, k, camDist);
+      return;
+    }
+    this.kart?.silence();
     const s = state;
     Object.assign(this.cur, s);
 
@@ -151,7 +173,11 @@ export class GameAudio {
     this.launchGain.gain.setTargetAtTime(0.05 * s.launch, t, k);
     this.hissFilter.frequency.setTargetAtTime(5200 + 2500 * s.rpm, t, k);
     this.hissGain.gain.setTargetAtTime(0.03 * s.load * Math.min(1, s.rpm * 3), t, k);
+    this.tyres(s, t, k, camDist);
+  }
 
+  /** pneus, corretores, barreira e distância à câmara (iguais nas duas vozes) */
+  private tyres(s: CarSoundState, t: number, k: number, camDist: number): void {
     // pneus
     this.rollFilter.frequency.setTargetAtTime(s.rollFreq, t, k);
     this.rollFilter.Q.setTargetAtTime(s.rollQ, t, k);
@@ -183,6 +209,10 @@ export class GameAudio {
     this.lastImpact = t;
     this.lastImpactGain = gain;
     const out = this.carIn();
+    if (this.scale.voice === 'twoStroke') {
+      this.tyreWall(ctx, out, t, gain);
+      return;
+    }
     // baque do chassis
     const o = ctx.createOscillator();
     o.type = 'sine';
@@ -211,11 +241,39 @@ export class GameAudio {
     n.stop(t + 0.14);
   }
 
+  /** parede de pneus do kart: baque grave e abafado de borracha, sem estalo */
+  private tyreWall(ctx: BaseAudioContext, out: AudioNode, t: number, gain: number): void {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(95, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.2);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.6 * gain, t + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    o.connect(og).connect(out);
+    o.start(t);
+    o.stop(t + 0.3);
+    const n = ctx.createBufferSource();
+    n.buffer = this.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 220 + 140 * gain;
+    bp.Q.value = 1.3;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.8 * gain, t + 0.004);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    n.connect(bp).connect(ng).connect(out);
+    n.start(t, Math.random() * 1.5);
+    n.stop(t + 0.18);
+  }
+
   /** sinais da cronometragem (contagem, volta, melhor volta, meta, inversão…) */
   cue(kind: Cue): void {
     const ctx = this.ctx;
     if (!ctx || this.level === 'off') return;
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (!this.offline && ctx.state === 'suspended') void (ctx as Ctx).resume();
     const t = ctx.currentTime + 0.01;
     const tone = (freq: number, at: number, dur: number, vol = 0.16, type: OscillatorType = 'triangle') => {
       const o = ctx.createOscillator();
@@ -265,8 +323,42 @@ export class GameAudio {
   }
 
   /** estado do som (para depuração e testes no browser) */
-  get debug(): { ready: boolean; state: string; level: SoundLevel; active: boolean; car: SoundState } {
-    return { ready: this.ctx != null, state: this.ctx?.state ?? 'none', level: this.level, active: this.active, car: { ...this.cur } };
+  get debug(): { ready: boolean; state: string; level: SoundLevel; active: boolean; car: CarSoundState } {
+    const car = this.kartActive ? { ...this.curKart } : { ...this.cur };
+    return { ready: this.ctx != null, state: this.ctx?.state ?? 'none', level: this.level, active: this.active, car };
+  }
+
+  /**
+   * Depuração (`?audiodebug`): renderiza uma sequência de estados (um por `dt`)
+   * num OfflineAudioContext com a mesma síntese, ao nível escolhido, e devolve
+   * as amostras (mono). Os toques na barreira vêm em `impacts` (ganho por frame).
+   */
+  async renderOffline(
+    frames: readonly CarSoundState[],
+    dt: number,
+    scale: AudioScale,
+    opts: { sampleRate?: number; camDist?: number; impacts?: readonly number[] } = {},
+  ): Promise<Float32Array> {
+    const sr = opts.sampleRate ?? 44100;
+    const ctx = new OfflineAudioContext(1, Math.ceil(frames.length * dt * sr) + sr / 4, sr);
+    const g = new GameAudio(false);
+    g.offline = true;
+    g.level = this.level === 'off' ? 'mid' : this.level;
+    g.scale = scale;
+    g.ctx = ctx;
+    g.build(ctx);
+    g.active = true;
+    g.applyMaster();
+    for (let i = 0; i < frames.length; i++) {
+      void ctx.suspend(i * dt).then(() => {
+        g.update(dt, frames[i], opts.camDist ?? scale.near, true);
+        const imp = opts.impacts?.[i] ?? 0;
+        if (imp > 0) g.impact(imp);
+        void ctx.resume();
+      });
+    }
+    const buf = await ctx.startRendering();
+    return buf.getChannelData(0);
   }
 
   // ---------- montagem ----------
@@ -299,7 +391,7 @@ export class GameAudio {
     this.applyMaster();
   }
 
-  private build(ctx: Ctx): void {
+  private build(ctx: BaseAudioContext): void {
     const sr = ctx.sampleRate;
     // ruído branco (2 s) e estalidos de gravilha (impulsos soltos que decaem depressa)
     this.noise = ctx.createBuffer(1, sr * 2, sr);
