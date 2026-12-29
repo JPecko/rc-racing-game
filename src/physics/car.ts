@@ -220,6 +220,14 @@ export class Car {
   /** acelerações no referencial do carro, filtradas (suspensão) */
   accLong = 0;
   accLat = 0;
+  /**
+   * Atitude da carroçaria sobre a suspensão (rad), para o desenho do carro:
+   * bodyPitch > 0 = frente baixa (mergulho ao travar), bodyRoll > 0 = inclina para a
+   * direita (curva à esquerda); bodyHeave (m) > 0 = carroçaria sobe.
+   */
+  bodyPitch = 0;
+  bodyRoll = 0;
+  bodyHeave = 0;
   /** estado do variador (ESC): modo marcha-atrás e tempo parado com o travão premido */
   private escReverse = false;
   private brakeWasHeld = false;
@@ -277,6 +285,7 @@ export class Car {
     this.steer = this.steerCmd = this.throttle = this.brake = 0;
     this.handsOff = 0;
     this.accLong = this.accLat = this.ayRaw = 0;
+    this.bodyPitch = this.bodyRoll = this.bodyHeave = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
   }
@@ -478,6 +487,9 @@ export class Car {
     this.accLong += (ax - this.accLong) * k;
     // ay > 0 = aceleração para a esquerda → carga para a direita
     this.accLat += (ay - this.accLat) * k;
+    // atitude da carroçaria (exagerada para se notar no ecrã)
+    this.bodyPitch = clamp(-this.accLong * 0.006, -0.09, 0.09);
+    this.bodyRoll = clamp(this.accLat * 0.007, -0.11, 0.11);
   }
 
   /**

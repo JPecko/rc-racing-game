@@ -695,7 +695,7 @@ export class Game {
 
   private render(dt: number): void {
     const car = this.car;
-    this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.accLong, car.accLat);
+    this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.bodyPitch, car.bodyRoll, car.bodyHeave);
     this.updateHop(dt);
     if (this.track.hasElevation) {
       this.track.query(car.x, car.z, this.carIndex, this.gq);

@@ -40,6 +40,7 @@ export class CarMesh {
   private readonly wheelScaleZ: number[];
   private readonly steer = [0, 0, 0, 0];
   private readonly spin = [0, 0, 0, 0];
+  private readonly bodyBaseY: number;
 
   constructor(params: CarParams, color: string, ghost = false, number = '7') {
     // marca para os efeitos de ecrã (desfocagem: os fantasmas têm movimento próprio)
@@ -58,6 +59,7 @@ export class CarMesh {
     const parts = keep(createPartsMaterial(), true);
     const rubber = keep(createRubberMaterial());
 
+    this.bodyBaseY = geo.bodyY;
     this.body.position.y = geo.bodyY;
     this.root.add(this.body);
     this.body.add(new THREE.Mesh(geo.paint, this.paintMat), new THREE.Mesh(geo.carbon, carbon), new THREE.Mesh(geo.sprung, parts));
@@ -119,16 +121,15 @@ export class CarMesh {
     }
   }
 
-  update(x: number, z: number, yaw: number, steer: number, wheelSpin: number[] | null, accLong = 0, accLat = 0): void {
+  update(x: number, z: number, yaw: number, steer: number, wheelSpin: number[] | null, bodyPitch = 0, bodyRoll = 0, bodyHeave = 0): void {
     this.root.position.set(x, 0, z);
     this.root.rotation.y = yaw;
     this.steer[0] = this.steer[1] = steer;
     if (wheelSpin) for (let i = 0; i < 4; i++) this.spin[i] = wheelSpin[i];
     this.updateWheels();
-    // inclinação visual pela transferência de carga (exagerada para se notar)
-    const pitch = THREE.MathUtils.clamp(accLong * 0.006, -0.09, 0.09);
-    const roll = THREE.MathUtils.clamp(accLat * 0.007, -0.11, 0.11);
-    this.body.rotation.set(roll, 0, pitch);
+    // atitude da carroçaria sobre a suspensão (vem da física: Car.bodyPitch/Roll/Heave)
+    this.body.rotation.set(bodyRoll, 0, -bodyPitch);
+    this.body.position.y = this.bodyBaseY + bodyHeave;
   }
 
   private readonly mA = new THREE.Matrix4();
