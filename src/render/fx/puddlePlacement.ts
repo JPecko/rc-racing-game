@@ -63,6 +63,8 @@ function hashString(s: string): number {
  * a outra metade encostada à barreira (meio dentro, meio fora).
  */
 export function placePuddles(track: Track): PuddleSpot[] {
+  // disciplinas sem poças (kart v1)
+  if (!track.disc.fx.puddles) return [];
   const n = track.count;
   const step = track.length / n;
   const hw = track.halfWidth;

@@ -535,6 +535,9 @@ export class Game {
   private onTrackChanged(): void {
     const disc = this.track.disc;
     this.skidMarks.feel = disc.feel;
+    this.skidMarks.fx = disc.fx;
+    this.dust.scale = disc.fx.dustSize;
+    this.reflections.setScale({ height: disc.fx.reflectionHeight, near: disc.fx.reflectionNear, far: disc.fx.reflectionFar, maxLead: disc.fx.reflectionMaxLead });
     audio.scale = disc.audio;
     this.sound = createSoundModel(disc.audio);
     this.shadows.onTrackScene(this.trackScene, this.track);
@@ -784,6 +787,8 @@ export class Game {
 
   private render(dt: number): void {
     const car = this.car;
+    this.carMesh.follow?.(car);
+    this.carMesh.setOnboard?.(this.rig.mode === 'onboard' && !this.debugView);
     this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.bodyPitch, car.bodyRoll, car.bodyHeave);
     this.updateHop(dt);
     if (this.track.hasElevation) {
@@ -847,6 +852,7 @@ export class Game {
 
     // HUD
     this.hud.setSpeed(car.speed);
+    this.hud.setVehicleGauges(car, this.logStats);
     this.hud.setSurface(this.surfaces.dominant().name);
     if (this.race) {
       this.renderRace(this.race);
@@ -874,7 +880,7 @@ export class Game {
     }
 
     // nível de detalhe das árvores digitalizadas, pela distância à câmara
-    updateEnvironmentLod(this.rig.camera);
+    updateEnvironmentLod(this.rig.camera, this.track.disc.fx.vegetationLod);
     this.renderer.info.reset();
     // ?stats: espera pela GPU antes/depois de cada passagem para medir o tempo real (ms)
     const t0 = this.gpuSync();

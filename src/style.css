@@ -1958,3 +1958,87 @@ button:focus-visible {
   font-size: 12px;
   color: var(--bad);
 }
+
+/* kart: conta-rotações por cima da velocidade (criado em hud.ts) */
+.speed .rpm {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.speed .rpm small {
+  font-weight: 500;
+  opacity: 0.7;
+}
+.speed .rpm-bar {
+  position: relative;
+  height: 4px;
+  margin: 4px 0 2px;
+  min-width: 130px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.speed .rpm-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+}
+.speed .rpm-bar b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: var(--bad);
+  opacity: 0.55;
+}
+.speed .rpm.red .rpm-value,
+.speed .rpm.red small {
+  color: var(--bad);
+}
+.speed .rpm.red .rpm-bar i {
+  background: var(--bad);
+}
+
+/* kart: painel ?stats (motor, embraiagem, cargas das rodas, κ do eixo) */
+.kart-stats {
+  right: 16px;
+  bottom: 168px;
+  min-width: 250px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.kart-stats .good {
+  color: var(--good);
+}
+.kart-stats .bad {
+  color: var(--bad);
+}
+.kart-stats table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.kart-stats th {
+  color: var(--mute);
+  font-weight: 500;
+  text-align: left;
+  padding: 2px 4px 2px 0;
+}
+.kart-stats td {
+  text-align: right;
+  padding: 2px 0 2px 6px;
+}
+.kart-stats td small {
+  display: block;
+  color: var(--mute);
+  font-size: 11px;
+}
+.kart-stats td.air {
+  color: var(--accent);
+  font-weight: 700;
+}
+.kart-stats .hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--mute);
+}

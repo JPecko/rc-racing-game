@@ -15,7 +15,11 @@ export const CSM_FAR = 180;
  */
 const SPLIT_FROM = 4;
 const SPLIT_LAMBDA = 0.9;
-export const CSM_SPLIT = SPLIT_LAMBDA * Math.sqrt(SPLIT_FROM * CSM_FAR) + (1 - SPLIT_LAMBDA) * (SPLIT_FROM + (CSM_FAR - SPLIT_FROM) / 2);
+/** divisão entre as duas cascatas para outra escala (kart: a partir de 8 m, até 300 m) */
+export function csmSplit(from: number, far: number): number {
+  return SPLIT_LAMBDA * Math.sqrt(from * far) + (1 - SPLIT_LAMBDA) * (from + (far - from) / 2);
+}
+export const CSM_SPLIT = csmSplit(SPLIT_FROM, CSM_FAR);
 /** sobreposição das fatias (a cascata longe começa um pouco antes do fim da perto), para a mistura */
 const OVERLAP = 0.8;
 /** espaço acima da fatia, na direção do sol, para apanhar a sombra de copas altas fora dela (m) */
@@ -38,8 +42,8 @@ export class CameraCascade {
   private radius = 0;
 
   constructor(
-    private readonly near: number,
-    private readonly far: number,
+    private near: number,
+    private far: number,
     size: number,
     /** desfocagem PCF, em texels */
     private readonly pcfRadius: number,
@@ -99,6 +103,12 @@ export class CameraCascade {
     shadow.needsUpdate = true;
   }
 
+  /** muda a fatia do campo de visão (outra disciplina) */
+  setRange(near: number, far: number): void {
+    this.near = near;
+    this.far = far;
+  }
+
   get halfSize(): number {
     return this.radius;
   }
@@ -107,6 +117,14 @@ export class CameraCascade {
 /** as duas cascatas da câmara: perto [0, CSM_SPLIT] e longe [CSM_SPLIT·0,8, CSM_FAR] */
 export function cameraCascades(high: boolean): CameraCascade[] {
   return [new CameraCascade(0, CSM_SPLIT, high ? 2048 : 1536, 1.6, 1), new CameraCascade(CSM_SPLIT * OVERLAP, CSM_FAR, high ? 2048 : 1024, 1.2, 2)];
+}
+
+/** reenquadra as duas cascatas de {@link cameraCascades} para outra escala (m) */
+export function setCascadeRanges(cascades: CameraCascade[], splitFrom: number, far: number): void {
+  if (cascades.length < 2) return;
+  const split = csmSplit(splitFrom, far);
+  cascades[0].setRange(0, split);
+  cascades[1].setRange(split * OVERLAP, far);
 }
 
 /**

@@ -25,8 +25,8 @@ export function preloadEnvironment(opts: { timeoutMs?: number; onProgress?: (don
   return preloadAssets(Object.values(ENV_ASSETS), opts);
 }
 
-/** distâncias (m) de troca de nível de detalhe */
-const LOD_DIST = [26, 60];
+/** distâncias (m) de troca de nível de detalhe (as do RC; cada disciplina dá as suas em `fx.vegetationLod`) */
+const LOD_DIST: readonly number[] = [26, 60];
 /** margem para não andar a trocar de nível na fronteira */
 const LOD_HYST = 2;
 
@@ -54,7 +54,7 @@ class LodInstances {
     this.level = new Int8Array(n).fill(-1);
   }
 
-  update(cam: THREE.Vector3): void {
+  update(cam: THREE.Vector3, lodDist: readonly number[]): void {
     const n = this.level.length;
     const last = this.levels.length - 1;
     let changed = false;
@@ -62,7 +62,7 @@ class LodInstances {
       const d = Math.hypot(this.pos[i * 3] - cam.x, this.pos[i * 3 + 1] - cam.y, this.pos[i * 3 + 2] - cam.z);
       const prev = this.level[i];
       let l = 0;
-      while (l < last && d > LOD_DIST[l] + (prev > l ? -LOD_HYST : LOD_HYST)) l++;
+      while (l < last && d > lodDist[l] + (prev > l ? -LOD_HYST : LOD_HYST)) l++;
       if (l !== prev) {
         this.level[i] = l;
         changed = true;
@@ -97,8 +97,8 @@ export function clearEnvironmentLod(): void {
 }
 
 /** chamar uma vez por frame, antes de desenhar: escolhe o nível de detalhe das árvores */
-export function updateEnvironmentLod(camera: THREE.Camera): void {
-  for (const r of lodRegistry) r.update(camera.position);
+export function updateEnvironmentLod(camera: THREE.Camera, lodDist: readonly number[] = LOD_DIST): void {
+  for (const r of lodRegistry) r.update(camera.position, lodDist);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,7 +205,7 @@ export function buildScannedTrees(plan: EnvPlan): THREE.Group | null {
   });
   // primeira escolha de níveis (a câmara ainda não existe: centro da pista)
   const c = new THREE.Vector3(plan.cx, 2, plan.cz);
-  for (const r of lodRegistry) r.update(c);
+  for (const r of lodRegistry) r.update(c, LOD_DIST);
   return g;
 }
 

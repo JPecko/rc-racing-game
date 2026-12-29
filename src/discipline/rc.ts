@@ -40,6 +40,7 @@ export const RC: Discipline = {
   },
   camera: {
     chase: { dist: 2.6, distPerSpeed: 0.04, height: 1.55, heightPerSpeed: 0.02, ahead: 1.2, lookY: 0.1, fov: 58 },
+    stand: { height: 3.65, zoomGain: 900, zoomOffset: 8, fovMin: 18, fovMax: 55, lookY: 0.05 },
     topHeight: 16,
     topBack: 4,
     near: 0.05,
@@ -56,6 +57,20 @@ export const RC: Discipline = {
     dustSpeedGain: 0.01,
     skidWidth: 0.04,
     skidSegment: 0.05,
+  },
+  fx: {
+    dustSize: 1,
+    skidWidthFront: 0.04,
+    skidBreak: 0.6,
+    shadowHalf: 11,
+    csmFar: 180,
+    csmSplitFrom: 4,
+    reflectionHeight: 0.1,
+    reflectionNear: 0.05,
+    reflectionFar: 150,
+    reflectionMaxLead: 0.6,
+    vegetationLod: [26, 60],
+    puddles: true,
   },
   audio: {
     voice: 'electric',
