@@ -1677,6 +1677,10 @@ button:focus-visible {
   padding: 6px 2px;
   font-size: 12px;
 }
+/* "Guardar como nova": linha própria, por cima dos outros */
+.ed-actions.small [data-act='save-new'] {
+  grid-column: 1 / -1;
+}
 .ed-actions button.blocked {
   opacity: 0.55;
 }

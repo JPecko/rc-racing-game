@@ -11,6 +11,7 @@ import type { TrackDef } from '../track/track';
 import { SURFACES, type SurfaceId } from '../physics/surfaces';
 import {
   EDITOR_TEST_ID,
+  MAX_NAME_LENGTH,
   MAX_VERTICES,
   WIDTH_RANGE,
   defFromCustom,
@@ -330,6 +331,50 @@ export function createTrackEditor(root: HTMLElement, host: EditorHost): TrackEdi
     status(`Pista "${f.name}" guardada.`);
     updatePanel();
     return true;
+  }
+
+  /**
+   * Guardar pelo botão ou Ctrl+S. Se o nome mudou em relação à pista guardada
+   * com o mesmo id, pergunta: pista nova ou substituir a antiga? (assim uma pista
+   * desenhada por cima de outra já guardada não a apaga sem aviso)
+   */
+  function requestSave(): void {
+    commit();
+    const f = model.file;
+    const existing = getCustomTrack(f.id);
+    if (!existing || existing.name.trim() === f.name.trim()) {
+      save();
+      return;
+    }
+    showDialog(
+      `<h2>Guardar pista</h2>
+       <p class="sub">Mudaste o nome de <strong>${esc(existing.name)}</strong> para <strong>${esc(f.name)}</strong>. É uma pista nova, ou queres substituir a <strong>${esc(existing.name)}</strong>?</p>
+       <div class="buttons">
+         <button data-sv="new" class="primary">Guardar como pista nova</button>
+         <button data-sv="replace">Substituir «${esc(existing.name)}»</button>
+         <button data-sv="cancel">Cancelar</button>
+       </div>`,
+      (btn) => {
+        const k = btn.dataset.sv;
+        if (!k) return;
+        hideDialog();
+        if (k === 'new') saveAsNew();
+        else if (k === 'replace') save();
+      },
+    );
+  }
+
+  /** guarda a pista aberta como pista nova (id novo); a original, se estava guardada, fica como estava */
+  function saveAsNew(): void {
+    commit();
+    const f = structuredClone(model.file);
+    const original = getCustomTrack(f.id);
+    f.id = newCustomTrackId();
+    f.createdAt = Date.now();
+    // mesmo nome da original: distingue-a na lista
+    if (original && original.name.trim() === f.name.trim()) f.name = `${f.name} (cópia)`.slice(0, MAX_NAME_LENGTH);
+    loadFile(f);
+    if (save()) status(`Guardada como pista nova: "${f.name}"${original ? ` (a "${original.name}" ficou como estava)` : ''}.`);
   }
 
   function test(): void {
@@ -661,7 +706,10 @@ export function createTrackEditor(root: HTMLElement, host: EditorHost): TrackEdi
           test();
           break;
         case 'save':
-          save();
+          requestSave();
+          break;
+        case 'save-new':
+          saveAsNew();
           break;
         case 'open':
           openDialog();
@@ -884,7 +932,7 @@ export function createTrackEditor(root: HTMLElement, host: EditorHost): TrackEdi
         // guardar a partir de um campo: o valor entra primeiro (change no blur)
         e.preventDefault();
         (t as HTMLInputElement).blur();
-        save();
+        requestSave();
       }
       return;
     }
@@ -893,7 +941,7 @@ export function createTrackEditor(root: HTMLElement, host: EditorHost): TrackEdi
     if (mod) {
       if (k === 'z' && !e.shiftKey) undo();
       else if ((k === 'z' && e.shiftKey) || k === 'y') redo();
-      else if (k === 's') save();
+      else if (k === 's') requestSave();
       else return; // outros atalhos do navegador (copiar, recarregar…)
       e.preventDefault();
       return;
@@ -1040,6 +1088,7 @@ function template(): string {
       <button data-act="save" title="Guardar (Ctrl+S)">Guardar</button>
     </div>
     <div class="ed-actions small">
+      <button data-act="save-new" title="Guardar com outro id, sem mexer na pista guardada">Guardar como nova</button>
       <button data-act="open">Abrir…</button>
       <button data-act="export" title="Descarregar o ficheiro .rcpista.json">Exportar</button>
       <button data-act="import" title="Abrir um ficheiro .rcpista.json">Importar</button>
