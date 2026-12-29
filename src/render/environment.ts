@@ -23,9 +23,15 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
 
   if (plan.stand) buildStand(b, plan.stand, rnd);
   for (const p of plan.pits) buildPit(b, p, p.color, rnd);
+  // kart: bancada, tendas do paddock e edifícios do recinto
+  if (plan.grandstand) buildGrandstand(b, plan.grandstand, plan.grandstand.length, rnd);
+  for (const p of plan.kartPits) buildKartTent(b, p, p.color, rnd);
+  if (plan.buildings.length) g.add(buildBuildings(plan));
+  if (plan.vineRows.length) g.add(buildVines(plan));
+  if (plan.solarRows.length) g.add(buildSolar(plan));
   if (plan.container) g.add(buildContainer(plan.container));
   if (plan.tower) g.add(buildTower(b, plan.tower, track.def.name));
-  g.add(buildFlags(b, plan.flags));
+  g.add(buildFlags(b, plan.flags, track.disc.id === 'kart' ? 'KARTING' : 'RC CLUBE'));
   g.add(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
@@ -211,6 +217,198 @@ function buildPit(b: Batch, f: Frame, color: string, rnd: () => number): void {
   b.box(0.5, 0.35, 0.32, rnd() < 0.5 ? '#2a68c8' : '#c8302a', f, 1.1, 0.17, -0.8, 'plastic', rnd() * 0.4);
 }
 
+/**
+ * Bancada de espetadores de um kartódromo: degraus de betão com bancos de
+ * plástico, guarda à frente, cobertura em consola e alguns espetadores. O +Z
+ * local aponta para a pista; a frente fica em z = +2.
+ */
+function buildGrandstand(b: Batch, f: Frame, length: number, rnd: () => number): void {
+  const concrete = '#b9b5ac';
+  const steel = '#6a6f76';
+  const ROWS = 5;
+  const DEPTH = 0.85;
+  const RISE = 0.45;
+  const front = 2;
+  for (let r = 0; r < ROWS; r++) {
+    const z = front - DEPTH * (r + 0.5);
+    const top = 0.4 + RISE * r;
+    b.box(length, top, DEPTH, concrete, f, 0, top / 2, z, 'matte', 0, true);
+    // bancos (em blocos de cor, como as cadeiras de plástico)
+    const seats = ['#1d4f91', '#c8302a', '#f2b705'];
+    for (let x = -length / 2 + 0.3; x < length / 2 - 0.3; x += 2) {
+      b.box(1.85, 0.08, 0.38, seats[(r + Math.floor((x + length) / 6)) % seats.length], f, x + 0.95, top + 0.04, z - 0.1, 'plastic');
+    }
+  }
+  const back = front - DEPTH * ROWS;
+  const topY = 0.4 + RISE * (ROWS - 1);
+  b.box(length, topY + 2.6, 0.2, concrete, f, 0, (topY + 2.6) / 2, back - 0.1, 'matte', 0, true);
+  // guarda da frente e das pontas
+  b.box(length, 1.0, 0.08, '#d0d0cc', f, 0, 0.5, front + 0.04, 'matte');
+  for (const x of [-length / 2, length / 2]) b.box(0.15, topY + 1.1, DEPTH * ROWS, concrete, f, x, (topY + 1.1) / 2, front - (DEPTH * ROWS) / 2, 'matte', 0, true);
+  // cobertura em consola, presa à parede de trás
+  for (let x = -length / 2 + 0.5; x <= length / 2 - 0.4; x += length / Math.max(1, Math.round(length / 6))) {
+    b.box(0.14, 0.14, DEPTH * ROWS + 0.6, steel, f, x, topY + 2.7, back + (DEPTH * ROWS) / 2 + 0.2, 'metal', 0, true);
+  }
+  b.add(BOX.clone().scale(length + 0.6, 0.08, DEPTH * ROWS + 1), '#e4e4e0', f, 0, topY + 2.82, back + (DEPTH * ROWS) / 2 + 0.3, 'metal', -0.06, 0, 0, true);
+  // espetadores: só alguns lugares ocupados
+  const shirts = ['#1d4f91', '#c8302a', '#2f2f2f', '#e5c21e', '#3c8a3c', '#e8e8e8', '#7a2a8c'];
+  for (let r = 0; r < ROWS; r++) {
+    for (let x = -length / 2 + 0.6; x < length / 2 - 0.4; x += 0.7) {
+      if (rnd() > 0.32) continue;
+      const z = front - DEPTH * (r + 0.5) - 0.05;
+      const y = 0.4 + RISE * r + 0.08;
+      const shirt = shirts[Math.floor(rnd() * shirts.length)];
+      const skin = rnd() < 0.5 ? '#d9a37e' : '#a8754f';
+      b.box(0.4, 0.55, 0.26, shirt, f, x, y + 0.3, z, 'matte');
+      b.box(0.36, 0.14, 0.42, '#2c3a55', f, x, y + 0.07, z + 0.12, 'matte');
+      b.add(SPHERE.clone().scale(0.21, 0.24, 0.22), skin, f, x, y + 0.72, z, 'matte');
+    }
+  }
+}
+
+/**
+ * Tenda de uma equipa no paddock (5 × 5 m): estrutura de alumínio, lona com
+ * aba, um kart no cavalete, caixa de ferramentas, pneus e cadeiras. O +Z local
+ * aponta para a pista (a frente da tenda, aberta).
+ */
+function buildKartTent(b: Batch, f: Frame, color: string, rnd: () => number): void {
+  const steel = '#c4c8cc';
+  const S = 2.45;
+  const H = 2.5;
+  for (const x of [-S, S]) for (const z of [-S, S]) b.add(CYL.clone().scale(0.05, H, 0.05), steel, f, x, H / 2, z, 'metal');
+  const roof = new THREE.ConeGeometry(S * Math.SQRT2 + 0.1, 0.9, 4, 1, true);
+  roof.rotateY(Math.PI / 4);
+  b.add(roof, color, f, 0, H + 0.45, 0, 'fabric', 0, 0, 0, true);
+  for (const [w, d, x, z] of [
+    [S * 2 + 0.08, 0.02, 0, S + 0.02],
+    [S * 2 + 0.08, 0.02, 0, -S - 0.02],
+    [0.02, S * 2 + 0.08, S + 0.02, 0],
+    [0.02, S * 2 + 0.08, -S - 0.02, 0],
+  ]) {
+    b.box(w, 0.3, d, color, f, x, H - 0.13, z, 'fabric');
+  }
+  // parede de trás em lona
+  b.box(S * 2, H - 0.3, 0.03, color, f, 0, (H - 0.3) / 2, -S, 'fabric');
+  // kart no cavalete
+  const kx = (rnd() - 0.5) * 1.2;
+  b.box(0.5, 0.45, 0.9, '#3a3d42', f, kx, 0.22, 0.6, 'metal');
+  const body = ['#c8302a', '#1d4f91', '#f2b705', '#1f8a4c', '#e8e8e8'][Math.floor(rnd() * 5)];
+  b.box(1.3, 0.08, 1.95, '#2a2d31', f, kx, 0.52, 0.6, 'metal');
+  b.box(1.05, 0.22, 0.6, body, f, kx, 0.66, 1.35, 'plastic');
+  for (const sx of [-0.62, 0.62]) b.box(0.18, 0.2, 0.9, body, f, kx + sx, 0.66, 0.5, 'plastic');
+  b.box(0.45, 0.55, 0.12, '#222', f, kx, 0.82, 0.0, 'plastic');
+  for (const sx of [-0.66, 0.66]) {
+    for (const [sz, r, w] of [
+      [1.3, 0.13, 0.14],
+      [-0.1, 0.14, 0.2],
+    ]) b.add(CYL.clone().scale(r * 2, w, r * 2), '#151515', f, kx + sx, 0.56, 0.6 + sz - 0.6, 'plastic', 0, 0, Math.PI / 2);
+  }
+  // caixa de ferramentas, pneus empilhados e cadeiras
+  b.box(0.7, 0.9, 0.45, '#c8302a', f, -1.7, 0.45, -1.9, 'metal');
+  for (let k = 0; k < 3; k++) b.add(CYL.clone().scale(0.27, 0.13, 0.27), '#151515', f, 1.8, 0.07 + k * 0.14, -1.8, 'plastic');
+  b.box(1.6, 0.04, 0.7, '#d6d6d2', f, 0.6, 0.74, -1.9, 'plastic');
+  for (const x of [-0.1, 1.3]) for (const z of [-2.15, -1.65]) b.add(CYL.clone().scale(0.03, 0.72, 0.03), '#888', f, x, 0.36, z, 'metal');
+  for (const x of [-1.2, 2.0]) {
+    b.box(0.45, 0.04, 0.42, '#2a2a2a', f, x, 0.45, 1.6, 'fabric');
+    b.add(BOX.clone().scale(0.45, 0.45, 0.03), '#2a2a2a', f, x, 0.68, 1.39, 'fabric', -0.15, 0, 0);
+  }
+}
+
+/**
+ * Edifícios do recinto (plantas do OSM): paredes e telhado plano, extrudidos e
+ * fundidos num só objeto com cor por vértice (telhado e paredes).
+ */
+function buildBuildings(plan: EnvPlan): THREE.Mesh {
+  const geos: THREE.BufferGeometry[] = [];
+  const roof = new THREE.Color();
+  const wall = new THREE.Color();
+  for (const bd of plan.buildings) {
+    // forma no plano XY com y = −z do mundo; depois a extrusão (+Z) passa a ser a altura
+    const shape = new THREE.Shape(bd.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: bd.height, bevelEnabled: false });
+    geo.rotateX(-Math.PI / 2);
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    roof.set(bd.roof);
+    wall.set(bd.wall);
+    // grupo 0 = tampas (telhado e chão), grupo 1 = paredes; as paredes escurecem junto ao chão
+    const pos = geo.attributes.position;
+    for (const gr of geo.groups) {
+      for (let i = gr.start; i < gr.start + gr.count; i++) {
+        const v = geo.index ? geo.index.getX(i) : i;
+        const c = gr.materialIndex === 0 ? roof : wall;
+        const k = gr.materialIndex === 0 ? 1 : 0.78 + 0.22 * Math.min(1, pos.getY(v) / 1.5);
+        col[v * 3] = c.r * k;
+        col[v * 3 + 1] = c.g * k;
+        col[v * 3 + 2] = c.b * k;
+      }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.clearGroups();
+    geos.push(geo.index ? geo.toNonIndexed() : geo);
+  }
+  const merged = mergeGeometries(geos)!;
+  geos.forEach((x) => x.dispose());
+  merged.computeVertexNormals();
+  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** filas de cepas das vinhas: uma sebe baixa por fila (instanciada) */
+function buildVines(plan: EnvPlan): THREE.InstancedMesh {
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  geo.translate(0, 0.5, 0);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 }), plan.vineRows.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const col = new THREE.Color();
+  const rnd = mulberry32(57);
+  plan.vineRows.forEach((r, i) => {
+    q.setFromAxisAngle(up, r.rot);
+    m.compose(new THREE.Vector3(r.x, 0, r.z), q, new THREE.Vector3(r.len, 1.1 + rnd() * 0.2, 0.7));
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, col.set('#738f3a').offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.06));
+  });
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** central solar: as filas de painéis inclinados para sul, em cima de postes (instanciadas) */
+function buildSolar(plan: EnvPlan): THREE.Group {
+  const g = new THREE.Group();
+  const rows = plan.solarRows;
+  const panel = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 0.06, 1),
+    new THREE.MeshStandardMaterial({ color: '#1b2741', roughness: 0.25, metalness: 0.5 }),
+    rows.length,
+  );
+  const legs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.1), new THREE.MeshStandardMaterial({ color: '#8d939b', roughness: 0.5, metalness: 0.6 }), rows.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  rows.forEach((r, i) => {
+    // inclinação de 25° a virar o lado de sul (+z) para o sol
+    const tilt = (25 * Math.PI) / 180;
+    const sign = Math.cos(r.rot) >= 0 ? 1 : -1;
+    e.set(sign * tilt, r.rot, 0, 'YXZ');
+    q.setFromEuler(e);
+    m.compose(new THREE.Vector3(r.x, 1.5, r.z), q, new THREE.Vector3(r.len, 1, r.w));
+    panel.setMatrixAt(i, m);
+    e.set(0, r.rot, 0, 'YXZ');
+    q.setFromEuler(e);
+    m.compose(new THREE.Vector3(r.x, 0.6, r.z), q, new THREE.Vector3(r.len * 0.98, 1.2, 1));
+    legs.setMatrixAt(i, m);
+  });
+  panel.castShadow = legs.castShadow = true;
+  panel.receiveShadow = true;
+  g.add(panel, legs);
+  return g;
+}
+
 function buildContainer(f: Frame): THREE.Mesh {
   const c = makeCanvas(256, 64);
   const ctx = c.getContext('2d')!;
@@ -262,7 +460,7 @@ function buildTower(b: Batch, f: Frame, name: string): THREE.Mesh {
   return panel;
 }
 
-function buildFlags(b: Batch, flags: Frame[]): THREE.Object3D {
+function buildFlags(b: Batch, flags: Frame[], label: string): THREE.Object3D {
   if (flags.length === 0) return new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
   const W = 0.55;
@@ -308,7 +506,7 @@ function buildFlags(b: Batch, flags: Frame[]): THREE.Object3D {
   ctx.font = 'bold 58px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('RC CLUBE', 0, 0, 330);
+  ctx.fillText(label, 0, 0, 330);
   ctx.restore();
   const tex = canvasTexture(c);
   const mesh = new THREE.Mesh(
@@ -323,9 +521,12 @@ function buildFlags(b: Batch, flags: Frame[]): THREE.Object3D {
 function buildFence(b: Batch, plan: EnvPlan, rnd: () => number, track: Track): THREE.Group {
   const g = new THREE.Group();
   const f = plan.fence;
-  const H = 1.0;
+  const H = plan.fenceHeight;
   const STEP = 2.5;
-  const corners: [number, number][] = [
+  // faixas: 0,55 m de altura na vedação de 1 m do RC, ~0,9 m na de 2 m do kart
+  const BH = H > 1.5 ? 0.9 : 0.55;
+  // retângulo à volta da pista, ou o limite do recinto real
+  const corners: [number, number][] = plan.fencePoly ?? [
     [f.minX, f.minZ],
     [f.maxX, f.minZ],
     [f.maxX, f.maxZ],
@@ -336,9 +537,9 @@ function buildFence(b: Batch, plan: EnvPlan, rnd: () => number, track: Track): T
   const netUv: number[] = [];
   const banners: THREE.BufferGeometry[] = [];
   const origin: Frame = { x: 0, z: 0, rot: 0 };
-  for (let s = 0; s < 4; s++) {
+  for (let s = 0; s < corners.length; s++) {
     const [ax, az] = corners[s];
-    const [bx, bz] = corners[(s + 1) % 4];
+    const [bx, bz] = corners[(s + 1) % corners.length];
     const len = Math.hypot(bx - ax, bz - az);
     const n = Math.max(1, Math.round(len / STEP));
     const dx = (bx - ax) / n;
@@ -363,12 +564,12 @@ function buildFence(b: Batch, plan: EnvPlan, rnd: () => number, track: Track): T
       // faixas em ~1/3 dos troços
       if (rnd() < 0.34) {
         const row = Math.floor(rnd() * BANNER_ROWS);
-        const bg = new THREE.BoxGeometry(seg - 0.12, 0.55, 0.012);
+        const bg = new THREE.BoxGeometry(seg - 0.12, BH, 0.012);
         const uv = bg.attributes.uv;
         for (let i = 0; i < uv.count; i++) uv.setY(i, (row + uv.getY(i)) / BANNER_ROWS);
         bg.applyMatrix4(
           new THREE.Matrix4().compose(
-            new THREE.Vector3((x0 + x1) / 2, 0.55, (z0 + z1) / 2),
+            new THREE.Vector3((x0 + x1) / 2, H > 1.5 ? 0.75 : 0.55, (z0 + z1) / 2),
             new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)),
             new THREE.Vector3(1, 1, 1),
           ),
@@ -411,6 +612,14 @@ const BANNER_ROWS = 4;
  * pista e a modalidade/campeonato do piso que domina a volta.
  */
 function bannersFor(track: Track): [string, string, string, string?][] {
+  if (track.disc.id === 'kart') {
+    return [
+      [track.def.name.toUpperCase(), '#1d4f91', '#ffffff', 'kart 125 · 2 tempos'],
+      ['PNEUS PITÃO', '#f2b705', '#151515', 'slicks e pneus de chuva para kart'],
+      ['OFICINA DO ZÉ', '#c8302a', '#ffffff', 'motores · chassis · afinações'],
+      ['TROFÉU KART 125', '#222222', '#ffb21e', 'campeonato regional'],
+    ];
+  }
   const count = new Map<string, { name: string; n: number }>();
   for (let i = 0; i < track.count; i++) {
     const s = track.surfaceAt(i);

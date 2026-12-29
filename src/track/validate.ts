@@ -79,7 +79,8 @@ export interface ValidationReport {
 // calibrados nas pistas do jogo (191–394 m de volta; a maior área é a do Grand
 // Slam, 130,6 × 44,1 m ≈ 5760 m²); o significado de cada um:
 //  - tightMargin: folga mínima entre o raio do eixo e meia largura (m)
-//  - sectionGap: distância mínima entre eixos de troços não adjacentes, além da largura (m)
+//  - sectionGap: distância mínima entre eixos de troços não adjacentes, além da largura (m); com
+//    escapatória, além da largura do asfalto (a escapatória encolhe entre troços próximos)
 //  - sectionAlong: dois troços só se comparam se estiverem a mais disto ao longo da volta (m)
 //  - maxArea / maxSide: área (m²) e lado (m) máximos, com barreiras (RC: ~1,3× o Grand Slam; a textura do chão é única)
 //  - standClearance: palanque a pelo menos isto da barreira (m)
@@ -353,8 +354,11 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
     }
   }
 
-  // troços demasiado próximos (barreiras sobrepostas) ou a pista a cruzar-se
-  const clearance = bw + R.sectionGap;
+  // troços demasiado próximos (barreiras sobrepostas) ou a pista a cruzar-se. Com
+  // escapatória conta o asfalto: a escapatória encolhe sozinha onde dois troços se
+  // aproximam (fica uma parede de pneus a meio, Track.barrierAt), por isso basta
+  // que sobre sectionGap entre as bordas para a relva e as paredes
+  const clearance = (track.barrierHalf > hw ? 2 * hw : bw) + R.sectionGap;
   const { close } = closeSections(track, clearance);
   for (const c of close) {
     const at: [number, number] = [+((track.px[c.a] + track.px[c.b]) / 2).toFixed(2), +((track.pz[c.a] + track.pz[c.b]) / 2).toFixed(2)];

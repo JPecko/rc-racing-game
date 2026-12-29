@@ -105,7 +105,9 @@ export const KART: Discipline = {
     maxArea: 200000,
     maxSide: 500,
     tightMargin: 1.5,
-    sectionGap: 4,
+    // entre as bordas do asfalto de dois troços (a escapatória encolhe entre eles): 2,5 m de
+    // relva de cada lado mais as duas paredes de pneus. Palmela tem 14 m nos troços mais juntos
+    sectionGap: 6,
     sectionAlong: 60,
     standClearance: 5,
     cornerRadius: 45,
