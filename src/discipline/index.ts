@@ -1,11 +1,13 @@
 import { RC } from './rc';
+import { KART } from './kart';
 import type { Discipline, DisciplineId } from './types';
 
 export type { Discipline, DisciplineId } from './types';
 export { RC } from './rc';
+export { KART } from './kart';
 
-/** disciplinas registadas (o kart entra na fase 2) */
-const REGISTRY: Partial<Record<DisciplineId, Discipline>> = { rc: RC };
+/** disciplinas registadas */
+const REGISTRY: Partial<Record<DisciplineId, Discipline>> = { rc: RC, kart: KART };
 
 export const DISCIPLINE_IDS: readonly DisciplineId[] = ['rc', 'kart'];
 

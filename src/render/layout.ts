@@ -122,7 +122,8 @@ export function shadowOffset(h: number): [number, number] {
 export function planEnvironment(track: Track): EnvPlan {
   const rnd = mulberry32(7);
   const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
-  const hw = track.halfWidth;
+  // até às barreiras (com escapatória, o cenário fica para lá dela)
+  const hw = track.barrierHalf;
   /** distância do ponto (x,z) à berma da pista (negativa = em cima da pista) */
   const edgeDist = (x: number, z: number) => Math.abs(track.query(x, z, -1, q).lateral) - hw;
 

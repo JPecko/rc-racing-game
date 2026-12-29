@@ -14,6 +14,7 @@ export const RC: Discipline = {
   createVehicle: () => new Car(BUGGY_1_10),
   track: {
     sampleSpacing: 0.2,
+    curvatureWindow: 1,
     kerbWidth: 0.32,
     kerbAutoRadius: 6.5,
     kerbExtend: 0.6,
@@ -21,6 +22,7 @@ export const RC: Discipline = {
     crossingClearance: 0.55,
     overlapMargin: 1.5,
     tunnelLength: 9,
+    barrierRadius: 0.07,
   },
   // tubo de PVC / mangueira
   barrier: {

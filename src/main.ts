@@ -5,7 +5,7 @@ import { isFinished, tracksInUse } from './game/competition';
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { SAMPLE_TRACK, allTracks, trackById } from './track/tracks';
+import { KART_TRACKS, SAMPLE_TRACK, allTracks, trackById } from './track/tracks';
 import { onCustomTracksChanged } from './track/customTracks';
 import { EDITOR_TEST_ID } from './track/customFormat';
 import { courseId } from './track/direction';
@@ -14,7 +14,7 @@ import { createTrackEditor, type EditorHost } from './editor/editor';
 import { audio, SOUND_LEVEL_LABELS, type SoundLevel } from './audio/audio';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
-import { blurActive } from './ui/html';
+import { blurActive, esc } from './ui/html';
 import { enhanceSelects } from './ui/select';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
 import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
@@ -72,7 +72,9 @@ const trackSel = $<HTMLSelectElement>('menu-track-select');
 const taTrack = () => trackById(trackSel.value) ?? SAMPLE_TRACK;
 /** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
 function fillTrackSelect(want: string | null): void {
-  trackSel.innerHTML = trackOptionsHtml(trackOptions());
+  // kart (protótipo, fase 2 do docs/plano-kart.md): só no contra-relógio, num grupo à parte
+  const kart = KART_TRACKS.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+  trackSel.innerHTML = trackOptionsHtml(trackOptions()) + `<optgroup label="Kart 125 (protótipo)">${kart}</optgroup>`;
   trackSel.value = (trackById(want) ?? SAMPLE_TRACK).id;
   $('menu-track').textContent = taTrack().name;
 }
@@ -378,6 +380,8 @@ async function init(): Promise<void> {
   if (cam) g.setCamera(cam);
   const view = params.get('view');
   if (view) g.debugView = view.split(',').map(Number);
+  // ?debug: o jogo fica em window.rcGame (consola: estado do veículo, afinação)
+  if (params.has('debug')) (window as unknown as { rcGame: Game }).rcGame = g;
   const drive = params.get('drive');
   if (drive) {
     const [throttle, steer] = drive.split(',').map(Number);

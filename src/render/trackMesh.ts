@@ -11,12 +11,12 @@ import { buildCrossings } from './bridge';
 import { FX } from './fx/settings';
 import { POM_MACRO, POM_MACRO_MAX } from './fx/pomShader';
 
-const BARRIER_R = 0.07;
 
 /** Constrói toda a cena estática da pista: chão, piso, barreiras, meta e recinto. */
 export function buildTrackScene(track: Track): THREE.Group {
   const g = new THREE.Group();
   const plan = planEnvironment(track);
+  const BARRIER_R = track.disc.track.barrierRadius;
   g.add(buildGround(track, plan, BARRIER_R));
   g.add(buildSurface(track));
   g.add(buildTrackFeatures(track));
@@ -407,7 +407,8 @@ function smoothstep(a: number, b: number, x: number): number {
 
 function buildSurface(track: Track): THREE.Mesh {
   const n = track.count;
-  const hw = track.halfWidth + BARRIER_R; // o piso passa por baixo das barreiras
+  // o piso passa por baixo das barreiras (com escapatória acaba na borda: o resto é o chão)
+  const hw = track.barrierHalf > track.halfWidth ? track.halfWidth : track.halfWidth + track.disc.track.barrierRadius;
   const pos = new Float32Array((n + 1) * 2 * 3);
   const uv = new Float32Array((n + 1) * 2 * 2);
   const nrm = new Float32Array((n + 1) * 2 * 3);
@@ -464,7 +465,8 @@ function buildSurface(track: Track): THREE.Mesh {
 /** Tubos de borracha que delimitam a pista, às riscas */
 function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   const pts: THREE.Vector3[] = [];
-  const off = track.halfWidth + BARRIER_R;
+  const BARRIER_R = track.disc.track.barrierRadius;
+  const off = track.barrierHalf + BARRIER_R;
   for (let i = 0; i < track.count; i += 3) {
     pts.push(
       new THREE.Vector3(track.px[i] + track.leftX(i) * off * sign, track.py[i] + BARRIER_R, track.pz[i] + track.leftZ(i) * off * sign),
@@ -487,7 +489,7 @@ function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   ctx.fillStyle = gr;
   ctx.fillRect(0, 0, 64, 16);
   const tex = canvasTexture(c, true);
-  tex.repeat.set(Math.round(track.length / 1.0), 1);
+  tex.repeat.set(Math.round(track.length / (BARRIER_R / 0.07)), 1);
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -521,7 +523,7 @@ function buildStartLine(track: Track): THREE.Group {
   const lx = track.leftX(0);
   const lz = track.leftZ(0);
   const postMat = new THREE.MeshStandardMaterial({ color: '#2a2d31', roughness: 0.5, metalness: 0.6 });
-  const off = track.halfWidth + 0.35;
+  const off = track.barrierHalf + 0.35;
   for (const s of [1, -1]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.7, 0.1), postMat);
     post.position.set(track.px[0] + lx * off * s, y0 + 0.85, track.pz[0] + lz * off * s);

@@ -14,7 +14,7 @@
  * (✗) dão código de saída 1; avisos (!) são lições de desenho e não contam.
  */
 import { Track, type TrackDef } from '../src/track/track';
-import { TRACKS } from '../src/track/tracks';
+import { KART_TRACKS, TRACKS } from '../src/track/tracks';
 import {
   closeSections,
   elevationInfo,
@@ -156,7 +156,7 @@ if (filePath) {
   console.log('');
 } else {
   const one = requestedTrack();
-  for (const def of one ? [one.def] : TRACKS) {
+  for (const def of one ? [one.def] : [...TRACKS, ...KART_TRACKS]) {
     allOk = checkTrack(def, validateTrack(def, { deep: true })) && allOk;
     console.log('');
   }

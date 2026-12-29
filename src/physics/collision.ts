@@ -88,7 +88,7 @@ function setupShape(car: Vehicle): void {
 function detect(car: Vehicle, track: Track, hint: number): number {
   const cos = Math.cos(car.yaw);
   const sin = Math.sin(car.yaw);
-  const hwT = track.halfWidth;
+  const hwT = track.barrierHalf;
   let count = 0;
   for (let k = 0; k < NP; k++) {
     // mundo = lx*F + ly*L, F = (cos, -sin), L = (-sin, -cos)
@@ -220,7 +220,7 @@ export function collideWithBarriers(car: Vehicle, track: Track, hint: number, ou
 
   // --- salvaguarda: o centro nunca passa a barreira ---
   track.query(car.x, car.z, hint, q);
-  const limit = track.halfWidth - car.body.halfWidth * 0.5;
+  const limit = track.barrierHalf - car.body.halfWidth * 0.5;
   if (Math.abs(q.lateral) > limit) {
     const s = q.lateral > 0 ? 1 : -1;
     const nx = -track.leftX(q.index) * s;

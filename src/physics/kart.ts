@@ -1,0 +1,612 @@
+import type { Surface } from './surfaces';
+import type { Vehicle, VehicleBody, VehicleInput, WheelState } from './vehicle';
+
+/**
+ * Kart de competição 125 cc 2 tempos de transmissão direta (tipo X30/Rotax).
+ *
+ * Corpo rígido no plano XZ (x, z, yaw) com quatro pneus slick e:
+ *  - **eixo traseiro rígido**: as duas rodas de trás rodam juntas (estado ω).
+ *    Numa curva a roda de fora anda mais do que a de dentro, por isso o eixo
+ *    "arrasta" — as forças longitudinais das duas opõem-se e travam a rotação
+ *    do kart (subviragem típica)
+ *  - **levantar a roda traseira de dentro**: chassis rígido, transferência de
+ *    carga lateral quase direta (CG alto, com o piloto) mais o "jacking" do
+ *    caster (virar a direção põe carga na diagonal exterior). Quando a carga da
+ *    roda de dentro chega a 0 ela deixa de arrastar e o kart vira. Não é um
+ *    truque: sai das cargas
+ *  - **pneus**: Pacejka simplificada com escorregamento combinado (κ e α numa
+ *    só "norma"): uma roda bloqueada ou a patinar perde aderência lateral
+ *  - **motor**: curva de binário por rpm, embraiagem centrífuga (patina abaixo
+ *    de clutchLockRpm), relação fixa, sem caixa nem marcha-atrás; travão-motor
+ *    ao levantar o pé
+ *  - **travão só atrás**, no eixo: bloquear a curvar faz rodar a traseira
+ *
+ * A equação do eixo é rígida (pneu muito rígido, inércia pequena): integra-se
+ * com subpassos e um passo implícito linearizado (estável a qualquer passo).
+ *
+ * Convenções iguais às do `Car` (ver vehicle.ts).
+ */
+export interface KartParams {
+  mass: number; // kg, com o piloto
+  inertia: number; // kg·m² (guinada)
+  cgToFront: number; // m
+  cgToRear: number; // m
+  trackFront: number; // m, entre centros dos pneus da frente
+  trackRear: number; // m
+  cgHeight: number; // m
+  wheelRadiusFront: number; // m
+  wheelRadiusRear: number; // m
+  halfLength: number; // m, colisões
+  halfWidth: number; // m
+
+  // --- direção (teclado: mesma lógica de filtros do RC, sem gyro) ---
+  maxSteer: number; // rad, roda da frente
+  steerRate: number; // rad/s, braços do piloto
+  steerSpeedFalloff: number; // m/s
+  /** limite pela física, como no RC (0 = desligado) */
+  steerLimitMargin: number;
+  /** fração do ângulo de deriva de pico da frente somada ao limite (o RC usa a diferença frente/trás) */
+  steerSlipShare: number;
+  steerInputRate: number; // 1/s
+  steerInputFalloff: number; // m/s
+  steerReturnRate: number; // 1/s
+  steerReturnServo: number; // rad/s
+  steerReleaseDelay: number; // s
+
+  // --- motor e transmissão ---
+  /** binário na cambota (N·m) por rpm, por ordem crescente de rpm */
+  torqueCurve: [number, number][];
+  idleRpm: number;
+  /** corte de ignição (rpm) */
+  maxRpm: number;
+  /** rpm da cambota / rpm do eixo (coroa/pinhão) */
+  gearRatio: number;
+  driveEfficiency: number;
+  /** kg·m², cambota + embraiagem */
+  engineInertia: number;
+  /** kg·m², eixo + rodas + coroa + disco */
+  axleInertia: number;
+  /** N·m na cambota de travão-motor com o acelerador fechado, ao corte */
+  engineBrake: number;
+  /** rpm a que a embraiagem começa a agarrar e a que agarra por completo */
+  clutchEngageRpm: number;
+  clutchLockRpm: number;
+  /** N·m que a embraiagem transmite fechada (acima do binário máximo) */
+  clutchTorque: number;
+  throttleRate: number; // 1/s
+
+  // --- travão (só atrás, no eixo) ---
+  brakeTorque: number; // N·m no eixo, a fundo
+  brakeRate: number; // 1/s
+  brakeReleaseRate: number; // 1/s
+
+  // --- pneus ---
+  tireMu: number;
+  tireB: number; // rigidez lateral
+  tireC: number; // forma
+  /** rigidez longitudinal (B em κ) */
+  tireBx: number;
+  loadSensitivity: number;
+  frontGrip: number;
+  rearGrip: number;
+  /** queda pós-pico (como no RC: 1 = Pacejka puro, 0 = mantém o pico) */
+  falloff: number;
+  dragCoef: number; // N/(m/s)²
+
+  // --- chassis ---
+  /** fração da transferência lateral que vai para o eixo da frente */
+  frontRollShare: number;
+  /** "jacking" do caster: torção diagonal do chassis, N por roda por rad de direção, ÷ (m·g/2) */
+  jackGain: number;
+  /** s, atraso das cargas (flexão do chassis, pneus) */
+  loadLag: number;
+}
+
+export const KART_125: KartParams = {
+  mass: 165,
+  inertia: 55,
+  cgToFront: 0.6,
+  cgToRear: 0.44, // ~42 % à frente, 58 % atrás
+  trackFront: 1.12,
+  trackRear: 1.38,
+  cgHeight: 0.28,
+  wheelRadiusFront: 0.128,
+  wheelRadiusRear: 0.14,
+  halfLength: 0.93,
+  halfWidth: 0.7,
+
+  maxSteer: 0.45,
+  steerRate: 3,
+  steerSpeedFalloff: 25,
+  steerLimitMargin: 1.4,
+  steerSlipShare: 0.25,
+  steerInputRate: 5,
+  steerInputFalloff: 25,
+  steerReturnRate: 10,
+  steerReturnServo: 6,
+  steerReleaseDelay: 0.07,
+
+  torqueCurve: [
+    [2000, 7],
+    [4000, 11],
+    [6000, 14.5],
+    [8000, 17],
+    [10000, 19],
+    [11500, 19.5],
+    [12500, 19],
+    [13500, 17.5],
+    [14500, 15],
+    [15500, 10],
+    [16000, 0],
+  ],
+  idleRpm: 2500,
+  maxRpm: 16000,
+  gearRatio: 7.2,
+  driveEfficiency: 0.92,
+  engineInertia: 0.0035,
+  axleInertia: 0.12,
+  engineBrake: 3,
+  clutchEngageRpm: 4500,
+  clutchLockRpm: 8500,
+  clutchTorque: 26,
+  throttleRate: 8,
+
+  brakeTorque: 240,
+  brakeRate: 8,
+  brakeReleaseRate: 15,
+
+  tireMu: 2,
+  tireB: 14,
+  tireC: 1.45,
+  tireBx: 10,
+  loadSensitivity: 0.15,
+  frontGrip: 0.9,
+  rearGrip: 1.25,
+  falloff: 0.6,
+  dragCoef: 0.48,
+
+  frontRollShare: 0.7,
+  jackGain: 2.5,
+  loadLag: 0.04,
+};
+
+const G = 9.81;
+const RPM = 60 / (2 * Math.PI); // rad/s → rpm
+/** subpassos da física do kart por passo do jogo */
+const SUBSTEPS = 4;
+/** m/s: piso de velocidade nos ângulos e escorregamentos (estabilidade parado) */
+const V_FLOOR = 1.5;
+
+export class Kart implements Vehicle {
+  readonly params: KartParams;
+  readonly body: VehicleBody;
+  readonly wheelX: number[];
+  readonly wheelY: number[];
+  readonly wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ load: 0, slip: 0, spin: 0 }));
+  x = 0;
+  z = 0;
+  yaw = 0;
+  vx = 0;
+  vz = 0;
+  yawRate = 0;
+  steer = 0;
+  steerCmd = 0;
+  throttle = 0;
+  brake = 0;
+  bodyPitch = 0;
+  bodyRoll = 0;
+  bodyHeave = 0;
+  /** rad/s do eixo traseiro */
+  omega = 0;
+  /** rpm do motor */
+  rpm = 0;
+  /** a embraiagem está fechada (motor e eixo juntos) */
+  clutchLocked = false;
+  /** acelerações (referencial do kart) tal como chegam às cargas */
+  accLong = 0;
+  accLat = 0;
+  /** rad/s² do eixo no último subpasso (binário que atravessa a embraiagem) */
+  private axleAccel = 0;
+  /** desliga o levantar da roda (testes: prova que o mecanismo conta) */
+  noLift = false;
+  /** 1 = eixo rígido (real); 0 = sem arrasto entre as rodas de trás, como um diferencial (testes) */
+  axleScrub = 1;
+  private handsOff = 0;
+  private readonly loads = new Float64Array(4);
+  private readonly fxw = new Float64Array(4);
+  private readonly fyw = new Float64Array(4);
+
+  constructor(params: KartParams = KART_125) {
+    this.params = params;
+    const p = params;
+    this.body = {
+      mass: p.mass,
+      inertia: p.inertia,
+      halfLength: p.halfLength,
+      halfWidth: p.halfWidth,
+      wheelRadius: p.wheelRadiusRear,
+      topSpeed: ((p.maxRpm / p.gearRatio) / RPM) * p.wheelRadiusRear,
+    };
+    const tf = p.trackFront / 2;
+    const tr = p.trackRear / 2;
+    this.wheelX = [p.cgToFront, p.cgToFront, -p.cgToRear, -p.cgToRear];
+    this.wheelY = [tf, -tf, tr, -tr];
+    this.reset(0, 0, 0);
+  }
+
+  get speed(): number {
+    return Math.hypot(this.vx, this.vz);
+  }
+
+  get forwardSpeed(): number {
+    return this.vx * Math.cos(this.yaw) - this.vz * Math.sin(this.yaw);
+  }
+
+  get reversing(): boolean {
+    return false;
+  }
+
+  /** a roda traseira de dentro (ou outra qualquer) está no ar */
+  get lifted(): boolean[] {
+    return this.wheels.map((w) => w.load <= 0);
+  }
+
+  reset(x: number, z: number, yaw: number): void {
+    this.x = x;
+    this.z = z;
+    this.yaw = yaw;
+    this.vx = this.vz = this.yawRate = 0;
+    this.steer = this.steerCmd = this.throttle = this.brake = 0;
+    this.handsOff = 0;
+    this.omega = 0;
+    this.axleAccel = 0;
+    this.rpm = this.params.idleRpm;
+    this.clutchLocked = false;
+    this.accLong = this.accLat = 0;
+    this.bodyPitch = this.bodyRoll = this.bodyHeave = 0;
+    this.computeLoads();
+    for (let i = 0; i < 4; i++) this.wheels[i].load = this.loads[i];
+  }
+
+  /** binário do motor na cambota (N·m) a estas rpm, a fundo */
+  engineTorque(rpm: number): number {
+    const c = this.params.torqueCurve;
+    if (rpm <= c[0][0]) return c[0][1];
+    for (let i = 1; i < c.length; i++) {
+      if (rpm <= c[i][0]) {
+        const [r0, t0] = c[i - 1];
+        const [r1, t1] = c[i];
+        return t0 + ((t1 - t0) * (rpm - r0)) / (r1 - r0);
+      }
+    }
+    return 0;
+  }
+
+  /** ângulo máximo das rodas com a direção a fundo, à velocidade u (como no RC) */
+  steerLimit(u: number, surface: Surface): number {
+    const p = this.params;
+    let steerMax = p.maxSteer / (1 + Math.abs(u) / p.steerSpeedFalloff);
+    if (p.steerLimitMargin > 0 && Math.abs(u) > 1) {
+      const mu0 = p.tireMu * surface.grip * Math.min(p.frontGrip, p.rearGrip);
+      const L = p.cgToFront + p.cgToRear;
+      // ângulo de deriva do pico do pneu da frente: parte dele entra (o kart pede deriva à frente para curvar)
+      const alphaPeak = Math.atan(Math.tan(Math.PI / (2 * p.tireC)) / (p.tireB * surface.stiffness));
+      steerMax = Math.min(p.maxSteer, p.steerLimitMargin * ((L * mu0 * G) / (u * u)) + p.steerSlipShare * alphaPeak);
+    }
+    return steerMax;
+  }
+
+  step(dt: number, input: VehicleInput, surface: Surface): void {
+    const p = this.params;
+    const u0 = this.forwardSpeed;
+    // --- comandos (uma vez por passo) ---
+    const steerMax = this.steerLimit(u0, surface);
+    this.handsOff = Math.abs(input.steer) < 0.05 ? this.handsOff + dt : 0;
+    const released = clamp((this.handsOff - p.steerReleaseDelay) / 0.05, 0, 1);
+    const returning = Math.abs(input.steer) < Math.abs(this.steerCmd) || input.steer * this.steerCmd < 0;
+    const baseRate = returning ? p.steerInputRate + (p.steerReturnRate - p.steerInputRate) * released : p.steerInputRate;
+    const inRate = baseRate / (1 + Math.abs(u0) / p.steerInputFalloff);
+    this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
+    const target = clamp(this.steerCmd * steerMax, -p.maxSteer, p.maxSteer);
+    const ds = target - this.steer;
+    const toCentre = ds * this.steer < 0;
+    const maxDs = (toCentre ? p.steerRate + (p.steerReturnServo - p.steerRate) * released : p.steerRate) * dt;
+    this.steer += clamp(ds, -maxDs, maxDs);
+    this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
+    this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : p.brakeReleaseRate) * dt);
+
+    const h = dt / SUBSTEPS;
+    for (let k = 0; k < SUBSTEPS; k++) this.substep(h, surface);
+
+    // atitude visual: o chassis quase não mexe; o piloto inclina-se um pouco
+    this.bodyPitch = clamp(-this.accLong * 0.002, -0.03, 0.03);
+    this.bodyRoll = clamp(this.accLat * 0.0025, -0.05, 0.05);
+    this.bodyHeave = 0;
+  }
+
+  /**
+   * Cargas nas rodas (N) a partir das acelerações filtradas e da direção:
+   *  - transferência longitudinal m·a·h/L
+   *  - transferência lateral m·a·h repartida pelos eixos (frontRollShare): a roda
+   *    de fora de cada eixo ganha M_eixo/t e a de dentro perde o mesmo
+   *  - "jacking" do caster: virar a direção torce o chassis na diagonal — a roda
+   *    da frente de dentro desce e carrega, a de trás de dentro alivia (e a de
+   *    fora de trás carrega); com a transferência lateral, a traseira de dentro
+   *    chega a 0 e levanta
+   *  - roda no ar: o kart fica em três rodas — a de fora de trás leva o eixo
+   *    todo e o resto do momento lateral passa para a frente
+   */
+  private computeLoads(): void {
+    const p = this.params;
+    const L = p.cgToFront + p.cgToRear;
+    const mg = p.mass * G;
+    const dLong = (p.mass * this.accLong * p.cgHeight) / L; // + = para trás
+    const axleF = (mg * p.cgToRear) / L - dLong;
+    const axleR = (mg * p.cgToFront) / L + dLong;
+    // momento lateral (N·m, + = carga para a direita, que é a de fora numa curva à esquerda)
+    const M = p.mass * this.accLat * p.cgHeight;
+    const dF = (2 * M * p.frontRollShare) / p.trackFront; // diferença direita − esquerda à frente
+    const dR = (2 * M * (1 - p.frontRollShare)) / p.trackRear;
+    // torção do caster (w > 0 a virar à esquerda: FL e RR carregam, FR e RL aliviam)
+    const w = p.jackGain * mg * Math.sin(this.steer) * 0.5;
+    const l = this.loads;
+    l[0] = axleF / 2 - dF / 2 + w;
+    l[1] = axleF / 2 + dF / 2 - w;
+    l[2] = axleR / 2 - dR / 2 - w;
+    l[3] = axleR / 2 + dR / 2 + w;
+    const lowRear = l[2] < l[3] ? 2 : 3;
+    if (l[lowRear] < 0 && !this.noLift) {
+      // três rodas: a traseira de dentro no ar
+      const out = lowRear === 2 ? 3 : 2;
+      l[lowRear] = 0;
+      l[out] = Math.max(0, axleR);
+      // momento que falta, pela frente: dF' = (2M − R·tR·sinal) / tF
+      const side = out === 3 ? 1 : -1; // a de fora é a da direita?
+      const dF3 = (2 * M - side * l[out] * p.trackRear) / p.trackFront;
+      l[0] = axleF / 2 - dF3 / 2;
+      l[1] = axleF / 2 + dF3 / 2;
+    } else if (l[lowRear] < 1 && this.noLift) {
+      // (testes) sem levantar: as duas rodas de trás ficam sempre no chão
+      const d = 1 - l[lowRear];
+      l[lowRear] += d;
+      l[lowRear === 2 ? 3 : 2] -= d;
+    }
+    for (let i = 0; i < 4; i++) if (l[i] < 0) l[i] = 0;
+  }
+
+  /**
+   * Força de um pneu no referencial da roda (escorregamento combinado): κ
+   * longitudinal, α lateral. Devolve em fxw/fyw[i] e o "slip" normalizado.
+   */
+  private tire(i: number, fz: number, kappa: number, alpha: number, surface: Surface): number {
+    const p = this.params;
+    const front = i < 2;
+    if (fz <= 0) {
+      this.fxw[i] = 0;
+      this.fyw[i] = 0;
+      return 0;
+    }
+    const staticLoad = (p.mass * G * (front ? p.cgToRear : p.cgToFront)) / (p.cgToFront + p.cgToRear) / 2;
+    const muLoad = Math.max(0.5, 1 - p.loadSensitivity * (fz / staticLoad - 1));
+    const D = p.tireMu * surface.grip * muLoad * (front ? p.frontGrip : p.rearGrip) * fz;
+    const sx = p.tireBx * surface.stiffness * kappa;
+    const sy = p.tireB * surface.stiffness * Math.tan(alpha);
+    const s = Math.hypot(sx, sy);
+    if (s < 1e-9) {
+      this.fxw[i] = 0;
+      this.fyw[i] = 0;
+      return 0;
+    }
+    const C = p.tireC;
+    const xPeak = Math.tan(Math.PI / (2 * C));
+    let g = Math.sin(C * Math.atan(s));
+    if (s > xPeak) g = Math.max(surface.slideRatio, 1 - (1 - g) * p.falloff);
+    const F = D * g;
+    this.fxw[i] = (F * sx) / s;
+    this.fyw[i] = (-F * sy) / s;
+    return s / xPeak;
+  }
+
+  private substep(dt: number, surface: Surface): void {
+    const p = this.params;
+    const cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.yaw);
+    const u = this.vx * cos - this.vz * sin;
+    const v = -this.vx * sin - this.vz * cos;
+    const r = this.yawRate;
+    this.computeLoads();
+    const l = this.loads;
+    const cosD = Math.cos(this.steer);
+    const sinD = Math.sin(this.steer);
+    const rr = p.wheelRadiusRear;
+
+    // --- rodas da frente: rolam livres (sem travão), só força lateral e rolamento ---
+    let fx = 0;
+    let fy = 0;
+    let tq = 0;
+    for (let i = 0; i < 2; i++) {
+      const pvx = u - r * this.wheelY[i];
+      const pvy = v + r * this.wheelX[i];
+      const wu = cosD * pvx + sinD * pvy;
+      const wv = -sinD * pvx + cosD * pvy;
+      const alpha = Math.atan2(wv, Math.max(Math.abs(wu), V_FLOOR));
+      const slip = this.tire(i, l[i], 0, alpha, surface);
+      const fxw = this.fxw[i] - surface.rolling * l[i] * Math.tanh(wu / 0.5);
+      const fyw = this.fyw[i];
+      this.wheels[i].slip = slip;
+      this.wheels[i].spin += (wu / p.wheelRadiusFront) * dt;
+      const bx = cosD * fxw - sinD * fyw;
+      const by = sinD * fxw + cosD * fyw;
+      fx += bx;
+      fy += by;
+      tq += this.wheelX[i] * by - this.wheelY[i] * bx;
+    }
+
+    // --- eixo traseiro: motor, embraiagem, travão e as duas rodas presas ---
+    const ratio = p.gearRatio;
+    // rotações do motor que correspondem às do eixo (com sinal: o kart pode recuar)
+    const axleRpm = this.omega * ratio * RPM;
+    const thr = this.throttle;
+    // binário do motor (cambota): a fundo pela curva; fechado, travão-motor; corte acima de maxRpm
+    const engT = (rpm: number) => {
+      const full = rpm >= p.maxRpm ? 0 : this.engineTorque(rpm);
+      const drag = p.engineBrake * Math.min(1, rpm / p.maxRpm);
+      // ralenti: o carburador segura as rotações
+      const idle = rpm < p.idleRpm ? (p.idleRpm - rpm) * 0.01 : 0;
+      return thr * full - (1 - thr) * drag + idle;
+    };
+    // capacidade da embraiagem centrífuga às rotações do motor
+    const capacity = (rpm: number) => p.clutchTorque * smoothstep(p.clutchEngageRpm, p.clutchLockRpm, rpm);
+    let axleDrive = 0; // N·m no eixo vindos do motor
+    let inertia = p.axleInertia;
+    if (this.clutchLocked) {
+      this.rpm = axleRpm;
+      // abre quando o binário que a atravessa passa do que aguenta a estas rotações: o do
+      // motor menos o que acelera a própria cambota (α do eixo do subpasso anterior)
+      const through = engT(this.rpm) - p.engineInertia * ratio * this.axleAccel;
+      if (this.rpm < p.clutchEngageRpm || Math.abs(through) > capacity(this.rpm)) this.clutchLocked = false;
+    }
+    if (this.clutchLocked) {
+      // motor e eixo juntos
+      inertia = p.axleInertia + p.engineInertia * ratio * ratio;
+      axleDrive = engT(this.rpm) * ratio * p.driveEfficiency;
+    } else {
+      // embraiagem a patinar: o motor tem a sua própria inércia
+      // sentido do patinar: o das rotações; se forem iguais (acabou de abrir), o do binário do motor
+      const rel = this.rpm - axleRpm;
+      const Tc = capacity(this.rpm) * (rel !== 0 ? Math.sign(rel) : Math.sign(engT(this.rpm)));
+      axleDrive = Tc * ratio * p.driveEfficiency;
+      const before = this.rpm - axleRpm;
+      this.rpm = Math.max(0, this.rpm + ((engT(this.rpm) - Tc) / p.engineInertia) * dt * RPM);
+      // as rotações cruzaram as do eixo com a embraiagem a agarrar: fecha
+      if (this.rpm >= p.clutchEngageRpm && before * (this.rpm - axleRpm) <= 0) {
+        this.clutchLocked = true;
+        this.rpm = axleRpm;
+      }
+    }
+
+    // forças das rodas de trás em função de ω, e a sua derivada (para o passo implícito)
+    const rearForces = (omega: number, out: number[]): void => {
+      let sum = 0;
+      for (let i = 2; i < 4; i++) {
+        const pvx = u - r * this.wheelY[i];
+        const pvy = v + r * this.wheelX[i];
+        const den = Math.max(Math.abs(pvx), V_FLOOR);
+        const kappa = (omega * rr - (u - (u - pvx) * this.axleScrub)) / den;
+        const alpha = Math.atan2(pvy, den);
+        this.wheels[i].slip = this.tire(i, l[i], kappa, alpha, surface);
+        sum += this.fxw[i];
+      }
+      out[0] = sum;
+    };
+    const tmp = [0];
+    rearForces(this.omega, tmp);
+    const F0 = tmp[0];
+    const eps = 0.05; // rad/s
+    rearForces(this.omega + eps, tmp);
+    const dFdw = (tmp[0] - F0) / eps;
+    // I·dω/dt = T − r·ΣFx(ω), implícito: Δω = dt·(T − r·F0) / (I + dt·r·dF/dω)
+    const net = axleDrive - rr * F0;
+    let omega = this.omega + (dt * net) / (inertia + dt * rr * Math.max(0, dFdw));
+    // travão de atrito no eixo (bloqueia: não inverte o sentido)
+    const brakeImp = (p.brakeTorque * this.brake * dt) / inertia;
+    if (brakeImp > 0) {
+      if (Math.abs(omega) <= brakeImp) omega = 0;
+      else omega -= Math.sign(omega) * brakeImp;
+    }
+    this.axleAccel = (omega - this.omega) / dt;
+    this.omega = omega;
+    if (this.clutchLocked) this.rpm = this.omega * ratio * RPM;
+
+    // forças finais das rodas de trás com o ω novo
+    for (let i = 2; i < 4; i++) {
+      const pvx = u - r * this.wheelY[i];
+      const pvy = v + r * this.wheelX[i];
+      const den = Math.max(Math.abs(pvx), V_FLOOR);
+      const kappa = (omega * rr - (u - (u - pvx) * this.axleScrub)) / den;
+      const alpha = Math.atan2(pvy, den);
+      this.wheels[i].slip = this.tire(i, l[i], kappa, alpha, surface);
+      const bx = this.fxw[i] - surface.rolling * l[i] * Math.tanh(pvx / 0.5);
+      const by = this.fyw[i];
+      fx += bx;
+      fy += by;
+      tq += this.wheelX[i] * by - this.wheelY[i] * bx;
+      this.wheels[i].spin += omega * dt;
+    }
+    for (let i = 0; i < 4; i++) this.wheels[i].load = l[i];
+
+    // arrasto aerodinâmico
+    const sp = Math.hypot(u, v);
+    fx -= p.dragCoef * u * sp;
+    fy -= p.dragCoef * v * sp;
+
+    const ax = fx / p.mass;
+    const ay = fy / p.mass;
+    this.vx += (ax * cos - ay * sin) * dt;
+    this.vz += (-ax * sin - ay * cos) * dt;
+    this.yawRate += (tq / p.inertia) * dt;
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+    this.yaw += this.yawRate * dt;
+    // cargas: acelerações com o atraso do chassis
+    const k = 1 - Math.exp(-dt / p.loadLag);
+    this.accLong += (ax - this.accLong) * k;
+    this.accLat += (ay - this.accLat) * k;
+  }
+
+  /** impulso de colisão (igual ao do Car) */
+  collide(px: number, pz: number, nx: number, nz: number, penetration: number, restitution: number, friction: number): void {
+    const rx = px - this.x;
+    const rz = pz - this.z;
+    const pvx = this.vx + this.yawRate * rz;
+    const pvz = this.vz - this.yawRate * rx;
+    const vn = pvx * nx + pvz * nz;
+    this.x += nx * penetration;
+    this.z += nz * penetration;
+    if (vn >= 0) return;
+    const m = this.params.mass;
+    const I = this.params.inertia;
+    const rn = rz * nx - rx * nz;
+    const jn = (-(1 + restitution) * vn) / (1 / m + (rn * rn) / I);
+    const tx = -nz;
+    const tz = nx;
+    const vt = pvx * tx + pvz * tz;
+    const rt = rz * tx - rx * tz;
+    let jt = -vt / (1 / m + (rt * rt) / I);
+    const maxJt = friction * jn;
+    jt = Math.max(-maxJt, Math.min(maxJt, jt));
+    const jx = nx * jn + tx * jt;
+    const jz = nz * jn + tz * jt;
+    this.vx += jx / m;
+    this.vz += jz / m;
+    this.yawRate += (rz * jx - rx * jz) / I;
+  }
+
+  corners(out: number[]): number[] {
+    const p = this.params;
+    const cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.yaw);
+    let k = 0;
+    for (const lx of [p.halfLength, -p.halfLength]) {
+      for (const ly of [p.halfWidth, -p.halfWidth]) {
+        out[k++] = this.x + lx * cos - ly * sin;
+        out[k++] = this.z - lx * sin - ly * cos;
+      }
+    }
+    return out;
+  }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function approach(cur: number, target: number, maxDelta: number): number {
+  if (cur < target) return Math.min(target, cur + maxDelta);
+  return Math.max(target, cur - maxDelta);
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}

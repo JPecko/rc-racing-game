@@ -127,11 +127,15 @@ const fmt = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
 export function radiusProfile(track: Track): Float64Array {
   const n = track.count;
   const out = new Float64Array(n);
+  // ±curvatureWindow em amostras nominais (RC: ±5 amostras de 0,2 m)
+  const sc = track.disc.track;
+  const w = Math.max(1, Math.round(sc.curvatureWindow / sc.sampleSpacing));
+  const arc = 2 * w * sc.sampleSpacing;
   for (let i = 0; i < n; i++) {
-    const p = (i - 5 + n) % n;
-    const q = (i + 5) % n;
+    const p = (i - w + n) % n;
+    const q = (i + w) % n;
     const ang = Math.atan2(track.tx[p] * track.tz[q] - track.tz[p] * track.tx[q], track.tx[p] * track.tx[q] + track.tz[p] * track.tz[q]);
-    out[i] = Math.abs((10 * 0.2) / (ang || 1e-9));
+    out[i] = Math.abs(arc / (ang || 1e-9));
   }
   return out;
 }
@@ -301,6 +305,8 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   const n = track.count;
   const step = track.length / n;
   const hw = track.halfWidth;
+  // até às barreiras (com escapatória, a pista ocupa mais do que a largura do asfalto)
+  const bw = 2 * track.barrierHalf;
 
   // comprimento e área
   const L = track.length;
@@ -308,7 +314,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   const centre: [number, number] = [+((b.x0 + b.x1) / 2).toFixed(2), +((b.z0 + b.z1) / 2).toFixed(2)];
   if (L < R.lengthRange[0]) err('length-range', `Volta curta demais: ${fmt(L, 0)} m (mínimo ${R.lengthRange[0]} m).`, centre);
   else if (L > R.lengthRange[1]) err('length-range', `Volta comprida demais: ${fmt(L, 0)} m (máximo ${R.lengthRange[1]} m).`, centre);
-  const area: [number, number] = [b.x1 - b.x0 + def.width, b.z1 - b.z0 + def.width];
+  const area: [number, number] = [b.x1 - b.x0 + bw, b.z1 - b.z0 + bw];
   if (area[0] * area[1] > R.maxArea || Math.max(area[0], area[1]) > R.maxSide) {
     err(
       'area-too-big',
@@ -348,7 +354,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   }
 
   // troços demasiado próximos (barreiras sobrepostas) ou a pista a cruzar-se
-  const clearance = def.width + R.sectionGap;
+  const clearance = bw + R.sectionGap;
   const { close } = closeSections(track, clearance);
   for (const c of close) {
     const at: [number, number] = [+((track.px[c.a] + track.px[c.b]) / 2).toFixed(2), +((track.pz[c.a] + track.pz[c.b]) / 2).toFixed(2)];
@@ -384,7 +390,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   if (def.driverStand) {
     const [sx, sz] = def.driverStand;
     const sq = track.query(sx, sz, -1, { index: 0, lateral: 0, distance: 0 });
-    if (Math.abs(sq.lateral) < hw + R.standClearance) {
+    if (Math.abs(sq.lateral) < track.barrierHalf + R.standClearance) {
       err('stand-too-close', `Palanque demasiado perto da pista (mínimo ${fmt(R.standClearance)} m da barreira).`, [sx, sz]);
     }
   }

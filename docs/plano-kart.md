@@ -1,6 +1,6 @@
 # Kart 125 cc — levantamento das constantes de escala e plano por fases
 
-Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fase 1 feita**; a seguir, a fase 2.
+Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fases 1 e 2 feitas**; a fase 2 espera que conduzas o kart e digas se "parece um kart".
 Base: `main` em 0e0acec.
 
 ## 0. Conclusões do levantamento
@@ -221,6 +221,18 @@ src/physics/kart.ts  Kart implements Vehicle (fase 2)
 **Afinação à mão contigo:** `?kart=<json>` para mudar parâmetros sem build, e um painel `?stats` com as rpm, a carga das 4 rodas e o `κ` do eixo. Os critérios de condução da memória (agilidade, travagem que conta, trail braking, retorno rápido) aplicam-se também aqui.
 
 **Aceitação:** os testes passam, e tu dizes que "parece um kart". Sem isso não se avança para a arte.
+
+**Feito:** `src/physics/kart.ts` (`Kart`, `KART_125`), `src/discipline/kart.ts` (pisos, escala, barreiras, câmara, regras), escapatória na pista (`TrackDef.runoff`, `Track.barrierHalf`), a pista de teste `kart-teste` (no menu do contrarrelógio, no grupo "Kart 125 (protótipo)"), o kart provisório (`kartMesh.ts`), a troca de veículo e malha ao mudar de disciplina, `?kart=<json>`, `?debug` (o jogo em `window.rcGame`, para ver `rcGame.car.rpm`, `.wheels`, `.lifted`, `.clutchLocked` na consola) e `npm run kart-test` (no CI; o `check-track` valida também as pistas de kart). O painel `?stats` com rpm e cargas fica para a fase 4, com o HUD do kart.
+
+Números (e onde se afastam do previsto):
+- máxima 112 km/h; 0–100 em 7,9 s. Os 4–6 s previstos eram otimistas para um 125 de transmissão direta, que chega aos 100 já perto da máxima; o teste aceita 6–9,5 s;
+- travagem a fundo 0,9 g a direito. Com travão só atrás, o limite é o grip do eixo traseiro, seja qual for o binário; 1,0–1,3 g só com travões à frente, que só os KZ de caixa têm. Travar a fundo em curva solta a traseira (β ~30°) sem pião súbito;
+- lateral 1,87 g num raio de 12 m, com a roda de dentro no ar; sem levantar, o eixo rígido dá pião com gás nas curvas lentas;
+- direção a fundo ao teclado de 30 a 80 km/h, com e sem gás: nunca pião;
+- volta ao teclado na pista de teste em ~56 s sem tocar nas barreiras. Ir sempre a fundo atola o kart na relva e na parede de pneus: a relva tem `rolling` 0,2 (com 0,09, ir a fundo pela escapatória ganhava 3,6 s a quem travava);
+- parede de pneus: um raspão a 5° perde 6 % da velocidade; a 35° e 30 km/h perde 77 %. O `contactDrag` é 0,3: com 1, um raspão a 30 km/h tirava mais de metade da velocidade.
+
+A validação de pistas usava espaçamentos do RC fixos no código (a janela da curvatura a ±1 m e os raios a ±5 amostras de 0,2 m), o que via ganchos de 12 m como "6 m". Passou a vir de `track.curvatureWindow` (RC: 1 m, kart: 4 m); para o RC as contas são as mesmas, bit a bit (`rc-golden-test`). As áreas, as distâncias entre secções e o palanque passaram a contar até às barreiras, por causa da escapatória.
 
 ### Fase 3 — uma pista de kart a sério
 

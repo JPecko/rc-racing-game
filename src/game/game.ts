@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUGGY_1_10, type CarInput } from '../physics/car';
+import type { CarInput } from '../physics/car';
 import type { Vehicle } from '../physics/vehicle';
 import { collideWithBarriers, type BarrierContact } from '../physics/collision';
 import { audio } from '../audio/audio';
@@ -8,7 +8,7 @@ import { applySlope } from '../physics/slope';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
 import { WheelSurfaceSampler } from '../track/surfaceSampler';
 import { buildTrackScene } from '../render/trackMesh';
-import { CarMesh } from '../render/carMesh';
+import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
 import { Dust } from '../render/dust';
 import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
 import { SkidMarks } from '../render/skidMarks';
@@ -40,7 +40,7 @@ const SLOW_FRAME = 1 / 40;
 /** fantasma de um adversário na competição (malha translúcida + etiqueta com o nome) */
 interface RaceGhost {
   lap: GhostLap;
-  mesh: CarMesh;
+  mesh: VehicleMesh;
   /** índice do fantasma na pista (para a altura: fica no seu nível no cruzamento) */
   hint: { index: number };
   /** distância de corrida do fantasma em cada instante (posição e diferenças na torre) */
@@ -69,9 +69,11 @@ export class Game {
   /** piso debaixo de cada roda (pistas mistas, corretores) */
   private surfaces: WheelSurfaceSampler;
   /** veículo da disciplina da pista (por agora só o RC; o kart troca-o na fase 2) */
-  private readonly car: Vehicle;
-  private readonly carMesh: CarMesh;
-  private ghostMesh: CarMesh | null = null;
+  private car: Vehicle;
+  private carMesh: VehicleMesh;
+  /** grupo fixo com a malha do veículo (a malha troca com a disciplina; o desfoque de movimento segue o grupo) */
+  private readonly vehicleHolder = new THREE.Group();
+  private ghostMesh: VehicleMesh | null = null;
   private readonly dust = new Dust();
   private readonly skySystem = new SkySystem();
   private readonly skidMarks = new SkidMarks();
@@ -160,14 +162,15 @@ export class Game {
 
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
-    this.carMesh = new CarMesh(BUGGY_1_10, settings.color);
-    this.scene.add(this.carMesh.root);
+    this.carMesh = createVehicleMesh(this.track.disc, settings.color);
+    this.vehicleHolder.add(this.carMesh.root);
+    this.scene.add(this.vehicleHolder);
     this.scene.add(this.dust.points);
     this.scene.add(this.skidMarks.mesh);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
 
     // reflexos: o carro e o pó não entram na captura (a câmara principal continua a vê-los)
-    hideFromReflections(this.carMesh.root);
+    hideFromReflections(this.vehicleHolder);
     hideFromReflections(this.dust.points);
     excludeClutterFromReflections(this.scene);
     const forced = reflectionQualityFromUrl();
@@ -176,7 +179,7 @@ export class Game {
 
     this.rig = new CameraRig(this.track, 1);
     this.rig.camera.layers.enable(NO_REFLECTION_LAYER);
-    this.post = new PostPipeline(this.renderer, this.scene, this.rig.camera, SUN_DIR, this.carMesh.root);
+    this.post = new PostPipeline(this.renderer, this.scene, this.rig.camera, SUN_DIR, this.vehicleHolder);
     this.scene.add(this.puddles.root);
     this.onTrackChanged();
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
@@ -273,7 +276,9 @@ export class Game {
     this.scene.remove(this.trackScene);
     disposeCanvasTextures(this.trackScene);
     clearEnvironmentLod();
+    const oldDisc = this.track.disc;
     this.track = new Track(def);
+    if (this.track.disc !== oldDisc) this.swapVehicle();
     this.surfaces = new WheelSurfaceSampler(this.track);
     this.timer = new LapTimer(this.track, this.taReversed);
     this.trackScene = buildTrackScene(this.track);
@@ -288,6 +293,17 @@ export class Game {
     this.restart();
     this.skidMarks.clear();
     this.paused = true;
+  }
+
+  /** a pista é de outra disciplina: veículo e malha novos (o fantasma refaz-se em applyBest) */
+  private swapVehicle(): void {
+    this.car = this.track.disc.createVehicle();
+    this.carMesh.root.removeFromParent();
+    this.carMesh.dispose();
+    this.carMesh = createVehicleMesh(this.track.disc, this.settings.color);
+    this.vehicleHolder.add(this.carMesh.root);
+    hideFromReflections(this.vehicleHolder);
+    this.carMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
   }
 
   get bestTime(): number | null {
@@ -366,7 +382,7 @@ export class Game {
 
     // fantasmas dos adversários (escondidos até ao verde)
     for (const lap of spec.ghosts) {
-      const mesh = new CarMesh(BUGGY_1_10, lap.color, true);
+      const mesh = createVehicleMesh(this.track.disc, lap.color, true);
       hideFromReflections(mesh.root);
       mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
@@ -476,7 +492,7 @@ export class Game {
     this.deltaRef = null;
     this.ghostHint.index = -1;
     if (this.best) {
-      this.ghostMesh = new CarMesh(BUGGY_1_10, this.best.color, true);
+      this.ghostMesh = createVehicleMesh(this.track.disc, this.best.color, true);
       hideFromReflections(this.ghostMesh.root);
       this.ghostMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       this.scene.add(this.ghostMesh.root);
@@ -604,7 +620,7 @@ export class Game {
    * piso e inclinação da rampa no sentido em que o carro aponta. Numa pista
    * plana fica como antes (y = 0, sem inclinação).
    */
-  private placeOnGround(mesh: CarMesh, y: number, distance: number, yaw: number): void {
+  private placeOnGround(mesh: VehicleMesh, y: number, distance: number, yaw: number): void {
     mesh.root.position.y = y;
     const g = this.track.hasElevation ? this.track.gradeAtDistance(distance) : 0;
     const i = this.gq.index;
@@ -639,7 +655,7 @@ export class Game {
 
     this.track.query(car.x, car.z, this.carIndex, this.q);
     // se o carro se afastou demasiado (ex.: atravessou a barreira), repõe
-    if (Math.abs(this.q.lateral) > this.track.halfWidth + feel.resetBeyond) this.resetCar(false);
+    if (Math.abs(this.q.lateral) > this.track.barrierHalf + feel.resetBeyond) this.resetCar(false);
     this.carIndex = this.q.index;
     if (this.track.hasElevation) this.carY = this.track.heightAtDistance(this.q.distance);
     if (this.race) {

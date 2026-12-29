@@ -16,6 +16,8 @@ export type DisciplineId = 'rc' | 'kart';
 export interface TrackScale {
   /** m entre amostras do eixo */
   sampleSpacing: number;
+  /** m de cada lado na medida da curvatura (corretores, raios do check-track) */
+  curvatureWindow: number;
   /** m de largura dos corretores, da borda para dentro */
   kerbWidth: number;
   /** raio (m) abaixo do qual a geração automática põe corretor no interior */
@@ -30,6 +32,8 @@ export interface TrackScale {
   overlapMargin: number;
   /** m de túnel do troço de baixo, centrado no cruzamento */
   tunnelLength: number;
+  /** m, raio do tubo da barreira (desenho) */
+  barrierRadius: number;
 }
 
 export interface BarrierParams {

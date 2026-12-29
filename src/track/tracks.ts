@@ -3,6 +3,7 @@ import { QUINTA_DO_PO } from './defs/quintaDoPo';
 import { PISTA_2 } from './defs/pista2';
 import { PISTA_3 } from './defs/pista3';
 import { GRAND_SLAM } from './defs/grandSlam';
+import { KART_TESTE } from './defs/kartTeste';
 import { defFromCustom, geometryHash, isCustomId } from './customFormat';
 import { listCustomTracks, onCustomTracksChanged } from './customTracks';
 
@@ -11,6 +12,12 @@ import { listCustomTracks, onCustomTracksChanged } from './customTracks';
  * defs/ (dados puros: o mesmo formato que o editor produz).
  */
 export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
+
+/**
+ * Pistas de kart (protótipo: só no contra-relógio, num grupo à parte; a
+ * competição de kart entra com a fase 6 do docs/plano-kart.md).
+ */
+export const KART_TRACKS: TrackDef[] = [KART_TESTE];
 
 /** a primeira pista (a dos testes de física e da condução afinada) */
 export const SAMPLE_TRACK = QUINTA_DO_PO;
@@ -49,7 +56,7 @@ export function isCustomTrack(id: string): boolean {
 }
 
 export function trackById(id: string | null | undefined): TrackDef | undefined {
-  return allTracks().find((t) => t.id === id);
+  return allTracks().find((t) => t.id === id) ?? KART_TRACKS.find((t) => t.id === id);
 }
 
 /** scripts: `--track=<id>` escolhe a pista (por omissão, a primeira) */

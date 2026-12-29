@@ -15,8 +15,14 @@ export interface TrackDef {
   /** disciplina (escala do veículo e regras); em falta = RC */
   discipline?: DisciplineId;
   points: [number, number][];
-  /** largura da pista em metros (de barreira a barreira) */
+  /** largura da pista em metros (RC: de barreira a barreira; com escapatória: do asfalto) */
   width: number;
+  /**
+   * Escapatória (kart): faixa de cada lado entre a borda da pista e a barreira,
+   * com o seu piso (relva). Os corretores ficam na borda da pista, do lado de
+   * dentro. Sem este campo a barreira fica encostada à borda, como no RC.
+   */
+  runoff?: { width: number; surface: SurfaceId };
   defaultSurface: SurfaceId;
   /**
    * Zonas de piso diferente, em fração da volta (0..1). Opcionalmente só numa
@@ -127,6 +133,10 @@ export class Track {
   /** disciplina da pista: escala do veículo, pisos, barreiras, regras */
   readonly disc: Discipline;
   readonly halfWidth: number;
+  /** distância do eixo à barreira (m): halfWidth + escapatória */
+  readonly barrierHalf: number;
+  /** piso da escapatória (null = sem escapatória) */
+  private readonly runoffSurface: Surface | null;
   /** amostras do eixo, espaçadas uniformemente */
   readonly px: Float64Array;
   readonly pz: Float64Array;
@@ -162,6 +172,9 @@ export class Track {
     const sc = this.disc.track;
     const SURFACES = this.disc.surfaces;
     this.halfWidth = def.width / 2;
+    const ro = def.runoff && def.runoff.width > 0 ? def.runoff : null;
+    this.barrierHalf = this.halfWidth + (ro ? ro.width : 0);
+    this.runoffSurface = ro ? SURFACES[ro.surface] : null;
 
     // 1) amostragem densa da spline
     const dense = sampleCatmullRom(def.points, 40);
@@ -203,9 +216,9 @@ export class Track {
       this.tz[i] = dz / l;
     }
 
-    // 3) curvatura com sinal (ângulo entre tangentes a ±1 m / 2 m)
+    // 3) curvatura com sinal (ângulo entre tangentes a ±curvatureWindow; RC: ±1 m / 2 m)
     this.curvature = new Float64Array(n);
-    const w = Math.max(1, Math.round(1 / step));
+    const w = Math.max(1, Math.round(sc.curvatureWindow / step));
     for (let i = 0; i < n; i++) {
       const a = (i - w + n) % n;
       const b = (i + w) % n;
@@ -400,6 +413,7 @@ export class Track {
     const n = this.count;
     const i = ((index % n) + n) % n;
     const side = this.kerbSide[i];
+    if (this.runoffSurface && Math.abs(lateral) > this.halfWidth) return this.runoffSurface;
     if (side !== 0 && lateral * side > this.halfWidth - this.disc.track.kerbWidth) return this.disc.surfaces.kerb;
     for (let k = this.lateralZones.length - 1; k >= 0; k--) {
       const z = this.lateralZones[k];

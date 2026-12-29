@@ -35,8 +35,9 @@ import { computeRacingLine } from '../src/track/racingLine';
 const here = dirname(fileURLToPath(import.meta.url));
 const FILE = join(here, 'golden', 'rc.json');
 const dt = 1 / 360;
-/** JSON sem a disciplina da pista (o objeto `Track` dos relatórios ganhou `disc` no refactor) */
-const json = (v: unknown) => JSON.stringify(v, (k, x) => (k === 'disc' ? undefined : x));
+/** JSON sem os campos que o objeto `Track` dos relatórios ganhou com as disciplinas (disc, escapatória) */
+const NEW_TRACK_FIELDS = new Set(['disc', 'barrierHalf', 'runoffSurface']);
+const json = (v: unknown) => JSON.stringify(v, (k, x) => (NEW_TRACK_FIELDS.has(k) ? undefined : x));
 const SIM_T = 40;
 const EVERY = 90; // passos (0,25 s)
 
