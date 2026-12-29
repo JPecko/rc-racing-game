@@ -1,6 +1,6 @@
 # Kart 125 cc — levantamento das constantes de escala e plano por fases
 
-Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fases 1 e 2 feitas**; a fase 2 espera que conduzas o kart e digas se "parece um kart".
+Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fases 1 e 2 feitas e aceites** (conduzido à mão: "parece giro, um bom primeiro teste"); a seguir, as fases 3–5.
 Base: `main` em 0e0acec.
 
 ## 0. Conclusões do levantamento
@@ -231,6 +231,10 @@ Números (e onde se afastam do previsto):
 - direção a fundo ao teclado de 30 a 80 km/h, com e sem gás: nunca pião;
 - volta ao teclado na pista de teste em ~56 s sem tocar nas barreiras. Ir sempre a fundo atola o kart na relva e na parede de pneus: a relva tem `rolling` 0,2 (com 0,09, ir a fundo pela escapatória ganhava 3,6 s a quem travava);
 - parede de pneus: um raspão a 5° perde 6 % da velocidade; a 35° e 30 km/h perde 77 %. O `contactDrag` é 0,3: com 1, um raspão a 30 km/h tirava mais de metade da velocidade.
+
+**Primeira condução (tu, 2026-12-29):** aceite como primeiro teste, mas fácil demais de guiar. Para afinar mais tarde (não bloqueia as fases 3–5):
+- a apertar a curva a mais velocidade, o kart deve derrapar um pouco mais (hoje agarra quase até ao fim e o `steerLimit` não deixa pedir demais). Por onde começar: `steerSlipShare` maior (deixa passar mais ângulo além do limite), menos `rearGrip` relativo à frente, ou `slideRatio` do asfalto mais baixo, verificando sempre que a direção a fundo ao teclado não dá pião súbito;
+- pôr rodas fora da pista (corretor largo e relva) deve fazer o kart fugir mais: menos grip e mais escorregamento na relva (`grass.grip`/`slideRatio`), com mais diferença de grip entre o lado de dentro e o de fora quando só duas rodas saem.
 
 A validação de pistas usava espaçamentos do RC fixos no código (a janela da curvatura a ±1 m e os raios a ±5 amostras de 0,2 m), o que via ganchos de 12 m como "6 m". Passou a vir de `track.curvatureWindow` (RC: 1 m, kart: 4 m); para o RC as contas são as mesmas, bit a bit (`rc-golden-test`). As áreas, as distâncias entre secções e o palanque passaram a contar até às barreiras, por causa da escapatória.
 
