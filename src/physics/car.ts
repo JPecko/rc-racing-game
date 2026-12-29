@@ -1,4 +1,7 @@
 import type { Surface } from './surfaces';
+import type { Vehicle, VehicleBody, VehicleInput, WheelState } from './vehicle';
+
+export type { WheelState } from './vehicle';
 
 /**
  * Modelo de dinâmica de um carro RC (buggy 1/10 4WD por omissão).
@@ -208,22 +211,11 @@ export const BUGGY_1_10: CarParams = {
   brakeReleaseRate: 25,
 };
 
-export interface CarInput {
-  throttle: number; // 0..1
-  brake: number; // 0..1 (trava e, parado, faz marcha-atrás)
-  steer: number; // -1 (direita) .. 1 (esquerda)
-}
-
-/** Estado por roda, exposto para efeitos visuais (pó, marcas) */
-export interface WheelState {
-  load: number; // N
-  slip: number; // 0..1+ quanto está a deslizar (>1 = saturado)
-  spin: number; // rad (rotação visual acumulada)
-}
+export type CarInput = VehicleInput;
 
 const G = 9.81;
 
-export class Car {
+export class Car implements Vehicle {
   readonly params: CarParams;
   x = 0;
   z = 0;
@@ -279,6 +271,19 @@ export class Car {
     const t = params.trackWidth / 2;
     this.wx = [a, a, -b, -b];
     this.wy = [t, -t, t, -t];
+  }
+
+  /** massa e medidas para as colisões, o som e os efeitos (os próprios parâmetros) */
+  get body(): VehicleBody {
+    return this.params;
+  }
+
+  get wheelX(): readonly number[] {
+    return this.wx;
+  }
+
+  get wheelY(): readonly number[] {
+    return this.wy;
   }
 
   /** velocidade longitudinal (m/s, positiva para a frente) */

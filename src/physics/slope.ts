@@ -1,4 +1,4 @@
-import type { Car } from './car';
+import type { Vehicle } from './vehicle';
 import type { Track } from '../track/track';
 
 /** aceleração da gravidade (m/s²) */
@@ -13,7 +13,7 @@ const G = 9.81;
  *
  * Chama-se uma vez por passo, com o índice atual do carro na pista.
  */
-export function applySlope(car: Car, track: Track, index: number, dt: number): void {
+export function applySlope(car: Vehicle, track: Track, index: number, dt: number): void {
   if (index < 0) return;
   const g = track.grade[index];
   if (g === 0) return;

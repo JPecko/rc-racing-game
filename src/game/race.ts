@@ -1,5 +1,7 @@
 import type { CarInput } from '../physics/car';
 import type { Track } from '../track/track';
+import { RC } from '../discipline/rc';
+import type { Discipline } from '../discipline/types';
 import type { RunResult } from './competition';
 import { LapTimer, type LapEvent } from './timing';
 import { indexAtProgress } from '../track/direction';
@@ -32,7 +34,7 @@ export const GO_SHOW = 0.8;
 /** quanto tempo o carro desliza depois da meta, sem comandos, antes de acabar (s) */
 export const COAST = 2;
 /** a grelha fica este tanto (m) atrás da linha de meta */
-export const GRID_BACK = 1;
+export const GRID_BACK = RC.gridBack;
 
 export type RacePhase = 'countdown' | 'racing' | 'finished' | 'done';
 
@@ -55,8 +57,8 @@ export type RaceEvent =
   | { type: 'done'; result: RunResult };
 
 /** índice da grelha de partida: GRID_BACK metros antes da meta, no sentido de corrida */
-export function gridIndex(track: Pick<Track, 'count' | 'length'>, reversed = false): number {
-  const back = Math.max(1, Math.round(GRID_BACK / (track.length / track.count)));
+export function gridIndex(track: Pick<Track, 'count' | 'length'> & { disc?: Pick<Discipline, 'gridBack'> }, reversed = false): number {
+  const back = Math.max(1, Math.round((track.disc?.gridBack ?? GRID_BACK) / (track.length / track.count)));
   return indexAtProgress(track.count, -back, reversed);
 }
 

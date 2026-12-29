@@ -7,6 +7,7 @@
  * vértice 0 é a meta e tem sempre raio 0; as zonas de piso são frações da
  * volta (0..1, arredondadas a 1e-4), podendo dar a volta (from > to).
  */
+import { RC } from '../discipline/rc';
 import {
   MAX_NAME_LENGTH,
   MAX_VERTICES,
@@ -23,13 +24,13 @@ export type ZoneSide = 'all' | 'left' | 'right';
 export type Selection = { kind: 'vertex'; index: number } | { kind: 'zone'; index: number } | null;
 
 /** raio máximo que o editor deixa pôr num vértice (m) */
-export const MAX_RADIUS = 40;
+export const MAX_RADIUS = RC.editor.maxRadius;
 /** raio de um vértice novo (m), se couber */
-export const DEFAULT_RADIUS = 3;
+export const DEFAULT_RADIUS = RC.editor.defaultRadius;
 /** curva no antigo vértice da meta abaixo da qual ele se apaga ao mudar a meta (graus) */
 const COLLINEAR_DEG = 1;
 /** folga (m) entre a meta e o início/fim das curvas do lado onde fica */
-const START_MARGIN = 0.5;
+const START_MARGIN = RC.editor.startMargin;
 /** zonas mais curtas do que isto (fração da volta) desaparecem */
 const MIN_ZONE = 0.001;
 

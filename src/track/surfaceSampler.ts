@@ -1,4 +1,4 @@
-import type { Car } from '../physics/car';
+import type { Vehicle } from '../physics/vehicle';
 import type { Surface } from '../physics/surfaces';
 import type { Track, TrackQuery } from './track';
 
@@ -22,16 +22,14 @@ export class WheelSurfaceSampler {
   }
 
   /** atualiza o piso de cada roda; `hint` = índice atual do carro na pista */
-  update(car: Car, hint: number): Surface {
-    const p = car.params;
+  update(car: Vehicle, hint: number): Surface {
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
-    const t = p.trackWidth / 2;
     let wsum = 0;
     let grip = 0, stiff = 0, slide = 0, roll = 0, dust = 0;
     for (let i = 0; i < 4; i++) {
-      const lx = i < 2 ? p.cgToFront : -p.cgToRear;
-      const ly = i % 2 === 0 ? t : -t;
+      const lx = car.wheelX[i];
+      const ly = car.wheelY[i];
       const x = car.x + lx * cos - ly * sin;
       const z = car.z - lx * sin - ly * cos;
       const s = this.track.surfaceAtPoint(x, z, hint, this.q);

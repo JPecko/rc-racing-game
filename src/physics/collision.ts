@@ -1,4 +1,5 @@
-import type { Car } from './car';
+import type { Vehicle } from './vehicle';
+import { RC } from '../discipline/rc';
 import type { Track, TrackQuery } from '../track/track';
 
 /**
@@ -17,46 +18,26 @@ import type { Track, TrackQuery } from '../track/track';
  */
 
 /**
- * Restituição (tubo de PVC / mangueira): ressalta mais nos toques leves do
- * que nos impactos fortes, em que o para-choques e a carroçaria absorvem.
+ * Barreira do RC (tubo de PVC / mangueira), para quem precisa dela sem pista;
+ * na física usa-se sempre a da disciplina da pista (`track.disc.barrier`).
+ *
+ * - restituição: ressalta mais nos toques leves do que nos impactos fortes
+ *   (≥ restitutionSpeed), em que o para-choques e a carroçaria absorvem; abaixo de
+ *   restingSpeed não há ressalto (o contacto em repouso não treme)
+ * - friction: carroçaria–barreira nas ilhargas e para-choques (raspar tira velocidade)
+ * - wheelFriction: nos cantos, que são as rodas — uma roda encostada rola ao longo
+ *   da barreira, por isso o carro desliza e endireita em vez de ficar preso de nariz
+ * - contactDrag (1/s): enquanto há contacto, esfregar tira velocidade ao longo da
+ *   barreira (andar encostado tem de ser lento)
+ * - toques leves: o contacto real dura dezenas de ms e os pneus resistem à rotação;
+ *   modela-se com uma inércia de guinada efetiva maior nos impactos lentos
+ *   (×softYawFactor abaixo de softSpeed), que volta à real nos fortes (≥ hardSpeed)
  */
-export const BARRIER = {
-  restitutionSoft: 0.35,
-  restitutionHard: 0.18,
-  /** atrito carroçaria–tubo nas ilhargas e para-choques (raspar tira velocidade) */
-  friction: 0.7,
-  /**
-   * Atrito nos cantos, que são as rodas: uma roda encostada ao tubo rola ao longo
-   * dele, por isso a força é quase só perpendicular — o carro desliza e endireita
-   * em vez de ficar preso de nariz contra a barreira.
-   */
-  wheelFriction: 0.2,
-  /**
-   * Arrasto de contacto (1/s): enquanto há contacto, as rodas a esfregar no tubo e o
-   * para-choques a raspar tiram velocidade ao longo da barreira (andar encostado
-   * ao rail tem de ser lento).
-   */
-  contactDrag: 1.5,
-  /**
-   * Toques leves: o contacto real dura dezenas de ms (para-choques, roda e tubo
-   * cedem) e durante esse tempo os pneus continuam agarrados ao chão e resistem à
-   * rotação. Modela-se com uma inércia de guinada efetiva maior nos impactos
-   * lentos (×softYawFactor abaixo de softSpeed), que volta à real nos impactos
-   * fortes (≥ hardSpeed): um toque só abana o carro, um embate a sério fá-lo rodar.
-   */
-  softYawFactor: 8,
-  softSpeed: 1.5, // m/s de aproximação
-  hardSpeed: 8,
-};
+export const BARRIER = RC.barrier;
 /** inércia de guinada efetiva do impacto atual */
 let inertiaEff = 1;
-const HARD_SPEED = 10;
-/** abaixo desta velocidade de aproximação (m/s) não há ressalto */
-const RESTING_SPEED = 0.5;
 const VELOCITY_ITERATIONS = 4;
 const POSITION_ITERATIONS = 3;
-/** pequena folga para manter o contacto estável sem tremer */
-const SLOP = 0.002;
 
 export interface BarrierContact {
   /** maior velocidade de impacto neste passo (m/s, ≥ 0) */
@@ -85,13 +66,13 @@ const acc = new Float64Array(NP); // impulso normal acumulado
 const accT = new Float64Array(NP);
 const sideOf = new Int8Array(NP);
 const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
-let shapeFor: Car | null = null;
+let shapeFor: Vehicle | null = null;
 
-function setupShape(car: Car): void {
+function setupShape(car: Vehicle): void {
   if (shapeFor === car) return;
   shapeFor = car;
-  const hl = car.params.halfLength;
-  const hw = car.params.halfWidth;
+  const hl = car.body.halfLength;
+  const hw = car.body.halfWidth;
   const pts = [
     [hl, hw], [hl, -hw], [-hl, hw], [-hl, -hw], // cantos
     [hl, 0], [-hl, 0], // para-choques
@@ -104,7 +85,7 @@ function setupShape(car: Car): void {
 }
 
 /** posições dos pontos de contacto no mundo e profundidade de cada um */
-function detect(car: Car, track: Track, hint: number): number {
+function detect(car: Vehicle, track: Track, hint: number): number {
   const cos = Math.cos(car.yaw);
   const sin = Math.sin(car.yaw);
   const hwT = track.halfWidth;
@@ -133,23 +114,23 @@ function detect(car: Car, track: Track, hint: number): number {
 }
 
 /** velocidade do ponto (x, z) do carro: v + ω × r (ω segundo +Y) */
-function pointVel(car: Car, x: number, z: number, nx: number, nz: number): number {
+function pointVel(car: Vehicle, x: number, z: number, nx: number, nz: number): number {
   const rx = x - car.x;
   const rz = z - car.z;
   return (car.vx + car.yawRate * rz) * nx + (car.vz - car.yawRate * rx) * nz;
 }
 
-function applyImpulse(car: Car, x: number, z: number, jx: number, jz: number): void {
+function applyImpulse(car: Vehicle, x: number, z: number, jx: number, jz: number): void {
   const rx = x - car.x;
   const rz = z - car.z;
-  car.vx += jx / car.params.mass;
-  car.vz += jz / car.params.mass;
+  car.vx += jx / car.body.mass;
+  car.vz += jz / car.body.mass;
   car.yawRate += (rz * jx - rx * jz) / inertiaEff;
 }
 
-function effMass(car: Car, x: number, z: number, nx: number, nz: number): number {
+function effMass(car: Vehicle, x: number, z: number, nx: number, nz: number): number {
   const rn = (z - car.z) * nx - (x - car.x) * nz;
-  return 1 / (1 / car.params.mass + (rn * rn) / inertiaEff);
+  return 1 / (1 / car.body.mass + (rn * rn) / inertiaEff);
 }
 
 const scratch: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
@@ -158,8 +139,9 @@ const scratch: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
  * Resolve as colisões do carro com as barreiras. Devolve a maior velocidade
  * de impacto (m/s), útil para som/efeitos; `out` recebe o detalhe.
  */
-export function collideWithBarriers(car: Car, track: Track, hint: number, out: BarrierContact = scratch, dt = 1 / 360): number {
+export function collideWithBarriers(car: Vehicle, track: Track, hint: number, out: BarrierContact = scratch, dt = 1 / 360): number {
   setupShape(car);
+  const B = track.disc.barrier;
   out.speed = 0;
   out.side = 0;
   out.contacts = detect(car, track, hint);
@@ -171,8 +153,8 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
     accT[k] = 0;
     if (sideOf[k] === 0) continue;
     const vn = pointVel(car, wx[k], wz[k], cnx[k], cnz[k]);
-    const e = BARRIER.restitutionSoft + (BARRIER.restitutionHard - BARRIER.restitutionSoft) * Math.min(1, -vn / HARD_SPEED);
-    bias[k] = vn < -RESTING_SPEED ? -e * vn : 0;
+    const e = B.restitutionSoft + (B.restitutionHard - B.restitutionSoft) * Math.min(1, -vn / B.restitutionSpeed);
+    bias[k] = vn < -B.restingSpeed ? -e * vn : 0;
     if (-vn > out.speed) {
       out.speed = -vn;
       out.x = wx[k];
@@ -184,8 +166,8 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
   }
 
   // toque leve → mais "inércia" (os pneus seguram a rotação); embate forte → a real
-  const soft = 1 - smoothstep(BARRIER.softSpeed, BARRIER.hardSpeed, out.speed);
-  inertiaEff = car.params.inertia * (1 + (BARRIER.softYawFactor - 1) * soft);
+  const soft = 1 - smoothstep(B.softSpeed, B.hardSpeed, out.speed);
+  inertiaEff = car.body.inertia * (1 + (B.softYawFactor - 1) * soft);
 
   // --- impulsos sequenciais com acumulação (impulso total ≥ 0) ---
   for (let it = 0; it < VELOCITY_ITERATIONS; it++) {
@@ -206,7 +188,7 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
       const vt = pointVel(car, wx[k], wz[k], tx, tz);
       let jt = -vt * effMass(car, wx[k], wz[k], tx, tz);
       const oldT = accT[k];
-      const maxT = (k < 4 ? BARRIER.wheelFriction : BARRIER.friction) * acc[k];
+      const maxT = (k < 4 ? B.wheelFriction : B.friction) * acc[k];
       accT[k] = Math.max(-maxT, Math.min(maxT, oldT + jt));
       jt = accT[k] - oldT;
       applyImpulse(car, wx[k], wz[k], tx * jt, tz * jt);
@@ -214,13 +196,13 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
   }
 
   // --- arrasto de contacto: raspar ao longo do tubo tira velocidade tangencial ---
-  if (BARRIER.contactDrag > 0) {
+  if (B.contactDrag > 0) {
     let k0 = -1;
     for (let k = 0; k < NP; k++) if (sideOf[k] !== 0 && (k0 < 0 || pen[k] > pen[k0])) k0 = k;
     const tx = -cnz[k0];
     const tz = cnx[k0];
     const vt = car.vx * tx + car.vz * tz;
-    const dv = vt * (1 - Math.exp(-BARRIER.contactDrag * dt));
+    const dv = vt * (1 - Math.exp(-B.contactDrag * dt));
     car.vx -= tx * dv;
     car.vz -= tz * dv;
   }
@@ -229,8 +211,8 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
   for (let it = 0; it < POSITION_ITERATIONS; it++) {
     let worst = -1;
     for (let k = 0; k < NP; k++) if (sideOf[k] !== 0 && (worst < 0 || pen[k] > pen[worst])) worst = k;
-    if (worst < 0 || pen[worst] <= SLOP) break;
-    const d = pen[worst] - SLOP * 0.5;
+    if (worst < 0 || pen[worst] <= B.slop) break;
+    const d = pen[worst] - B.slop * 0.5;
     car.x += cnx[worst] * d;
     car.z += cnz[worst] * d;
     if (detect(car, track, hint) === 0) break;
@@ -238,7 +220,7 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
 
   // --- salvaguarda: o centro nunca passa a barreira ---
   track.query(car.x, car.z, hint, q);
-  const limit = track.halfWidth - car.params.halfWidth * 0.5;
+  const limit = track.halfWidth - car.body.halfWidth * 0.5;
   if (Math.abs(q.lateral) > limit) {
     const s = q.lateral > 0 ? 1 : -1;
     const nx = -track.leftX(q.index) * s;

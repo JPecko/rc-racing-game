@@ -1,4 +1,6 @@
-import type { Car } from '../physics/car';
+import type { Vehicle } from '../physics/vehicle';
+import { RC } from '../discipline/rc';
+import type { AudioScale } from '../discipline/types';
 import type { Surface, SurfaceId } from '../physics/surfaces';
 
 /**
@@ -45,7 +47,7 @@ export const TYRE_PROFILES: Record<SurfaceId, TyreProfile> = {
 };
 
 /** comprimento de cada faixa dos corretores (m): a trepidação bate a velocidade / isto */
-export const KERB_STRIPE = 0.5;
+export const KERB_STRIPE = RC.audio.kerbStripe;
 
 export interface SoundState {
   /** rotações do motor, 0..~1.2 (1 = velocidade máxima) */
@@ -97,20 +99,23 @@ export function slideAmount(slip: number): number {
 }
 
 /** nível do toque na barreira pela velocidade de impacto (m/s) */
-export function impactGain(speed: number): number {
-  return clamp((speed - 0.25) / 3);
+export function impactGain(speed: number, scale: AudioScale = RC.audio): number {
+  return clamp((speed - scale.impactFrom) / scale.impactRange);
 }
 
 export class SoundModel {
   readonly state = emptySoundState();
 
+  /** `scale`: medidas da disciplina (riscas do corretor) */
+  constructor(private readonly scale: AudioScale = RC.audio) {}
+
   /**
    * `dt`: tempo desde a última chamada (s); `surfaces`: piso de cada roda (FL,
    * FR, RL, RR); `touching`: o carro está encostado a uma barreira.
    */
-  update(dt: number, car: Car, surfaces: readonly Surface[], touching = false): SoundState {
+  update(dt: number, car: Vehicle, surfaces: readonly Surface[], touching = false): SoundState {
     const s = this.state;
-    const p = car.params;
+    const p = car.body;
     const u = Math.abs(car.forwardSpeed);
     const speed = car.speed;
     const w = car.wheels;
@@ -170,7 +175,7 @@ export class SoundModel {
     s.slideQ = slideQ / (slideW + 4e-3);
     s.crackleGain = crackle / 4;
     s.rumbleGain = rumble / 4;
-    s.rumbleRate = speed / KERB_STRIPE;
+    s.rumbleRate = speed / this.scale.kerbStripe;
     s.scrapeGain = touching ? clamp(speed / 6) : 0;
     return s;
   }

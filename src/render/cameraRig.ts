@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { Car } from '../physics/car';
-import { TUNNEL_LENGTH, type Track, type TrackQuery } from '../track/track';
+import type { Vehicle } from '../physics/vehicle';
+import type { Track, TrackQuery } from '../track/track';
 
 export type CameraMode = 'chase' | 'stand' | 'top';
 export const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -34,7 +34,8 @@ export class CameraRig {
 
   constructor(track: Track, aspect: number) {
     this.track = track;
-    this.camera = new THREE.PerspectiveCamera(55, aspect, 0.05, 500);
+    const c = track.disc.camera;
+    this.camera = new THREE.PerspectiveCamera(55, aspect, c.near, c.far);
   }
 
   cycle(): CameraMode {
@@ -47,11 +48,23 @@ export class CameraRig {
     this.snap = true;
   }
 
+  /** a pista mudou: planos de recorte da disciplina (o resto lê-se de `track.disc` a cada frame) */
+  setTrack(track: Track): void {
+    this.track = track;
+    const c = track.disc.camera;
+    if (this.camera.near !== c.near || this.camera.far !== c.far) {
+      this.camera.near = c.near;
+      this.camera.far = c.far;
+      this.camera.updateProjectionMatrix();
+    }
+    this.snap = true;
+  }
+
   /**
    * `groundY`: altura do chão debaixo do carro (ponte e rampas; 0 numa pista
    * plana); `index`: índice do carro na pista (para saber se vai no túnel).
    */
-  update(dt: number, car: Car, groundY = 0, index = -1): void {
+  update(dt: number, car: Vehicle, groundY = 0, index = -1): void {
     const cam = this.camera;
     const k = this.snap ? 1 : 1 - Math.exp(-dt * 6);
 
@@ -75,12 +88,13 @@ export class CameraRig {
       this.chaseSpeed += (sp - this.chaseSpeed) * (this.snap ? 1 : 1 - Math.exp(-dt * 2));
       // túnel: desce para debaixo do teto e chega-se ao carro (sem saltos: segue a posição)
       const c = this.tunnelFactor(dt, car, index);
-      const dist = lerp(2.6 + this.chaseSpeed * 0.04, 1.2, c);
-      const ahead = lerp(1.2, 2.5, c);
-      this.pos.set(car.x - dx * dist, groundY + lerp(1.55 + this.chaseSpeed * 0.02, 0.33, c), car.z - dz * dist);
+      const ch = this.track.disc.camera.chase;
+      const dist = lerp(ch.dist + this.chaseSpeed * ch.distPerSpeed, 1.2, c);
+      const ahead = lerp(ch.ahead, 2.5, c);
+      this.pos.set(car.x - dx * dist, groundY + lerp(ch.height + this.chaseSpeed * ch.heightPerSpeed, 0.33, c), car.z - dz * dist);
       if (c > 0) this.keepInsideTunnel(index, c);
-      this.look.set(car.x + dx * ahead, groundY + lerp(0.1, 0.13, c), car.z + dz * ahead);
-      cam.fov = 58;
+      this.look.set(car.x + dx * ahead, groundY + lerp(ch.lookY, 0.13, c), car.z + dz * ahead);
+      cam.fov = ch.fov;
     } else if (this.mode === 'stand') {
       const [sx, sz] = this.track.def.driverStand ?? [0, -10];
       this.pos.set(sx, 3.65, sz);
@@ -91,7 +105,8 @@ export class CameraRig {
       const d = this.pos.distanceTo(this.look);
       cam.fov = THREE.MathUtils.clamp(900 / (d + 8), 18, 55);
     } else {
-      this.tmp.set(car.x + car.vx * 0.25, 16, car.z + car.vz * 0.25 + 4);
+      const sc = this.track.disc.camera;
+      this.tmp.set(car.x + car.vx * 0.25, sc.topHeight, car.z + car.vz * 0.25 + sc.topBack);
       this.pos.lerp(this.tmp, k);
       this.tmp.set(car.x + car.vx * 0.25, 0, car.z + car.vz * 0.25);
       this.look.lerp(this.tmp, k);
@@ -110,11 +125,11 @@ export class CameraRig {
    * atrás e ainda está lá dentro quando o carro sai. Baixa logo; volta a subir
    * devagar.
    */
-  private tunnelFactor(dt: number, car: Car, index: number): number {
+  private tunnelFactor(dt: number, car: Vehicle, index: number): number {
     const tr = this.track;
     let target = 0;
     if (index >= 0) {
-      const half = TUNNEL_LENGTH / 2;
+      const half = tr.disc.track.tunnelLength / 2;
       const lead = 2.5 + car.speed * 0.25;
       for (const x of tr.crossings) {
         const s = Math.abs(tr.signedAlong(index, x.lower));

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import type { Car } from '../physics/car';
+import type { Vehicle } from '../physics/vehicle';
+import { RC } from '../discipline/rc';
+import type { FeelScale } from '../discipline/types';
 import type { Surface } from '../physics/surfaces';
 
 const MAX_SEGMENTS = 6000;
 /** comprimento mínimo de cada troço da marca (m) */
-const SEG_LEN = 0.05;
-const TIRE_W = 0.04;
 const Y = 0.005;
 
 interface MarkStyle {
@@ -76,6 +76,8 @@ export class SkidMarks {
   private total = 0;
   private dirtyFrom = -1;
   private dirtyTo = -1;
+  /** medidas da disciplina da pista atual (largura do pneu, segmento) */
+  feel: FeelScale = RC.feel;
   private readonly trails: WheelTrail[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, lx: 0, lz: 0, rx: 0, rz: 0, alpha: 0, active: false }));
 
   constructor() {
@@ -122,15 +124,14 @@ export class SkidMarks {
    * asfalto, fibra calcada (pouco visível) na alcatifa e relva arrancada na relva.
    * `groundY`: altura do chão debaixo do carro (0 numa pista plana; ponte e rampas).
    */
-  update(car: Car, surfaces: Surface | readonly Surface[], groundY = 0): void {
-    const p = car.params;
+  update(car: Vehicle, surfaces: Surface | readonly Surface[], groundY = 0): void {
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
     const fx = cos;
     const fz = -sin;
     for (let i = 0; i < 4; i++) {
-      const lx = i < 2 ? p.cgToFront : -p.cgToRear;
-      const ly = i % 2 === 0 ? p.trackWidth / 2 : -p.trackWidth / 2;
+      const lx = car.wheelX[i];
+      const ly = car.wheelY[i];
       const x = car.x + lx * cos - ly * sin;
       const z = car.z - lx * sin - ly * cos;
       const w = car.wheels[i];
@@ -152,12 +153,12 @@ export class SkidMarks {
         t.active = true;
         continue;
       }
-      if (d < SEG_LEN) continue;
+      if (d < this.feel.skidSegment) continue;
       const dx = (x - t.x) / d;
       const dz = (z - t.z) / d;
       // perpendicular ao movimento da roda (num pião a marca alarga-se)
       const lateral = Math.abs(dx * -fz + dz * fx);
-      const hw = (TIRE_W / 2) * (1 + lateral * 1.5);
+      const hw = (this.feel.skidWidth / 2) * (1 + lateral * 1.5);
       // esquerda do movimento = (dz, -dx), a mesma convenção de startTrail
       const nlx = x + dz * hw;
       const nlz = z - dx * hw;
@@ -177,7 +178,7 @@ export class SkidMarks {
   }
 
   private startTrail(t: WheelTrail, x: number, z: number, fx: number, fz: number, alpha: number): void {
-    const hw = TIRE_W / 2;
+    const hw = this.feel.skidWidth / 2;
     t.x = x;
     t.z = z;
     t.lx = x + fz * hw;

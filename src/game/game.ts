@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BUGGY_1_10, Car, type CarInput } from '../physics/car';
+import { BUGGY_1_10, type CarInput } from '../physics/car';
+import type { Vehicle } from '../physics/vehicle';
 import { collideWithBarriers, type BarrierContact } from '../physics/collision';
 import { audio } from '../audio/audio';
 import { impactGain, SoundModel } from '../audio/soundModel';
@@ -67,7 +68,8 @@ export class Game {
   private trackScene: THREE.Group;
   /** piso debaixo de cada roda (pistas mistas, corretores) */
   private surfaces: WheelSurfaceSampler;
-  private readonly car = new Car(BUGGY_1_10);
+  /** veículo da disciplina da pista (por agora só o RC; o kart troca-o na fase 2) */
+  private readonly car: Vehicle;
   private readonly carMesh: CarMesh;
   private ghostMesh: CarMesh | null = null;
   private readonly dust = new Dust();
@@ -135,6 +137,7 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, trackDef: TrackDef, settings: PlayerSettings) {
     this.settings = settings;
     this.track = new Track(trackDef);
+    this.car = this.track.disc.createVehicle();
     this.surfaces = new WheelSurfaceSampler(this.track);
     this.timer = new LapTimer(this.track);
 
@@ -276,7 +279,7 @@ export class Game {
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
     excludeClutterFromReflections(this.scene);
-    this.rig.track = this.track;
+    this.rig.setTrack(this.track);
     this.onTrackChanged();
     this.minimap.setTrack(this.track);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
@@ -513,6 +516,10 @@ export class Game {
 
   /** a pista mudou (ou o jogo começou): avisa os efeitos que dependem dela */
   private onTrackChanged(): void {
+    const disc = this.track.disc;
+    this.skidMarks.feel = disc.feel;
+    audio.scale = disc.audio;
+    this.sound = new SoundModel(disc.audio);
     this.shadows.onTrackScene(this.trackScene, this.track);
     this.puddles.setTrack(this.track);
     this.post.setTrack(this.track);
@@ -574,7 +581,7 @@ export class Game {
 
   private readonly events: LapEvent[] = [];
   /** som: modelo do carro, contacto com a barreira e maior impacto desde o último frame */
-  private readonly sound = new SoundModel();
+  private sound = new SoundModel();
   private readonly contact: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
   private frameImpact = 0;
   private touching = false;
@@ -627,11 +634,12 @@ export class Game {
     if (impact > this.frameImpact) this.frameImpact = impact;
     if ((this.contact.contacts ?? 0) > 0) this.touching = true;
     // pequeno salto visual nos toques (proporcional à força do impacto)
-    if (impact > 0.6) this.hopV = Math.max(this.hopV, Math.min(0.7, (impact - 0.6) * 0.25));
+    const feel = this.track.disc.feel;
+    if (impact > feel.hopFrom) this.hopV = Math.max(this.hopV, Math.min(feel.hopMax, (impact - feel.hopFrom) * feel.hopGain));
 
     this.track.query(car.x, car.z, this.carIndex, this.q);
     // se o carro se afastou demasiado (ex.: atravessou a barreira), repõe
-    if (Math.abs(this.q.lateral) > this.track.halfWidth + 1) this.resetCar(false);
+    if (Math.abs(this.q.lateral) > this.track.halfWidth + feel.resetBeyond) this.resetCar(false);
     this.carIndex = this.q.index;
     if (this.track.hasElevation) this.carY = this.track.heightAtDistance(this.q.distance);
     if (this.race) {
@@ -738,23 +746,18 @@ export class Game {
     if (this.surfaces.blended.dust <= 0) return;
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
-    const p = car.params;
-    const wl = [
-      [p.cgToFront, p.trackWidth / 2],
-      [p.cgToFront, -p.trackWidth / 2],
-      [-p.cgToRear, p.trackWidth / 2],
-      [-p.cgToRear, -p.trackWidth / 2],
-    ];
-    this.dustAcc += dt * 120;
+    const feel = this.track.disc.feel;
+    this.dustAcc += dt * feel.dustRate;
     const n = Math.floor(this.dustAcc);
     this.dustAcc -= n;
     for (let k = 0; k < n; k++) {
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
         const s = this.surfaces.wheels[i];
-        const intensity = (Math.max(0, w.slip - 0.5) * 0.8 + car.speed * 0.01) * s.dust;
+        const intensity = (Math.max(0, w.slip - feel.dustSlipFrom) * feel.dustSlipGain + car.speed * feel.dustSpeedGain) * s.dust;
         if (intensity <= 0 || Math.random() > intensity * 0.5) continue;
-        const [lx, ly] = wl[i];
+        const lx = car.wheelX[i];
+        const ly = car.wheelY[i];
         const x = car.x + lx * cos - ly * sin;
         const z = car.z - lx * sin - ly * cos;
         this.dust.emit(x, this.carY + 0.02, z, car.vx, car.vz, Math.min(1, intensity), s);
@@ -808,11 +811,9 @@ export class Game {
     {
       const cos = Math.cos(car.yaw);
       const sin = Math.sin(car.yaw);
-      const p = car.params;
-      const wl = [p.cgToFront, p.trackWidth / 2, p.cgToFront, -p.trackWidth / 2, -p.cgToRear, p.trackWidth / 2, -p.cgToRear, -p.trackWidth / 2];
       for (let i = 0; i < 4; i++) {
-        const lx = wl[i * 2];
-        const ly = wl[i * 2 + 1];
+        const lx = car.wheelX[i];
+        const ly = car.wheelY[i];
         pc.wheels[i * 2] = car.x + lx * cos - ly * sin;
         pc.wheels[i * 2 + 1] = car.z - lx * sin - ly * cos;
       }
@@ -823,7 +824,7 @@ export class Game {
     const st = this.sound.update(dt, car, this.surfaces.wheels, this.touching);
     const camDist = this.rig.camera.position.distanceTo(this.shadowFocus);
     audio.update(dt, st, camDist, !this.paused);
-    if (this.frameImpact > 0 && !this.paused) audio.impact(impactGain(this.frameImpact));
+    if (this.frameImpact > 0 && !this.paused) audio.impact(impactGain(this.frameImpact, this.track.disc.audio));
     this.frameImpact = 0;
     this.touching = false;
 

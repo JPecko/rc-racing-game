@@ -7,11 +7,11 @@
  * `deep` (trajetória ideal + perfil de velocidade) custa mais e o editor só a
  * corre com atraso depois da última edição.
  */
-import { CROSSING_CLEARANCE, Track, type TrackDef } from './track';
+import { Track, type TrackDef } from './track';
 import { tryCantos, type Vertice } from './defs/shapes';
-import { WIDTH_RANGE, type CustomTrackFile } from './customFormat';
+import type { CustomTrackFile } from './customFormat';
 import { computeRacingLine, speedProfile, type SpeedLimits } from './racingLine';
-import { BUGGY_1_10 } from '../physics/car';
+import { RC, disciplineOf } from '../discipline';
 
 export type IssueLevel = 'error' | 'warning';
 export type IssueCode =
@@ -75,57 +75,47 @@ export interface ValidationReport {
 }
 
 // ---------------------------------------------------------------------------
-// Limites (calibrados nas pistas do jogo: 191–394 m de volta; a maior área é
-// a do Grand Slam, 130,6 × 44,1 m ≈ 5760 m²)
+// Limites: por disciplina (`track.disc.rules`, src/discipline/). Os do RC foram
+// calibrados nas pistas do jogo (191–394 m de volta; a maior área é a do Grand
+// Slam, 130,6 × 44,1 m ≈ 5760 m²); o significado de cada um:
+//  - tightMargin: folga mínima entre o raio do eixo e meia largura (m)
+//  - sectionGap: distância mínima entre eixos de troços não adjacentes, além da largura (m)
+//  - sectionAlong: dois troços só se comparam se estiverem a mais disto ao longo da volta (m)
+//  - maxArea / maxSide: área (m²) e lado (m) máximos, com barreiras (RC: ~1,3× o Grand Slam; a textura do chão é única)
+//  - standClearance: palanque a pelo menos isto da barreira (m)
+//  - cornerRadius: curvas = troços com raio abaixo disto (m), como na lista do check-track
+//  - startClear: meta sem curvas a menos disto da linha (m), para a frente e para trás (grelha nos dois sentidos)
+//  - startMaxCurvature: curvatura máxima junto à meta (1/m)
+//  - startMaxTurnDeg: desvio máximo do polígono no vértice da meta (graus)
+//  - startGridStraight: aviso, reta antes/depois da meta mais curta do que isto (m)
+//  - hairpinTurnDeg / hairpinMaxRadius: aviso, gancho (≥ 150°) com raio mínimo acima disto (m)
+//  - longStraight / fastCornerDeg: aviso, reta ≥ isto (m) a acabar num conjunto de curvas que vira menos de fastCornerDeg
+//  - cornerChainGap: curvas a menos disto (m) umas das outras contam como um só conjunto
+//  - lowBrakingFraction: aviso (deep), menos do que esta fração do tempo de volta a travar. As pistas
+//    do jogo dão 33–38%; uma oval de raios largos (≥ 15 m) dá 14–20%, porque mesmo aí o perfil trava
+//    um pouco antes de cada curva
+//  - brakingDecel: desaceleração (m/s²) a partir da qual o perfil conta como travagem (como o bot-lap)
 
-/** folga mínima entre o raio do eixo e meia largura (m) */
-export const TIGHT_MARGIN = 0.6;
-/** distância mínima entre eixos de troços não adjacentes, além da largura (m) */
-export const SECTION_GAP = 1.5;
-/** dois troços só se comparam se estiverem a mais disto ao longo da volta (m) */
-const SECTION_ALONG = 15;
-export const LENGTH_RANGE = [80, 700] as const;
-/** área (m²) e lado (m) máximos, com barreiras: ~1,3× o Grand Slam (a textura do chão é única) */
-export const MAX_AREA = 7500;
-export const MAX_SIDE = 170;
-/** palanque a pelo menos isto da barreira (m) */
-export const STAND_CLEARANCE = 1.5;
-/** curvas: troços com raio abaixo disto (m), como na lista do check-track */
-export const CORNER_RADIUS = 12;
-/** meta: sem curvas a menos disto da linha (m), para a frente e para trás (grelha nos dois sentidos) */
-export const START_CLEAR = 3;
-/** curvatura máxima junto à meta (1/m) */
-const START_MAX_CURVATURE = 1 / 20;
-/** desvio máximo do polígono no vértice da meta (graus) */
-export const START_MAX_TURN_DEG = 3;
-/** aviso: reta antes/depois da meta mais curta do que isto (m) */
-export const START_GRID_STRAIGHT = 4;
-/** aviso: gancho (≥ 150°) com raio mínimo acima disto (m) */
-export const HAIRPIN_TURN_DEG = 150;
-export const HAIRPIN_MAX_RADIUS = 4;
-/** aviso: reta ≥ isto (m) a acabar num conjunto de curvas que vira menos de FAST_CORNER_DEG */
-export const LONG_STRAIGHT = 20;
-export const FAST_CORNER_DEG = 80;
-/** curvas a menos disto (m) umas das outras contam como um só conjunto */
-const CORNER_CHAIN_GAP = 8;
-/**
- * aviso (deep): menos do que esta fração do tempo de volta a travar. As pistas
- * do jogo dão 33–38%; uma oval de raios largos (≥ 15 m) dá 14–20%, porque mesmo
- * aí o perfil trava um pouco antes de cada curva.
- */
-export const LOW_BRAKING_FRACTION = 0.2;
-/** desaceleração (m/s²) a partir da qual o perfil conta como travagem (como o bot-lap) */
-const BRAKING_DECEL = 3;
+/** atalhos com os valores do RC (scripts, editor) */
+export const TIGHT_MARGIN = RC.rules.tightMargin;
+export const SECTION_GAP = RC.rules.sectionGap;
+export const LENGTH_RANGE = RC.rules.lengthRange;
+export const MAX_AREA = RC.rules.maxArea;
+export const MAX_SIDE = RC.rules.maxSide;
+export const STAND_CLEARANCE = RC.rules.standClearance;
+export const CORNER_RADIUS = RC.rules.cornerRadius;
+export const START_CLEAR = RC.rules.startClear;
+export const START_MAX_TURN_DEG = RC.rules.startMaxTurnDeg;
+export const START_GRID_STRAIGHT = RC.rules.startGridStraight;
+export const HAIRPIN_TURN_DEG = RC.rules.hairpinTurnDeg;
+export const HAIRPIN_MAX_RADIUS = RC.rules.hairpinMaxRadius;
+export const LONG_STRAIGHT = RC.rules.longStraight;
+export const FAST_CORNER_DEG = RC.rules.fastCornerDeg;
+export const LOW_BRAKING_FRACTION = RC.rules.lowBrakingFraction;
 
-/** limites por omissão do bot-lap (lat 9,5 m/s², travagem 8 m/s², buggy 1/10) */
+/** limites por omissão do bot-lap no RC (lat 9,5 m/s², travagem 8 m/s², buggy 1/10) */
 export function botLimits(latAccel = 9.5, brakeDecel = 8): SpeedLimits {
-  const p = BUGGY_1_10;
-  return {
-    latAccel,
-    brakeDecel,
-    accel: (v) => Math.min(9, (p.motorForce * Math.max(0, 1 - v / p.topSpeed) - p.dragCoef * v * v) / p.mass),
-    topSpeed: p.topSpeed * 0.95,
-  };
+  return RC.rules.speedLimits(latAccel, brakeDecel);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,9 +148,10 @@ export interface CornerSpan {
 
 /** curvas (troços com raio < CORNER_RADIUS e viragem > 0,25 rad), pela numeração T1..Tn do check-track */
 export function findCorners(track: Track): CornerSpan[] {
+  const R = track.disc.rules;
   const n = track.count;
   const corners: CornerSpan[] = [];
-  const kc = 1 / CORNER_RADIUS;
+  const kc = 1 / R.cornerRadius;
   let i0 = 0;
   while (i0 < n && Math.abs(track.curvature[i0]) >= kc) i0++;
   for (let k = 0; k < n; k++) {
@@ -211,6 +202,7 @@ export interface ClosePair {
  * `limit`, já agrupados: um por zona (o pior), no máximo `maxPairs`.
  */
 export function closeSections(track: Track, limit: number, maxPairs = 3): { worst: ClosePair; close: ClosePair[] } {
+  const R = track.disc.rules;
   const n = track.count;
   const { px, pz, py, dist } = track;
   const L = track.length;
@@ -221,8 +213,8 @@ export function closeSections(track: Track, limit: number, maxPairs = 3): { wors
     const xi = px[i], zi = pz[i], di = dist[i], yi = py[i];
     for (let j = i + 1; j < n; j += 2) {
       const dd = Math.abs(di - dist[j]);
-      if (Math.min(dd, L - dd) < SECTION_ALONG) continue;
-      if (Math.abs(yi - py[j]) >= CROSSING_CLEARANCE) continue;
+      if (Math.min(dd, L - dd) < R.sectionAlong) continue;
+      if (Math.abs(yi - py[j]) >= track.disc.track.crossingClearance) continue;
       const dx = xi - px[j], dz = zi - pz[j];
       const d2 = dx * dx + dz * dz;
       if (d2 < worst.d) worst = { a: i, b: j, d: d2 };
@@ -269,7 +261,8 @@ export function elevationInfo(track: Track): ElevationInfo {
 }
 
 /** fração do tempo de volta a travar e tempo de volta estimado (perfil do bot-lap) */
-export function brakingEstimate(track: Track, lim: SpeedLimits = botLimits()): { fraction: number; lapTime: number } {
+export function brakingEstimate(track: Track, lim: SpeedLimits = track.disc.rules.speedLimits()): { fraction: number; lapTime: number } {
+  const R = track.disc.rules;
   const line = computeRacingLine(track, 0.4);
   const v = speedProfile(line, lim);
   const n = v.length;
@@ -279,7 +272,7 @@ export function brakingEstimate(track: Track, lim: SpeedLimits = botLimits()): {
     const j = (i + 1) % n;
     const dt = line.ds[i] / Math.max(0.5, (v[i] + v[j]) / 2);
     total += dt;
-    if ((v[i] * v[i] - v[j] * v[j]) / (2 * line.ds[i]) > BRAKING_DECEL) braking += dt;
+    if ((v[i] * v[i] - v[j] * v[j]) / (2 * line.ds[i]) > R.brakingDecel) braking += dt;
   }
   return { fraction: braking / total, lapTime: total };
 }
@@ -289,12 +282,13 @@ export function brakingEstimate(track: Track, lim: SpeedLimits = botLimits()): {
 const P = (track: Track, i: number): [number, number] => [+track.px[i].toFixed(2), +track.pz[i].toFixed(2)];
 
 export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boolean } = {}): ValidationReport {
+  const R = disciplineOf(def).rules;
   const issues: TrackIssue[] = [];
   const err = (code: IssueCode, message: string, at?: [number, number]) => issues.push({ level: 'error', code, message, ...(at ? { at } : {}) });
   const warn = (code: IssueCode, message: string, at?: [number, number]) => issues.push({ level: 'warning', code, message, ...(at ? { at } : {}) });
 
-  if (!(def.width >= WIDTH_RANGE[0] && def.width <= WIDTH_RANGE[1])) {
-    err('width-range', `Largura de ${fmt(def.width)} m fora dos limites (${fmt(WIDTH_RANGE[0])}–${fmt(WIDTH_RANGE[1], 0)} m).`);
+  if (!(def.width >= R.widthRange[0] && def.width <= R.widthRange[1])) {
+    err('width-range', `Largura de ${fmt(def.width)} m fora dos limites (${fmt(R.widthRange[0])}–${fmt(R.widthRange[1], 0)} m).`);
   }
   let track: Track;
   try {
@@ -312,13 +306,13 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   const L = track.length;
   const b = trackBounds(track);
   const centre: [number, number] = [+((b.x0 + b.x1) / 2).toFixed(2), +((b.z0 + b.z1) / 2).toFixed(2)];
-  if (L < LENGTH_RANGE[0]) err('length-range', `Volta curta demais: ${fmt(L, 0)} m (mínimo ${LENGTH_RANGE[0]} m).`, centre);
-  else if (L > LENGTH_RANGE[1]) err('length-range', `Volta comprida demais: ${fmt(L, 0)} m (máximo ${LENGTH_RANGE[1]} m).`, centre);
+  if (L < R.lengthRange[0]) err('length-range', `Volta curta demais: ${fmt(L, 0)} m (mínimo ${R.lengthRange[0]} m).`, centre);
+  else if (L > R.lengthRange[1]) err('length-range', `Volta comprida demais: ${fmt(L, 0)} m (máximo ${R.lengthRange[1]} m).`, centre);
   const area: [number, number] = [b.x1 - b.x0 + def.width, b.z1 - b.z0 + def.width];
-  if (area[0] * area[1] > MAX_AREA || Math.max(area[0], area[1]) > MAX_SIDE) {
+  if (area[0] * area[1] > R.maxArea || Math.max(area[0], area[1]) > R.maxSide) {
     err(
       'area-too-big',
-      `Recinto grande demais: ${fmt(area[0], 0)} × ${fmt(area[1], 0)} m (máximo ${MAX_AREA} m² e ${MAX_SIDE} m de lado).`,
+      `Recinto grande demais: ${fmt(area[0], 0)} × ${fmt(area[1], 0)} m (máximo ${R.maxArea} m² e ${R.maxSide} m de lado).`,
       centre,
     );
   }
@@ -327,7 +321,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   const radius = radiusProfile(track);
   let minR = Infinity;
   for (let i = 0; i < n; i++) minR = Math.min(minR, radius[i]);
-  const tightLim = hw + TIGHT_MARGIN;
+  const tightLim = hw + R.tightMargin;
   if (minR < tightLim) {
     let s0 = 0;
     while (s0 < n && radius[s0] < tightLim) s0++;
@@ -354,7 +348,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   }
 
   // troços demasiado próximos (barreiras sobrepostas) ou a pista a cruzar-se
-  const clearance = def.width + SECTION_GAP;
+  const clearance = def.width + R.sectionGap;
   const { close } = closeSections(track, clearance);
   for (const c of close) {
     const at: [number, number] = [+((track.px[c.a] + track.px[c.b]) / 2).toFixed(2), +((track.pz[c.a] + track.pz[c.b]) / 2).toFixed(2)];
@@ -367,13 +361,16 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
     );
   }
 
+  // cruzamentos em dois níveis: só nas disciplinas que os têm (o kart, por agora, não)
+  if (!R.crossings && track.crossings.length > 0) err('elevation', 'Esta disciplina não tem pontes nem túneis.', [track.crossings[0].x, track.crossings[0].z]);
+
   // desníveis (só pistas do jogo, como o Grand Slam)
   if (track.hasElevation) {
     const e = elevationInfo(track);
     if (e.maxGrade > 0.15) err('elevation', 'Rampa demasiado inclinada (> 15%).', P(track, e.maxGradeAt));
     if (e.maxBend > 0.01) err('elevation', 'Quina no perfil de altura.');
     for (const c of track.crossings) {
-      if (c.upperY - c.lowerY < CROSSING_CLEARANCE) err('elevation', `Altura livre abaixo de ${CROSSING_CLEARANCE} m no cruzamento.`, [c.x, c.z]);
+      if (c.upperY - c.lowerY < track.disc.track.crossingClearance) err('elevation', `Altura livre abaixo de ${track.disc.track.crossingClearance} m no cruzamento.`, [c.x, c.z]);
       for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) {
         if (Math.abs(track.py[i] - c.lowerY) > 0.005) {
           err('elevation', `Piso do túnel não é plano em ${fmt(track.dist[i])} m.`, P(track, i));
@@ -387,27 +384,27 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   if (def.driverStand) {
     const [sx, sz] = def.driverStand;
     const sq = track.query(sx, sz, -1, { index: 0, lateral: 0, distance: 0 });
-    if (Math.abs(sq.lateral) < hw + STAND_CLEARANCE) {
-      err('stand-too-close', `Palanque demasiado perto da pista (mínimo ${fmt(STAND_CLEARANCE)} m da barreira).`, [sx, sz]);
+    if (Math.abs(sq.lateral) < hw + R.standClearance) {
+      err('stand-too-close', `Palanque demasiado perto da pista (mínimo ${fmt(R.standClearance)} m da barreira).`, [sx, sz]);
     }
   }
 
   // meta: tem de ficar numa reta (grelha 1 m atrás no sentido normal, à frente no invertido)
   {
-    const w = Math.round(START_CLEAR / step);
+    const w = Math.round(R.startClear / step);
     let kMax = 0;
     for (let d = -w; d <= w; d++) kMax = Math.max(kMax, Math.abs(track.curvature[(d + n) % n]));
-    if (kMax > START_MAX_CURVATURE) {
-      err('start-not-straight', `A meta tem de ficar numa reta (há curva a menos de ${START_CLEAR} m).`, P(track, 0));
+    if (kMax > R.startMaxCurvature) {
+      err('start-not-straight', `A meta tem de ficar numa reta (há curva a menos de ${R.startClear} m).`, P(track, 0));
     } else {
       // comprimento da reta para trás e para a frente da meta
-      const kc = 1 / CORNER_RADIUS;
+      const kc = 1 / R.cornerRadius;
       let back = 0;
       while (back < n && Math.abs(track.curvature[(n - back) % n]) < kc) back++;
       let fwd = 0;
       while (fwd < n && Math.abs(track.curvature[fwd % n]) < kc) fwd++;
       const shortest = Math.min(back, fwd) * step;
-      if (shortest < START_GRID_STRAIGHT) {
+      if (shortest < R.startGridStraight) {
         warn('start-short-grid', `Reta curta junto à meta (${fmt(shortest)} m): a partida faz-se já a curvar.`, P(track, 0));
       }
     }
@@ -428,26 +425,26 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   spans.forEach((c, k) => {
     const name = `T${k + 1}`;
     const deg = corners[k].turnDeg;
-    if (deg >= HAIRPIN_TURN_DEG && c.minR > HAIRPIN_MAX_RADIUS) {
+    if (deg >= R.hairpinTurnDeg && c.minR > R.hairpinMaxRadius) {
       warn(
         'hairpin-wide',
-        `${name}: gancho largo (raio ${fmt(c.minR)} m): o carro encosta à barreira exterior sem perder tempo. Raio ≤ ${HAIRPIN_MAX_RADIUS} m obriga a travar.`,
+        `${name}: gancho largo (raio ${fmt(c.minR)} m): o carro encosta à barreira exterior sem perder tempo. Raio ≤ ${R.hairpinMaxRadius} m obriga a travar.`,
         P(track, c.apex),
       );
     }
     if (spans.length < 2) return;
     const prev = spans[(k - 1 + spans.length) % spans.length];
     const straight = along(prev.to, c.from);
-    if (straight < LONG_STRAIGHT) return;
+    if (straight < R.longStraight) return;
     // conjunto de curvas encadeadas a seguir à reta
     let total = deg;
     for (let m = 1; m < spans.length; m++) {
       const a = spans[(k + m - 1) % spans.length];
       const nx = spans[(k + m) % spans.length];
-      if (along(a.to, nx.from) >= CORNER_CHAIN_GAP) break;
+      if (along(a.to, nx.from) >= R.cornerChainGap) break;
       total += Math.abs((nx.turn * 180) / Math.PI);
     }
-    if (total < FAST_CORNER_DEG) {
+    if (total < R.fastCornerDeg) {
       warn(
         'straight-into-fast-corner',
         `${name}: reta de ${fmt(straight, 0)} m a acabar numa curva de ${fmt(total, 0)}°: a travagem no fim desta reta não conta (faz-se quase a fundo).`,
@@ -462,10 +459,10 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
     const est = brakingEstimate(track);
     stats.brakingFraction = est.fraction;
     stats.lapEstimate = est.lapTime;
-    if (est.fraction < LOW_BRAKING_FRACTION) {
+    if (est.fraction < R.lowBrakingFraction) {
       warn(
         'low-braking',
-        `Trava-se pouco: ${fmt(est.fraction * 100, 0)}% do tempo de volta (menos de ${fmt(LOW_BRAKING_FRACTION * 100, 0)}%; as pistas do jogo têm mais de 30%). Retas a acabar em curvas apertadas dão travagens a sério.`,
+        `Trava-se pouco: ${fmt(est.fraction * 100, 0)}% do tempo de volta (menos de ${fmt(R.lowBrakingFraction * 100, 0)}%; as pistas do jogo têm mais de 30%). Retas a acabar em curvas apertadas dão travagens a sério.`,
       );
     }
   }
@@ -491,6 +488,7 @@ function turnAtVertex(v: Vertice[], i: number): number {
 const VERTEX_CODES = new Set<IssueCode>(['too-tight', 'hairpin-wide', 'straight-into-fast-corner']);
 
 export function validateCustom(f: CustomTrackFile, opts: { deep?: boolean } = {}): ValidationReport {
+  const R = disciplineOf(f).rules;
   const n = f.vertices.length;
   if (n < 3) {
     return { ok: false, issues: [{ level: 'error', code: 'few-vertices', message: 'São precisos pelo menos 3 vértices.' }], stats: null, track: null };
@@ -543,11 +541,11 @@ export function validateCustom(f: CustomTrackFile, opts: { deep?: boolean } = {}
     opts,
   );
   const turn0 = turnAtVertex(verts, 0);
-  if (turn0 > START_MAX_TURN_DEG && !report.issues.some((i) => i.code === 'start-not-straight')) {
+  if (turn0 > R.startMaxTurnDeg && !report.issues.some((i) => i.code === 'start-not-straight')) {
     report.issues.push({
       level: 'error',
       code: 'start-not-straight',
-      message: `A meta tem de ficar numa reta: o traçado vira ${turn0.toFixed(0)}° no vértice da meta (máximo ${START_MAX_TURN_DEG}°).`,
+      message: `A meta tem de ficar numa reta: o traçado vira ${turn0.toFixed(0)}° no vértice da meta (máximo ${R.startMaxTurnDeg}°).`,
       at: [verts[0][0], verts[0][1]],
       vertex: 0,
     });

@@ -1,4 +1,4 @@
-import { TUNNEL_LENGTH, type Track, type TrackQuery } from '../track/track';
+import { type Track, type TrackQuery } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -330,7 +330,7 @@ function planCrossings(track: Track, plan: EnvPlan): void {
       const [bx, bz] = shadowOffset(h);
       plan.blobs.push({ x: track.px[i] + bx, z: track.pz[i] + bz, rx: 0.9, rz: hw + 0.3, rot: track.headingAt(i), alpha: 0.32 * Math.min(1, h / 0.4) });
     }
-    const half = Math.round(TUNNEL_LENGTH / 2 / spacing);
+    const half = Math.round(track.disc.track.tunnelLength / 2 / spacing);
     for (let k = -half; k <= half; k += step) {
       const i = (c.lower + k + n) % n;
       plan.keepOut.push({ x: track.px[i], z: track.pz[i], r: hw + 1.2 });

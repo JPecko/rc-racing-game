@@ -1,4 +1,6 @@
 import { emptySoundState, type SoundState } from './soundModel';
+import { RC } from '../discipline/rc';
+import type { AudioScale } from '../discipline/types';
 
 /**
  * Som do jogo, todo sintetizado com Web Audio (sem ficheiros): motor elétrico,
@@ -19,7 +21,6 @@ const LEVEL_KEY = 'rc.sound';
 export type Cue = 'count' | 'go' | 'start' | 'lap' | 'best' | 'finish' | 'flip' | 'invalid';
 
 /** distância da câmara de perseguição ao carro (m): aí o som do carro está a 100% */
-const NEAR = 3;
 
 type Ctx = AudioContext;
 
@@ -42,6 +43,8 @@ export class GameAudio {
   private lastImpact = -1;
   private lastImpactGain = 0;
   private readonly cur = emptySoundState();
+  /** medidas da disciplina da pista atual (atenuação com a distância) */
+  scale: AudioScale = RC.audio;
 
   // nós
   private master!: GainNode;
@@ -164,9 +167,10 @@ export class GameAudio {
     this.scrapeGain.gain.setTargetAtTime(0.35 * s.scrapeGain, t, 0.04);
 
     // distância à câmara (palanque, vista de cima): mais baixo e mais abafado
-    const d = Math.max(NEAR, camDist);
-    this.carBus.gain.setTargetAtTime(Math.pow(NEAR / d, 0.6), t, 0.1);
-    this.distFilter.frequency.setTargetAtTime(18000 / (1 + (d - NEAR) / 12), t, 0.1);
+    const { near, distFalloff } = this.scale;
+    const d = Math.max(near, camDist);
+    this.carBus.gain.setTargetAtTime(Math.pow(near / d, 0.6), t, 0.1);
+    this.distFilter.frequency.setTargetAtTime(18000 / (1 + (d - near) / distFalloff), t, 0.1);
   }
 
   /** toque na barreira (`gain` 0..1, de soundModel.impactGain) */

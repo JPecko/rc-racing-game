@@ -1,0 +1,31 @@
+import { RC } from './rc';
+import type { Discipline, DisciplineId } from './types';
+
+export type { Discipline, DisciplineId } from './types';
+export { RC } from './rc';
+
+/** disciplinas registadas (o kart entra na fase 2) */
+const REGISTRY: Partial<Record<DisciplineId, Discipline>> = { rc: RC };
+
+export const DISCIPLINE_IDS: readonly DisciplineId[] = ['rc', 'kart'];
+
+export function isDisciplineId(s: unknown): s is DisciplineId {
+  return typeof s === 'string' && (DISCIPLINE_IDS as readonly string[]).includes(s);
+}
+
+/** a disciplina já existe no jogo (o id pode ser conhecido e ainda não estar feito) */
+export function isAvailableDiscipline(s: unknown): s is DisciplineId {
+  return isDisciplineId(s) && REGISTRY[s] != null;
+}
+
+/** a disciplina com este id; sem id (pistas antigas) é o RC */
+export function disciplineById(id: DisciplineId | undefined): Discipline {
+  const d = REGISTRY[id ?? 'rc'];
+  if (!d) throw new Error(`Disciplina ainda não disponível: ${id}`);
+  return d;
+}
+
+/** a disciplina de uma pista (campo `discipline` em falta = RC) */
+export function disciplineOf(def: { discipline?: DisciplineId }): Discipline {
+  return disciplineById(def.discipline);
+}

@@ -1,4 +1,5 @@
-import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
+import type { Surface, SurfaceId } from '../physics/surfaces';
+import { RC, disciplineOf, type Discipline, type DisciplineId } from '../discipline';
 
 /**
  * Definição de uma pista, em dados puros (serializável) — é este o formato
@@ -11,6 +12,8 @@ import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
 export interface TrackDef {
   id: string;
   name: string;
+  /** disciplina (escala do veículo e regras); em falta = RC */
+  discipline?: DisciplineId;
   points: [number, number][];
   /** largura da pista em metros (de barreira a barreira) */
   width: number;
@@ -74,10 +77,10 @@ export interface LateralZone {
   surface: Surface;
 }
 
-/** largura dos corretores (m), medida da barreira para dentro */
-export const KERB_WIDTH = 0.32;
-/** raio (m) abaixo do qual a geração automática põe corretor no interior */
-export const KERB_AUTO_RADIUS = 6.5;
+/** RC: largura dos corretores (m), medida da barreira para dentro (por pista: `track.disc.track.kerbWidth`) */
+export const KERB_WIDTH = RC.track.kerbWidth;
+/** RC: raio (m) abaixo do qual a geração automática põe corretor no interior */
+export const KERB_AUTO_RADIUS = RC.track.kerbAutoRadius;
 
 export interface TrackQuery {
   index: number;
@@ -87,18 +90,15 @@ export interface TrackQuery {
   distance: number;
 }
 
-const SAMPLE_SPACING = 0.2;
 
 /**
  * Diferença de altura mínima (m) para dois troços se poderem sobrepor no plano
  * (cruzamento ponte/túnel): o piso de cima tem de passar por cima do carro e
  * da câmara do troço de baixo, com a laje da ponte pelo meio.
  */
-export const CROSSING_CLEARANCE = 0.55;
-/** distância entre eixos (m) abaixo da qual dois troços contam como sobrepostos (largura + 1,5 m, como no check-track) */
-const OVERLAP_MARGIN = 1.5;
-/** comprimento (m) do túnel do troço de baixo, centrado no cruzamento */
-export const TUNNEL_LENGTH = 9;
+export const CROSSING_CLEARANCE = RC.track.crossingClearance;
+/** RC: comprimento (m) do túnel do troço de baixo, centrado no cruzamento (por pista: `track.disc.track.tunnelLength`) */
+export const TUNNEL_LENGTH = RC.track.tunnelLength;
 
 /**
  * Cruzamento em dois níveis (figura de 8): o troço de cima passa numa ponte
@@ -124,6 +124,8 @@ export interface Crossing {
 
 export class Track {
   readonly def: TrackDef;
+  /** disciplina da pista: escala do veículo, pisos, barreiras, regras */
+  readonly disc: Discipline;
   readonly halfWidth: number;
   /** amostras do eixo, espaçadas uniformemente */
   readonly px: Float64Array;
@@ -156,6 +158,9 @@ export class Track {
 
   constructor(def: TrackDef) {
     this.def = def;
+    this.disc = disciplineOf(def);
+    const sc = this.disc.track;
+    const SURFACES = this.disc.surfaces;
     this.halfWidth = def.width / 2;
 
     // 1) amostragem densa da spline
@@ -168,7 +173,7 @@ export class Track {
       cum.push(cum[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
     }
     const total = cum[cum.length - 1];
-    const n = Math.round(total / SAMPLE_SPACING);
+    const n = Math.round(total / sc.sampleSpacing);
     const step = total / n;
     this.count = n;
     this.length = total;
@@ -308,14 +313,14 @@ export class Track {
   private findCrossings(): void {
     const n = this.count;
     const L = this.length;
-    const near = this.def.width + OVERLAP_MARGIN;
+    const near = this.def.width + this.disc.track.overlapMargin;
     // par mais próximo (no plano) de cada grupo de amostras sobrepostas
     const found: { i: number; j: number; d: number }[] = [];
     for (let i = 0; i < n; i += 2) {
       for (let j = i + 1; j < n; j += 2) {
         const ds = Math.abs(this.dist[i] - this.dist[j]);
         if (Math.min(ds, L - ds) < 15) continue;
-        if (Math.abs(this.py[i] - this.py[j]) < CROSSING_CLEARANCE) continue;
+        if (Math.abs(this.py[i] - this.py[j]) < this.disc.track.crossingClearance) continue;
         const d = Math.hypot(this.px[i] - this.px[j], this.pz[i] - this.pz[j]);
         if (d >= near) continue;
         const g = found.find((f) => this.along(f.i, i) < 20 && this.along(f.j, j) < 20);
@@ -336,7 +341,7 @@ export class Track {
         }
       }
       const [upper, lower] = this.py[bi] > this.py[bj] ? [bi, bj] : [bj, bi];
-      const half = Math.round(TUNNEL_LENGTH / 2 / step);
+      const half = Math.round(this.disc.track.tunnelLength / 2 / step);
       // troço elevado: daqui para os dois lados enquanto a altura não for ~0
       let a = upper;
       while (this.py[(a - 1 + n) % n] > 0.002 && this.along(a, upper) < L / 4) a = (a - 1 + n) % n;
@@ -395,7 +400,7 @@ export class Track {
     const n = this.count;
     const i = ((index % n) + n) % n;
     const side = this.kerbSide[i];
-    if (side !== 0 && lateral * side > this.halfWidth - KERB_WIDTH) return SURFACES.kerb;
+    if (side !== 0 && lateral * side > this.halfWidth - this.disc.track.kerbWidth) return this.disc.surfaces.kerb;
     for (let k = this.lateralZones.length - 1; k >= 0; k--) {
       const z = this.lateralZones[k];
       const inside = z.from <= z.to ? i >= z.from && i < z.to : i >= z.from || i < z.to;
@@ -413,14 +418,14 @@ export class Track {
   private autoKerbs(): KerbSpan[] {
     const n = this.count;
     const step = this.length / n;
-    const kMin = 1 / KERB_AUTO_RADIUS;
+    const kMin = 1 / this.disc.track.kerbAutoRadius;
     const side = new Int8Array(n);
     for (let i = 0; i < n; i++) {
       const k = this.curvature[i];
       if (Math.abs(k) >= kMin) side[i] = k > 0 ? 1 : -1;
     }
-    // estender 0,6 m para cada lado
-    const ext = Math.round(0.6 / step);
+    // estender (RC: 0,6 m) para cada lado
+    const ext = Math.round(this.disc.track.kerbExtend / step);
     const grown = new Int8Array(side);
     for (let i = 0; i < n; i++) {
       if (side[i] === 0) continue;
@@ -471,7 +476,7 @@ export class Track {
     let best = -1;
     let bestD = Infinity;
     if (hint >= 0) {
-      const w = 60; // ±12 m
+      const w = this.disc.track.queryWindow; // RC: ±12 m
       for (let k = -w; k <= w; k++) {
         const i = (hint + k + n) % n;
         const dx = x - this.px[i];

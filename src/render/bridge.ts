@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TUNNEL_LENGTH, type Crossing, type Track, type TrackQuery } from '../track/track';
+import { type Crossing, type Track, type TrackQuery } from '../track/track';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
 
 /**
@@ -100,7 +100,7 @@ function buildDeck(track: Track, c: Crossing, barrierR: number, concrete: Builde
       const x = track.px[i] + track.leftX(i) * (W - 0.1) * s;
       const z = track.pz[i] + track.leftZ(i) * (W - 0.1) * s;
       track.query(x, z, c.lower, q);
-      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < TUNNEL_LENGTH / 2 + 0.5) overTunnel = true;
+      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < track.disc.track.tunnelLength / 2 + 0.5) overTunnel = true;
     }
     if (overTunnel) continue;
     for (const s of [1, -1]) concrete.box(track, i, (W - 0.1) * s, b / 2, 0.07, b / 2, 0.07, 0.8);
@@ -152,7 +152,7 @@ function buildTunnel(track: Track, c: Crossing, barrierR: number, concrete: Buil
 function tunnelShade(track: Track, c: Crossing, barrierR: number): THREE.Mesh {
   const n = track.count;
   const spacing = track.length / n;
-  const half = TUNNEL_LENGTH / 2;
+  const half = track.disc.track.tunnelLength / 2;
   const fade = 1.6;
   const reach = Math.round((half + fade) / spacing);
   const hw = track.halfWidth + barrierR * 2;

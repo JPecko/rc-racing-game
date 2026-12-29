@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { KERB_WIDTH, type Track } from '../track/track';
+import type { Track } from '../track/track';
 
 /**
  * Corretores (riscas vermelhas/brancas no interior das curvas), por cima do
@@ -14,7 +14,7 @@ export function buildTrackFeatures(track: Track): THREE.Group {
   const stripe = 0.25; // m por risca
 
   for (const k of track.kerbs) {
-    const lat0 = (track.halfWidth - KERB_WIDTH) * k.side;
+    const lat0 = (track.halfWidth - track.disc.track.kerbWidth) * k.side;
     const lat1 = track.halfWidth * k.side;
     const idx: number[] = [];
     for (let i = k.from; i !== k.to; i = (i + 1) % n) idx.push(i);

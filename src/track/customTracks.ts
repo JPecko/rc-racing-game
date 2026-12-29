@@ -13,7 +13,6 @@ import {
   MAX_VERTICES,
   TRACK_FILE_FORMAT,
   TRACK_FILE_VERSION,
-  WIDTH_RANGE,
   geometryHash,
   isCustomId,
   type BaseSurfaceId,
@@ -22,6 +21,7 @@ import {
 import type { TrackZone } from './track';
 import type { Vertice } from './defs/shapes';
 import { SURFACES } from '../physics/surfaces';
+import { disciplineById, isAvailableDiscipline, type DisciplineId } from '../discipline';
 import { courseId } from './direction';
 import { clearGhost } from '../game/ghost';
 
@@ -206,6 +206,8 @@ export function sanitizeTrackFile(raw: unknown): { ok: true; file: CustomTrackFi
   if (!fin(o.version) || !Number.isInteger(o.version) || o.version < 1) return { ok: false, error: 'Ficheiro de pista inválido (versão).' };
   if (o.version > TRACK_FILE_VERSION) return { ok: false, error: 'Ficheiro de uma versão mais recente do jogo: atualiza o jogo para o abrir.' };
   if (typeof o.id !== 'string' || !isCustomId(o.id)) return { ok: false, error: 'Ficheiro de pista inválido (identificador).' };
+  if (o.discipline != null && !isAvailableDiscipline(o.discipline)) return { ok: false, error: 'Pista de uma disciplina que esta versão do jogo não tem.' };
+  const disc = disciplineById(o.discipline as DisciplineId | undefined);
   if (!fin(o.width)) return { ok: false, error: 'Ficheiro de pista inválido (largura).' };
   if (!isBaseSurface(o.defaultSurface)) return { ok: false, error: 'Ficheiro de pista inválido (piso desconhecido).' };
   if (!Array.isArray(o.vertices) || o.vertices.length < 3) return { ok: false, error: 'Ficheiro de pista inválido: são precisos pelo menos 3 vértices.' };
@@ -225,8 +227,9 @@ export function sanitizeTrackFile(raw: unknown): { ok: true; file: CustomTrackFi
     format: TRACK_FILE_FORMAT,
     version: 1,
     id: o.id,
+    ...(disc.id !== 'rc' ? { discipline: disc.id } : {}),
     name: cleanTrackName(o.name),
-    width: Math.min(WIDTH_RANGE[1], Math.max(WIDTH_RANGE[0], round1(o.width))),
+    width: Math.min(disc.rules.widthRange[1], Math.max(disc.rules.widthRange[0], round1(o.width))),
     defaultSurface: o.defaultSurface,
     vertices,
     zones,

@@ -1,0 +1,255 @@
+# Kart 125 cc — levantamento das constantes de escala e plano por fases
+
+Estado (2026-12-29): decisões D1–D5 aceites (as recomendações). **Fase 1 feita**; a seguir, a fase 2.
+Base: `main` em 0e0acec.
+
+## 0. Conclusões do levantamento
+
+1. **O mundo já está em metros reais.** O buggy 1/10 mede 0,43 m numa pista de 3,2 m, com um palanque de 3,65 m e árvores de 5–9 m. O cenário, o céu, o sol, a vegetação e o palanque já estão à escala humana e servem o kart sem alterações. O que muda são as constantes **relativas ao veículo** (câmara, pó, marcas, barreiras, corretores, colisões) e as **regras das pistas** (larguras, raios, comprimentos).
+2. **Não há um fator de escala único.** Do RC para o kart: o comprimento do veículo ×4,2, a largura ×4,8, a velocidade máxima ×1,6, a largura da pista ×2,5 e o comprimento da volta ×3–5. Multiplicar tudo por um "SCALE" dá resultados errados. Cada disciplina tem de ter os seus valores explícitos.
+3. **O modelo de pista tem a barreira encostada à borda** (`halfWidth` = barreira, e o corretor fica encostado a ela). Um kartódromo tem asfalto, um corretor largo na borda, escapatória (relva ou gravilha) e só depois a barreira de pneus. Esta é a maior mudança estrutural fora da física (ver decisão D1).
+4. **`Car` é específico do RC** (variador ESC com marcha-atrás, 4WD, suspensão de 2.ª ordem, gyro do recetor). O kart é outro veículo: eixo traseiro rígido, motor com embraiagem centrífuga, travão só atrás e sem marcha-atrás. Proposta: uma interface `Vehicle` comum e uma classe `Kart` nova. Não mexer na lógica do `Car`.
+5. **A simulação RC é caótica** (uma diferença de 1e-9 na massa muda os resultados do keyboard-lap). Qualquer refactor da fase 1 tem de deixar o RC **bit a bit igual**, e isso verifica-se com um teste de traço dourado antes de mexer.
+6. Há **15 ficheiros** que importam `BUGGY_1_10` (13 scripts, `game.ts` e `validate.ts`). `trackWidth/2` está repetido em `game.ts` (pó), `surfaceSampler.ts` e `skidMarks`, e o kart tem vias diferentes à frente e atrás.
+
+## 1. Levantamento por categoria
+
+Legenda da coluna "Ação": **=** fica igual (escala humana ou neutro); **D** passa para a configuração da disciplina; **V** pertence ao modelo do veículo; **T** depende do modelo de pista (D1).
+Os valores do kart são **pontos de partida aproximados**, a afinar.
+
+### 1.1 Física do veículo — `src/physics/car.ts`
+
+| Constante | RC | Kart (partida) | Ação |
+|---|---|---|---|
+| mass / inertia | 1,75 kg / 0,032 | ~160 kg com piloto / ~40 kg·m² | V |
+| cgToFront / cgToRear | 0,165 / 0,115 | ~0,60 / ~0,44 (≈42/58) | V |
+| trackWidth (único) | 0,25 | à frente ~1,15, atrás ~1,40 → **posição por roda** | V |
+| cgHeight | 0,04 | ~0,28 (o piloto é metade da massa) | V |
+| wheelRadius | 0,042 | à frente 0,128, atrás 0,14 | V |
+| halfLength / halfWidth (colisão) | 0,215 / 0,145 | ~0,92 / ~0,70 | V |
+| motorForce / topSpeed (força linear) | 26 N / 20 m/s | curva de binário por rpm, relação fixa, ~33 m/s (≈119 km/h) | V |
+| ESC: reverse*, dragBrake | marcha-atrás | **sem marcha-atrás**, travão-motor de 2T | V |
+| frontDrive / frontBrake | 0,4 / 0,55 | 0 / 0 (tração e travão só atrás) | V |
+| suspensão (pitch/rollFreq, ζ, direct) | 4 / 4,5 Hz, 0,5, 0,25 | chassis rígido: transferência quase direta + "jacking" do caster | V |
+| tireB/C/μ, loadSens, falloff | afinados para pinos | slicks: μ ~1,7, queda suave | V |
+| dragCoef | 0,012 | ~0,45 (½·ρ·CdA, com piloto) | V |
+| yawGyroGain, stabilityGain | gyro do recetor | **0** (um kart não tem gyro) | V |
+| piso de velocidade do slip angle `max(|wu|, 1.2)` | 1,2 m/s | ~2 m/s | V |
+| `tanh(wu / 0.3)` (travão/rolamento) | 0,3 m/s | ~0,5 | V |
+| stabFade 2→8 m/s, yawGyro `u > 2` | | não se aplica | V |
+| bodyPitch/Roll ×0,006/0,007, clamp 0,11 | visual | inclinação visual do piloto | V |
+| `PHYSICS_DT` (game.ts) | 1/360 | 1/360 ao nível exterior + subpassos do eixo (ver fase 2) | = |
+
+### 1.2 Pisos — `src/physics/surfaces.ts`, `src/audio/soundModel.ts`
+
+| O quê | Problema | Ação |
+|---|---|---|
+| `SURFACES` (grip, stiffness, slideRatio, rolling) | afinados para pneus de pinos de 1/10 ("terra: não mexer") | **D**: tabela por disciplina; os `SurfaceId` são partilhados |
+| kart: asfalto | referência (grip 1) | D |
+| kart: corretor | ~0,85, trepida | D |
+| kart: relva ou gravilha da escapatória | ~0,45 / ~0,35, muita resistência ao rolamento | D |
+| `TYRE_PROFILES` (som por piso) | frequências do pneu RC | D (fase 5) |
+| `KERB_STRIPE` 0,5 (som) ↔ risca de 0,25 m (`trackFeatures.ts:14`) | ligados entre si | D (kart ~1 m por risca) |
+
+### 1.3 Pista — `src/track/track.ts`
+
+| Constante | RC | Kart | Ação |
+|---|---|---|---|
+| `KERB_WIDTH` | 0,32 | ~1,0 | D |
+| `KERB_AUTO_RADIUS` | 6,5 | ~25 | D |
+| extensão do corretor auto `0.6` m | 0,6 | ~3 | D |
+| corretor encostado à barreira (`lateral > halfWidth − KERB_WIDTH`) | | na borda do asfalto | **T** |
+| `SAMPLE_SPACING` | 0,2 | 0,2 (5–6 mil amostras, aceitável) ou 0,4 | = / D |
+| janela do `query` `w = 60` (±12 m) | | ±12 m chega (0,1 m por passo), mas tem de cobrir a largura total com escapatória | D |
+| `CROSSING_CLEARANCE` / `TUNNEL_LENGTH` / `OVERLAP_MARGIN` | 0,55 / 9 / 1,5 | ~3,5 / ~25 / ~4 | D (ver D5) |
+| ponte (`bridge.ts`: deck 0,1, parede 0,15, teto 0,08, guarda 0,24) | escala de maqueta | escala real | D (ver D5) |
+
+### 1.4 Colisões — `src/physics/collision.ts`
+
+| Constante | RC (tubo de PVC) | Kart (pneus ou barreira plástica) | Ação |
+|---|---|---|---|
+| restitutionSoft / Hard | 0,35 / 0,18 | ~0,25 / ~0,1 | D |
+| friction / wheelFriction | 0,7 / 0,2 | ~0,6 / ~0,3 | D |
+| contactDrag | 1,5 /s | ~1 /s | D |
+| softYawFactor / softSpeed / hardSpeed | 8 / 1,5 / 8 m/s | ~5 / ~3 / ~14 m/s | D |
+| `HARD_SPEED` / `RESTING_SPEED` | 10 / 0,5 | ~18 / ~1 | D |
+| `SLOP` | 0,002 | ~0,005 | D |
+| 8 pontos de contacto (cantos, para-choques, ilhargas) | | servem; as rodas do kart saem da carroçaria (pontos nas rodas) | V |
+| reposição se `lateral > halfWidth + 1` (game.ts) | +1 m | +3 m | D |
+| salto visual `impact > 0.6`, `min(0.7, …·0.25)` (game.ts) | | um kart quase não salta: valores mais baixos | D |
+
+### 1.5 Câmaras — `src/render/cameraRig.ts`
+
+| Constante | RC | Kart | Ação |
+|---|---|---|---|
+| perseguição: dist `2.6 + 0.04·v` | | ~4,2 + 0,05·v | D |
+| altura `1.55 + 0.02·v` | (um humano a olhar para o RC) | ~1,5 + 0,01·v (câmara baixa) | D |
+| ponto à frente 1,2, olhar a 0,1 m | | ~3, a ~0,5 m | D |
+| fov 58 | | ~62 | D |
+| câmara de bordo (nova) | — | capacete a ~0,9 m, fov ~75 | D (fase 4) |
+| palanque: altura 3,65, zoom `900/(d+8)` [18–55] | | serve (é a câmara "TV"); o zoom fica mais largo | = / D |
+| vista de cima: altura 16, `+4` | | ~60, +15 | D |
+| túnel: lead `2.5 + 0.25·v`, `halfWidth − 0.15`, altura 0,33 | | só com cruzamentos (D5) | D |
+| near/far 0,05 / 500 | | 0,1 / 1500 | D |
+
+### 1.6 Efeitos e render
+
+| Ficheiro / constante | RC | Kart | Ação |
+|---|---|---|---|
+| `dust.ts`: tamanho 0,05–0,11, espalhamento 0,04, vel. ±0,6, subida 0,3–0,8, crescimento 0,32/s, `scale 600` | | ×3–4; quase nada no asfalto, muito na relva | D |
+| `game.ts emitDust`: `slip − 0.5`, `speed·0.01`, 120 /s | | `speed·0.004` (a velocidade é maior) | D |
+| `skidMarks.ts`: `TIRE_W` 0,04, `SEG_LEN` 0,05, `MAX_SEGMENTS` 6000 | | pneu de 0,20 m atrás e 0,13 m à frente, segmento de 0,15 m | D |
+| `trackMesh.ts`: `BARRIER_R` 0,07 (tubo), textura de 1 m | | parede de pneus ~0,6 m de altura (malha nova) | D / T |
+| `trackMesh.ts`: linha de corrida desenhada `A = halfWidth − 0.4`, desfoque 1,5 / 3 / 1 m | | margens ~1 / 4 / 8 / 3 m | D |
+| `racingLine.ts`: margin 0,35, span 1,2, w 0,8 | | margin ~0,7 (meia largura do kart), span ~4 | D |
+| `puddlePlacement.ts`: `BARRIER_R` 0,07, raio 0,22–0,55, folga 1,5 | | poças de 1–3 m (ou nenhumas no kart v1) | D |
+| `carMesh.ts`: PIVOT_Y, MAX_PITCH/ROLL/HEAVE, BUMP/DROOP | buggy | `KartMesh` nova | V |
+| `reflections.ts`: CAPTURE_HEIGHT 0,1, NEAR 0,05, FAR 150, MAX_LEAD 0,6 | | ~0,5 / 0,1 / 300 / 2 | D |
+| `csmCascades.ts`: `CSM_FAR` 180, `SPLIT_FROM` 4, `CASTER_MARGIN` 50 | | ~300, ~8, 50 | D |
+| `sunShadows.ts`: `SHADOW_HALF` 11 | | ~25 | D |
+| `ground.ts`: R 700, margem de cozedura +80 m, `BAKE_PX` 2048 | | R 1500; com 400 m de lado a cozedura fica a ~0,23 m/px → 4096 ou ladrilhos | D |
+| `vegetation.ts`: LOD 26 / 60 m | | ~50 / 120 | D |
+| `layout.ts`: vedação +4,5 m, mesas das boxes (3,7 m, −8 m), keepOut | | paddock e boxes de kart, vedação +15 m | D (fase 3) |
+| `motionBlur` MAX_BLUR 0,03, `heatHaze` LAYER 0,25 | | servem (são do ecrã ou do ar) | = |
+| céu, sol, `SKY_GAIN`, árvores, palanque, materiais | escala humana | servem | = |
+
+### 1.7 Som — `src/audio/`
+
+| Constante | RC | Kart | Ação |
+|---|---|---|---|
+| `soundModel` motor elétrico (90–1340 Hz, a partir de speed/topSpeed) | brushless | 2T de 4–16 mil rpm, a partir das rpm reais do motor | V (fase 5) |
+| `audio.ts` NEAR 3, filtro `/12` m | | NEAR ~6, `/30` | D |
+| `impactGain` `(speed − 0.25)/3` | | `(speed − 0.5)/6` | D |
+
+### 1.8 Regras da competição — `src/game/race.ts`
+
+| Constante | RC | Kart | Ação |
+|---|---|---|---|
+| `GRID_BACK` | 1 m | ~5 m | D |
+| COUNTDOWN 3, GO_SHOW 0,8, COAST 2 | | servem (COAST talvez 4) | = |
+| `SECTORS` 3, delta, fantasmas (`GHOST_DT` 1/30), pontos, ordem de partida | | servem | = |
+
+### 1.9 Validação de pistas — `src/track/validate.ts` (e `check-track`)
+
+| Constante | RC | Kart (CIK aproximado) | Ação |
+|---|---|---|---|
+| `LENGTH_RANGE` | 80–700 m | 600–1700 m | D |
+| `MAX_AREA` / `MAX_SIDE` | 7500 m² / 170 m | ~200 000 m² / ~500 m | D |
+| `TIGHT_MARGIN` / `SECTION_GAP` / `SECTION_ALONG` | 0,6 / 1,5 / 15 | ~1,5 / ~4 (+ escapatórias) / ~60 | D / T |
+| `STAND_CLEARANCE` | 1,5 | ~5 | D |
+| `CORNER_RADIUS` | 12 | ~45 | D |
+| `START_CLEAR` / `START_MAX_CURVATURE` / `START_GRID_STRAIGHT` | 3 / 1/20 / 4 | ~15 / 1/100 / ~40 (grelha) | D |
+| `HAIRPIN_TURN_DEG` / `HAIRPIN_MAX_RADIUS` | 150° / 4 | 150° / ~12 | D |
+| `LONG_STRAIGHT` / `FAST_CORNER_DEG` / `CORNER_CHAIN_GAP` | 20 / 80° / 8 | ~120 / 80° / ~30 | D |
+| `BRAKING_DECEL` / `LOW_BRAKING_FRACTION` | 3 m/s² / 0,2 | ~5 / 0,15 | D |
+| perfil de velocidade com `BUGGY_1_10` | | o veículo da disciplina | D |
+
+### 1.10 Editor — `src/editor/`, `src/track/customFormat.ts`, `customTracks.ts`
+
+| Constante | RC | Kart | Ação |
+|---|---|---|---|
+| `WIDTH_RANGE` | 2,8–6 | 7–12 | D |
+| `MAX_RADIUS` / `DEFAULT_RADIUS` | 40 / 3 | ~150 / ~12 | D |
+| `START_MARGIN` | 0,5 | ~2 | D |
+| `MAX_VERTICES` 60, `MAX_COORD` 1000, `MAX_ZONES` 64 | | servem (talvez 80 vértices) | = |
+| vista: escala inicial 6 px/m, zoom 1,2–60, enquadrar ≤ 40, mín. 10 m | | ~1,5 px/m, zoom 0,3–15 | D |
+| grelha 1 / 5 / 25 m (de `scale ≥ 5` / `≥ 2.5`) | | 5 / 25 / 100 m | D |
+| `VERTEX_PX`, `EDGE_PX`, histórico | ecrã | servem | = |
+| modelos Oval / Pavilhão / Lameiro | RC | modelos de kart próprios | D (fase 6) |
+| `CustomTrackFile` v1 sem disciplina | | campo opcional `discipline` (sem ele = rc) | D |
+
+### 1.11 Scripts de teste
+
+Os 13 scripts que usam `BUGGY_1_10` também têm números do RC: o keyboard-lap usa `latAccel` 8, `brakeDecel` 8, `accel ≤ 9` e "travar ganha > 1 s"; o bot-lap usa `lat` 9,5; o barrier-touch e o brake-test têm limiares. **Ficam como estão**: são a rede de segurança do RC. O kart terá scripts próprios (ou os mesmos com `--discipline=kart` e limiares da disciplina).
+
+## 2. Arquitetura proposta
+
+```
+src/discipline/
+  types.ts      Discipline { id, label, vehicle: () => Vehicle, surfaces, camera, fx, barrier,
+                             trackRules (validate), editor, race, audio }
+  rc.ts         os valores de hoje, copiados tal e qual (a fonte passa a ser esta)
+  kart.ts       valores da coluna "Kart"
+  index.ts      disciplineOf(trackDef) → def.discipline ?? 'rc'
+src/vehicle/vehicle.ts
+  interface Vehicle { x, z, yaw, vx, vz, yawRate, steer, speed, forwardSpeed, throttle, brake,
+                      reversing, wheels[], wheelPos[] (x, y no referencial do veículo),
+                      halfLength, halfWidth, mass, inertia, bodyPitch/Roll/Heave,
+                      step(), reset(), collide(), corners(), steerLimit() }
+src/physics/car.ts   Car implements Vehicle (lógica intocada; só ganha wheelPos)
+src/physics/kart.ts  Kart implements Vehicle (fase 2)
+```
+
+- **A escala vem da pista, não de um estado global.** `TrackDef.discipline` dá ao `Track` o seu `rules`, e a colisão, a validação, os pisos e os efeitos leem `track.disc.*`. As funções puras continuam puras e os testes podem correr as duas disciplinas no mesmo processo.
+- **As pistas do RC não mudam de dados**: sem o campo, são `rc`. Os fantasmas já são por id de pista, portanto não se misturam.
+- **Uma competição é de uma só disciplina** (as listas de pistas filtram-se pela disciplina).
+
+## 3. Fases
+
+### Fase 1 — refactor: disciplina e veículo, RC igual (sem mudar o comportamento)
+
+1. **Traço dourado primeiro** (`scripts/rc-golden-test.ts`, no CI): o buggy com entradas programadas em cada pista, incluindo toques na barreira, travagens, piões e a ponte do Grand Slam. O teste guarda o estado em pontos de controlo (`x, z, yaw, vx, vz, yawRate` em hexadecimal) num JSON e compara **bit a bit**. É gravado **antes** de qualquer mudança.
+2. `Vehicle` + `wheelPos`. `game.ts`, `collision.ts`, `slope.ts`, `surfaceSampler.ts`, `skidMarks.ts`, `soundModel.ts` e `cameraRig.ts` passam a usar a interface.
+3. `src/discipline/rc.ts` com os valores da secção 1, e os consumidores leem dali. As constantes exportadas que os scripts usam (`KERB_WIDTH`, `WIDTH_RANGE`, `LENGTH_RANGE`, …) continuam a ser exportadas como atalhos para `RC.*`, para não ter de mexer em todos os testes.
+4. Tabela de pisos por disciplina (o RC continua a apontar para a `SURFACES` atual).
+5. `TrackDef.discipline?` e `CustomTrackFile.discipline?` (opcionais, retrocompatíveis).
+
+**Aceitação:** o traço dourado é idêntico, os 16 testes passam, o build passa e a captura de ecrã não muda. Sem nenhuma diferença visível no jogo.
+
+**Feito:** `npm run rc-golden-test` (local, fora do CI: a vírgula flutuante pode diferir entre plataformas); `src/physics/vehicle.ts`; `src/discipline/` (`types`, `rc`, `index`) com os pisos, a escala da pista, as barreiras, a câmara, o pó e as marcas, o som, as regras de validação, a grelha e os limites do editor; `Track.disc`; `TrackDef.discipline` e `CustomTrackFile.discipline` (opcionais; quando ≠ rc entram na impressão digital; ao importar só se aceitam disciplinas que já existem); a regra `rules.crossings` (uma disciplina sem cruzamentos recusa pontes). Ficam para mais tarde, quando houver kart para ver: o tamanho das partículas de pó (`dust.ts`, `dustVolumetric.ts`), as sombras, o chão, a vegetação, os reflexos e as poças (fase 4); o editor a ler a disciplina do ficheiro (fase 6; os seus limites já vêm de `RC.editor` e `RC.rules`).
+
+### Fase 2 — física do kart: o protótipo (a fase que decide tudo)
+
+**Modelo `Kart`:**
+- **Eixo traseiro rígido**, com um estado `ω` comum às duas rodas traseiras. A força longitudinal de cada roda vem do **escorregamento longitudinal** (Pacejka em `κ`), combinada com a lateral. Numa curva, a roda de dentro e a de fora andam a velocidades diferentes, e o eixo "arrasta". É isso que dá a subviragem típica do kart. A equação do eixo é rígida, por isso resolve-se com **subpassos** (≈4 por passo de 1/360) ou por um passo semi-implícito, e a escolha valida-se com um teste de estabilidade.
+- **Levantar a roda traseira de dentro**: transferência lateral com o chassis rígido (`h` ~0,28, vias diferentes) mais o **"jacking" do caster**, uma transferência diagonal proporcional ao ângulo de direção e à carga. Quando a carga de dentro chega a 0, a roda deixa de arrastar e o kart vira. Isto **tem de emergir do modelo**, não ser um truque.
+- **Motor**: curva de binário por rpm (um X30/Rotax tem o pico por volta das 12–15 mil rpm e banda estreita), embraiagem centrífuga (começa a ~4 mil rpm e prende a ~7 mil) e relação fixa (~12/80). Sem marcha-atrás: com o kart parado, o travão só trava. Há travão-motor ao levantar o pé.
+- **Travão só atrás**: bloquear a meio de uma curva dá pião. A travar com o kart direito, o eixo bloqueia antes de a frente fazer muito.
+- **Direção para teclado**: os mesmos filtros do RC (rampa, retorno rápido, `steerLimit` pela física), sem gyro.
+
+**Pista de teste:** uma pista de teste (~900 m, 9 m de largura, asfalto e escapatórias, com gancho, chicane, curva rápida e uma reta de ~150 m), construída com o modelo de bordas da decisão D1. Antes disso entra a extensão do modelo de pista (escapatória e corretor na borda do asfalto) e a barreira de pneus simples. Para conduzir: um kart provisório (caixas) com a câmara de perseguição do kart, via `?discipline=kart` ou `?track=kart-teste`.
+
+**Testes (`scripts/kart-*.ts`):**
+- velocidade máxima de 110–125 km/h e 0–100 km/h em 4–6 s;
+- travagem a direito de 1,0–1,3 g sem pião, e pião ao travar a fundo em curva;
+- lateral em regime de 1,7–2,1 g;
+- a roda de dentro levanta acima de uma dada brecagem e aceleração lateral; com o levantar desligado, o kart subvira claramente (prova que o mecanismo conta);
+- estabilidade do eixo (sem oscilações a 1/360 com subpassos);
+- keyboard-lap na pista de teste, com "travar ganha" e mediana;
+- toques na barreira como no RC (abanam o kart e só rodam a alta velocidade).
+
+**Afinação à mão contigo:** `?kart=<json>` para mudar parâmetros sem build, e um painel `?stats` com as rpm, a carga das 4 rodas e o `κ` do eixo. Os critérios de condução da memória (agilidade, travagem que conta, trail braking, retorno rápido) aplicam-se também aqui.
+
+**Aceitação:** os testes passam, e tu dizes que "parece um kart". Sem isso não se avança para a arte.
+
+### Fase 3 — uma pista de kart a sério
+
+Preciso do teu briefing (como fizeste com as pistas 1–3): comprimento, carácter e piso das escapatórias. Inclui a validação com as regras do kart, o `check-track` com `--discipline`, o keyboard-lap com "travar ganha > 1 s", o paddock, as boxes, a vedação e as bancadas, e a cozedura do chão adaptada.
+
+### Fase 4 — kart e piloto, câmaras
+
+`KartMesh` procedimental, no estilo do `buggy.ts`: tubos do chassis, pontões, painel frontal com número, para-choques traseiro, motor, escape, piloto com capacete e fato (cores do jogador), volante e cabeça a acompanhar a direção, e a roda de dentro a levantar visivelmente. Inclui a câmara de perseguição baixa, a de bordo e a do palanque; as marcas e o pó à escala do kart; e o fantasma com a malha do kart.
+
+### Fase 5 — som do 2 tempos
+
+Um `KartSoundModel` puro (testado como o `audio-test`) mais a síntese: um ronco de 4–16 mil rpm com harmónicas de escape, a admissão, a embraiagem a patinar no arranque, o "corte" ao levantar o pé e os pneus slick por piso. A velocidade das rpm vem do estado do motor, não da velocidade do kart.
+
+### Fase 6 — integração
+
+- seletor RC / Kart no menu principal, guardado em `rc.discipline`;
+- pistas, contrarrelógio e competição filtrados pela disciplina;
+- editor com os limites do kart, modelos de kart e a ferramenta de escapatórias;
+- `CustomTrackFile` com `discipline`;
+- os testes do kart no CI e a atualização da memória e do README.
+
+### Paralelização (como no teu fluxo de agentes)
+
+As fases 1 e 2 são sequenciais e feitas diretamente: são o contrato. Depois de a fase 2 estar aprovada, a 3 (pista), a 4 (malha e câmaras) e a 5 (som) podem correr em paralelo, cada uma numa worktree com os seus ficheiros. Antes disso faz-se o commit de uma base comum (o `kart.ts` com os parâmetros finais e as interfaces). A fase 6 vem no fim.
+
+## 4. Decisões para ti
+
+- **D1 — Bordas da pista.** (a) **asfalto + corretor largo na borda + escapatória de relva/gravilha + parede de pneus afastada** (recomendado: é assim um kartódromo, e sair da pista custa tempo pelo grip, não por bater); ou (b) a barreira encostada à borda, como no RC (mais simples, mas pouco real).
+- **D2 — Limites de pista.** Com (a): anular a volta com as 4 rodas fora do asfalto? Recomendo **não na v1** (a relva já penaliza), e ver depois.
+- **D3 — Comandos.** Fica só o teclado, como no RC? Um kart é muito sensível na direção, e um comando analógico (gamepad) ajuda muito. Recomendo afinar para o teclado (é a referência) e acrescentar o gamepad como extra mais tarde.
+- **D4 — Pista de teste.** Ok fazer primeiro uma pista de teste genérica e só depois a pista a sério com o teu briefing?
+- **D5 — Ponte e túnel no kart.** Recomendo **não na v1** (exige uma ponte à escala real e uma câmara de túnel nova). A validação do kart recusa cruzamentos até lá.
