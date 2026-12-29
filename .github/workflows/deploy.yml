@@ -36,6 +36,7 @@ jobs:
       - run: npm run race-test
       - run: npm run surface-test
       - run: npm run crossing-test
+      - run: npm run editor-test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

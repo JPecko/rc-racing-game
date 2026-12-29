@@ -21,7 +21,9 @@
     "competition-test": "tsx scripts/competition-test.ts",
     "race-test": "tsx scripts/race-test.ts",
     "surface-test": "tsx scripts/surface-test.ts",
-    "crossing-test": "tsx scripts/crossing-test.ts"
+    "crossing-test": "tsx scripts/crossing-test.ts",
+    "editor-test": "tsx scripts/editor-test.ts",
+    "editor-model-test": "tsx scripts/editor-model-test.ts"
   },
   "repository": {
     "type": "git",
