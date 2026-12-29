@@ -11,6 +11,7 @@ export const CAMERA_LABELS: Record<CameraMode, string> = {
 };
 /** ordem da tecla C (a de bordo só nas disciplinas que a têm, ex.: kart) */
 const ORDER: CameraMode[] = ['chase', 'onboard', 'stand', 'top'];
+const KART_ORDER: CameraMode[] = ['chase', 'onboard'];
 
 /**
  * Câmaras:
@@ -50,9 +51,9 @@ export class CameraRig {
     return this.mode;
   }
 
-  /** câmaras disponíveis na disciplina da pista atual */
+  /** câmaras disponíveis na disciplina da pista atual (kart: só a de perseguição e a de bordo; ?cam= continua a dar as outras, para depuração) */
   get modes(): CameraMode[] {
-    return this.track.disc.camera.onboard ? ORDER : ORDER.filter((m) => m !== 'onboard');
+    return this.track.disc.camera.onboard ? KART_ORDER : ORDER.filter((m) => m !== 'onboard');
   }
 
   cut(): void {
