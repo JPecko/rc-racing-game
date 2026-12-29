@@ -3,20 +3,25 @@ import { isFinished } from './game/competition';
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { TRACKS as TRACK_DEFS, SAMPLE_TRACK, trackById } from './track/tracks';
+import { SAMPLE_TRACK, allTracks, trackById } from './track/tracks';
+import { onCustomTracksChanged } from './track/customTracks';
+import { EDITOR_TEST_ID } from './track/customFormat';
+import { courseId } from './track/direction';
+import { clearGhost } from './game/ghost';
+import { createTrackEditor, type EditorHost } from './editor/editor';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
-import { defaultSetup, loadSetup, type TrackOption } from './ui/setup';
+import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 
-/** pistas que se podem escolher (por agora só há uma) */
-const TRACKS: TrackOption[] = TRACK_DEFS.map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
+/** pistas que se podem escolher: as do jogo e as do editor (lidas de cada vez: podem mudar) */
+const trackOptions = (): TrackOption[] => allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');
 const nameInput = $<HTMLInputElement>('menu-name');
@@ -49,10 +54,14 @@ directionSel.value = localStorage.getItem(DIR_KEY) === 'reversed' ? 'reversed' :
 /** pista do contra-relógio: ?track=<id>, ou a última escolhida */
 const TRACK_KEY = 'rc.timeAttack.track';
 const trackSel = $<HTMLSelectElement>('menu-track-select');
-trackSel.innerHTML = TRACK_DEFS.map((t) => `<option value="${t.id}">${t.name.replace(/[<&]/g, '')}</option>`).join('');
 const taTrack = () => trackById(trackSel.value) ?? SAMPLE_TRACK;
-trackSel.value = (trackById(params.get('track')) ?? trackById(localStorage.getItem(TRACK_KEY)) ?? SAMPLE_TRACK).id;
-$('menu-track').textContent = taTrack().name;
+/** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
+function fillTrackSelect(want: string | null): void {
+  trackSel.innerHTML = trackOptionsHtml(trackOptions());
+  trackSel.value = (trackById(want) ?? SAMPLE_TRACK).id;
+  $('menu-track').textContent = taTrack().name;
+}
+fillTrackSelect(trackById(params.get('track'))?.id ?? localStorage.getItem(TRACK_KEY));
 nameInput.value = settings.name;
 colorInput.value = settings.color;
 
@@ -86,7 +95,7 @@ const flow = new CompetitionFlow({
   overlay: $('comp'),
   card: $('comp-card'),
   game: () => game,
-  tracks: TRACKS,
+  tracks: trackOptions,
   showMenu: (leftRace) => {
     if (leftRace) {
       // depois de uma competição, o contra-relógio recomeça do zero
@@ -138,9 +147,79 @@ window.addEventListener('keydown', (e) => {
   if (menu.hidden || e.repeat || (e.code !== 'Enter' && e.code !== 'NumpadEnter')) return;
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === 'BUTTON' || tag === 'SELECT') return; // o botão com foco trata do próprio Enter
+  if (editor.isOpen) return;
   if (mode === 'timeAttack') startBtn.click();
   else if (!compNewBtn.disabled) (flow.comp ? compContinueBtn : compNewBtn).click();
 });
+
+/* ---------- editor de pistas ---------- */
+
+const editorRoot = $('editor');
+/** a testar a pista do editor: o sentido do contra-relógio a repor quando se volta ao editor */
+let testing: { reversed: boolean } | null = null;
+
+const editorHost: EditorHost = {
+  test(def) {
+    const g = game;
+    if (!g) return alert('O cenário ainda está a carregar… tenta daqui a pouco.');
+    // o teste é sempre no sentido normal e sem fantasma de testes anteriores
+    if (!testing) testing = { reversed: g.timeAttackReversed };
+    g.setTimeAttackDirection(false);
+    clearGhost(courseId(EDITOR_TEST_ID, false));
+    clearGhost(courseId(EDITOR_TEST_ID, true));
+    g.setSuspended(false);
+    g.loadTrack({ ...def, id: EDITOR_TEST_ID }, true);
+    editorRoot.hidden = true;
+    menu.hidden = true;
+    blurActive();
+    g.start({ name: nameInput.value.trim() || settings.name || 'Piloto', color: colorInput.value });
+    g.toast('Teste da pista · Esc volta ao editor', 3500);
+  },
+  close() {
+    editorRoot.hidden = true;
+    game?.setSuspended(false);
+    leaveEditor();
+  },
+};
+const editor = createTrackEditor(editorRoot, editorHost);
+// ?editor: o host fica à mão na consola (testes ponta-a-ponta pelo DevTools)
+if (params.has('editor')) (window as unknown as { rcEditorHost: EditorHost }).rcEditorHost = editorHost;
+
+/** abre o editor por cima do menu (o jogo fica suspenso: não desenha nem lê teclas) */
+function openEditor(target?: string): void {
+  menu.hidden = true;
+  flow.hide();
+  game?.setSuspended(true);
+  blurActive();
+  editor.open(target);
+}
+
+/** pausa (Esc) durante o teste: volta ao editor no mesmo estado */
+function backToEditor(g: Game): void {
+  if (testing) g.setTimeAttackDirection(testing.reversed);
+  testing = null;
+  g.setSuspended(true);
+  editor.resumeAfterTest();
+}
+
+/** do editor para o menu: listas de pistas atualizadas e a pista escolhida carregada (não a do teste) */
+function leaveEditor(): void {
+  fillTrackSelect(trackSel.value);
+  const g = game;
+  if (g) {
+    if (testing) g.setTimeAttackDirection(testing.reversed);
+    testing = null;
+    if (g.trackDef !== taTrack()) g.loadTrack(taTrack(), true);
+    startBtn.textContent = 'Correr';
+    restartBtn.hidden = true;
+  }
+  showMenu();
+}
+
+$('menu-editor').addEventListener('click', () => openEditor());
+
+// guardar / apagar no editor (ou importar): listas do menu atualizadas
+onCustomTracksChanged(() => fillTrackSelect(trackSel.value));
 
 /* ---------- ecrãs de depuração / capturas: ?screen=setup|handover|heat|final ---------- */
 
@@ -148,7 +227,7 @@ const screen = params.get('screen');
 if (screen) {
   menu.hidden = true;
   flow.persist = false;
-  const track = TRACKS[0];
+  const track = trackOptions()[0];
   const n = Math.max(1, Math.min(SAMPLE_NAMES.length, Number(params.get('players')) || 4));
   const heats = Math.max(1, Math.min(10, Number(params.get('heats')) || 3));
   if (screen === 'setup') {
@@ -193,6 +272,8 @@ async function init(): Promise<void> {
   const g = new Game($<HTMLCanvasElement>('game'), taTrack(), settings);
   game = g;
   g.setTimeAttackDirection(directionSel.value === 'reversed');
+  // o editor pode ter sido aberto enquanto o cenário carregava
+  if (editor.isOpen) g.setSuspended(true);
   trackSel.addEventListener('change', () => {
     localStorage.setItem(TRACK_KEY, trackSel.value);
     g.loadTrack(taTrack());
@@ -214,8 +295,9 @@ async function init(): Promise<void> {
 
   function start(): void {
     // depois de uma competição noutra pista, volta à pista escolhida no contra-relógio
-    if (g.trackId !== taTrack().id) {
-      g.loadTrack(taTrack());
+    // (ou depois de um teste do editor, ou de alterar a pista escolhida no editor)
+    if (g.trackDef !== taTrack()) {
+      g.loadTrack(taTrack(), true);
       startBtn.textContent = 'Correr';
       restartBtn.hidden = true;
     }
@@ -240,6 +322,7 @@ async function init(): Promise<void> {
 
   g.onPause = () => {
     if (g.mode === 'race') return flow.pause();
+    if (testing) return backToEditor(g);
     startBtn.textContent = 'Continuar';
     restartBtn.hidden = false;
     setMode('timeAttack');
@@ -253,7 +336,7 @@ async function init(): Promise<void> {
   if (race != null && !screen) {
     menu.hidden = true;
     flow.persist = false;
-    const s = loadSetup(TRACKS);
+    const s = loadSetup(trackOptions());
     // &track=<id>: noutra pista
     s.trackId = taTrack().id;
     s.tracks.fill(s.trackId);
@@ -266,6 +349,8 @@ async function init(): Promise<void> {
     s.reversed[0] = params.has('rev');
     flow.begin(s, { skipHandover: true, confirmReplace: false });
   }
+  // ?editor[=<id>|tpl:<nome>]: abre o editor de pistas
+  if (params.has('editor') && !screen) openEditor(params.get('editor') || undefined);
   // ?cam=stand|top escolhe a câmara inicial (depuração / capturas de ecrã)
   const cam = params.get('cam');
   if (cam) g.setCamera(cam);

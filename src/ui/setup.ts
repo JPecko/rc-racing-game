@@ -15,6 +15,7 @@ import {
   heatTrack,
 } from '../game/competition';
 import { esc, safeColor } from './html';
+import { isCustomId } from '../track/customFormat';
 
 /** pista que se pode escolher na competição */
 export interface TrackOption {
@@ -22,6 +23,17 @@ export interface TrackOption {
   name: string;
   /** pontos a multiplicar nas mangas desta pista (Grand Slam: 2) */
   pointsMultiplier?: number;
+}
+
+/**
+ * `<option>`s das pistas: as do jogo primeiro, as do editor num
+ * `<optgroup label="Pistas personalizadas">` (nomes escapados: vêm do utilizador).
+ */
+export function trackOptionsHtml(tracks: TrackOption[]): string {
+  const opt = (t: TrackOption) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`;
+  const custom = tracks.filter((t) => isCustomId(t.id));
+  const builtIn = tracks.filter((t) => !isCustomId(t.id));
+  return builtIn.map(opt).join('') + (custom.length ? `<optgroup label="Pistas personalizadas">${custom.map(opt).join('')}</optgroup>` : '');
 }
 
 /** o que o ecrã de configuração edita; guarda-se para a próxima competição */
@@ -183,7 +195,7 @@ export function renderSetup(
   tracks: TrackOption[],
   on: { start: (s: SetupState) => void; back: () => void },
 ): void {
-  const trackOptions = tracks.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+  const trackOptions = trackOptionsHtml(tracks);
   root.innerHTML = `
     <form class="setup" novalidate>
       <header class="screen-head">

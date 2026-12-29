@@ -38,7 +38,8 @@ export interface FlowDeps {
   card: HTMLElement;
   /** null enquanto o cenário carrega */
   game: () => Game | null;
-  tracks: TrackOption[];
+  /** pistas que se podem escolher (lidas de cada vez: as do editor podem mudar) */
+  tracks: () => TrackOption[];
   /** mostra o menu principal (no separador Competição); `leftRace` = acabou de sair de uma tentativa (o Game voltou ao contra-relógio) */
   showMenu: (leftRace: boolean) => void;
 }
@@ -112,9 +113,9 @@ export class CompetitionFlow {
   }
 
   openSetup(prefill?: SetupState): void {
-    const state = prefill ?? loadSetup(this.deps.tracks);
+    const state = prefill ?? loadSetup(this.deps.tracks());
     this.show('setup', '');
-    renderSetup(this.deps.card, state, this.deps.tracks, {
+    renderSetup(this.deps.card, state, this.deps.tracks(), {
       back: () => this.toMenu(),
       start: (s) => this.begin(s),
     });
@@ -127,7 +128,7 @@ export class CompetitionFlow {
     if (replace && this.comp && !isFinished(this.comp) && !confirm('Já há uma competição a decorrer. Começar uma nova apaga-a. Continuar?')) return;
     if (this.persist) saveSetup(s);
     this.abandon();
-    this.comp = createCompetition(configFromSetup(s, this.deps.tracks));
+    this.comp = createCompetition(configFromSetup(s, this.deps.tracks()));
     this.save();
     if (opts.skipHandover) this.run();
     else this.handover();
@@ -203,8 +204,8 @@ export class CompetitionFlow {
         if (this.screen === 'final') this.abandon();
         return this.toMenu();
       case 'new': {
-        const base = loadSetup(this.deps.tracks);
-        const prefill = this.comp ? setupFromCompetition(this.comp, this.deps.tracks, base) : base;
+        const base = loadSetup(this.deps.tracks());
+        const prefill = this.comp ? setupFromCompetition(this.comp, this.deps.tracks(), base) : base;
         this.abandon();
         return this.openSetup(prefill);
       }
@@ -239,7 +240,10 @@ export class CompetitionFlow {
     if (!game) return this.handover('O cenário ainda está a carregar… tenta daqui a pouco.');
     // a competição pode ser noutra pista que não a carregada
     const def = trackById(heatTrack(c, c.heat).id);
-    if (def && game.trackId !== def.id) game.loadTrack(def);
+    // pista do editor apagada entretanto: não corre noutra pista
+    if (!def) return this.handover('A pista desta manga já não existe.');
+    // mesmo id mas outra definição (pista do editor alterada): recarrega
+    if (game.trackDef !== def) game.loadTrack(def, true);
     const token = ++this.runToken;
     this.hide();
     this.running = true;
