@@ -787,7 +787,7 @@ export class Game {
 
   private render(dt: number): void {
     const car = this.car;
-    this.carMesh.follow?.(car);
+    this.carMesh.follow?.(car, { track: this.track, index: this.carIndex, wheelSurfaces: this.surfaces.wheels });
     this.carMesh.setOnboard?.(this.rig.mode === 'onboard' && !this.debugView);
     this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.bodyPitch, car.bodyRoll, car.bodyHeave);
     this.updateHop(dt);
@@ -814,6 +814,7 @@ export class Game {
 
     this.skidMarks.update(car, this.surfaces.wheels, this.carY);
 
+    this.rig.head = this.carMesh.head ?? null;
     this.rig.update(dt, car, this.carY, this.carIndex);
     if (this.debugView) {
       const [x, y, z, lx, ly, lz] = this.debugView;

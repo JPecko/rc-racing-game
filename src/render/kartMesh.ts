@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import type { OnboardCamera } from '../discipline/types';
 import type { KartParams } from '../physics/kart';
 import type { Vehicle } from '../physics/vehicle';
-import { headLean } from './cameraRig';
 import { createPartsMaterial, ghostify } from './car/materials';
-import { FOREARM, HIP_PIVOT, UPPER_ARM, buildDriver } from './kart/driver';
+import { HIP_PIVOT } from './kart/driver';
+import { SimpleDriverRig } from './kart/driverRig';
 import { KINGPIN_Z, buildKart } from './kart/kartModel';
+import type { DriverFrame, DriverRig, KartAnchors } from './kart/rig';
+import type { FollowContext } from './vehicleMesh';
 import { canvasTexture, makeCanvas } from './textures';
 
 /** o volante roda este múltiplo do ângulo das rodas (≈ 75° a fundo) */
@@ -18,9 +20,11 @@ const LIFT_MAX = 0.08;
 const LIFT_FRONT = 0.02;
 /** fração por frame com que a roda sobe/desce (≈ 60 fps) */
 const LIFT_RATE = 0.3;
-/** o tronco do piloto inclina-se para fora com a força lateral e para a frente a travar (× atitude) */
-const TORSO_ROLL = 1.2;
-const TORSO_PITCH = 3;
+/** s: filtro das acelerações que o piloto sente (derivada da velocidade) */
+const ACCEL_TAU = 0.08;
+/** s à frente (pela velocidade) e mínimo em m para o olhar antecipado do piloto */
+const LOOK_TIME = 0.9;
+const LOOK_MIN = 6;
 /** olho da câmara de bordo → centro do capacete (m, referencial do kart) */
 const EYE_TO_HELMET = new THREE.Vector3(-0.03, -0.02, 0);
 /** câmara de bordo por omissão (se a disciplina não a der) */
@@ -69,13 +73,17 @@ export class KartMesh {
   private readonly spinners: THREE.Object3D[] = [];
   private readonly axleSpin: THREE.Mesh;
   private readonly steerRot = new THREE.Group();
-  private readonly torso = new THREE.Group();
-  private readonly head = new THREE.Group();
-  private readonly arms: { upper: THREE.Mesh; fore: THREE.Mesh; shoulder: THREE.Vector3; grip: THREE.Vector3; pole: THREE.Vector3 }[] = [];
-  private readonly wheelHub: THREE.Vector3;
-  private readonly wheelBasis: THREE.Matrix4;
+  /** o piloto (montado no chassis) e os pontos onde se agarra */
+  readonly driver: DriverRig;
+  readonly anchors: KartAnchors;
+  private readonly frame: DriverFrame = {
+    dt: 0, steer: 0, steeringAngle: 0, throttle: 0, brake: 0, speed: 0, accelLong: 0, accelLat: 0, yawRate: 0,
+    bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: false,
+  };
+  private lastTime = NaN;
+  private lastVx = NaN;
+  private lastVz = NaN;
   private readonly params: KartParams;
-  private readonly onboard: OnboardCamera;
   private readonly spin = [0, 0, 0, 0];
   private readonly lift = [0, 0, 0, 0];
   private readonly lifted = [false, false, false, false];
@@ -85,14 +93,23 @@ export class KartMesh {
   constructor(p: KartParams, color: string, ghost = false, onboard: OnboardCamera = DEFAULT_EYE, number = '7') {
     this.root.userData.carGhost = ghost;
     this.params = p;
-    this.onboard = onboard;
     const eye = new THREE.Vector3(onboard.x, onboard.y, onboard.z);
     const geo = buildKart(p);
-    const drv = buildDriver(eye.clone().add(EYE_TO_HELMET));
     this.geometries.push(geo.parts, geo.paint, geo.decals, geo.wheel, geo.axleSpin, geo.tyreFront, geo.tyreRear, geo.rimFront, geo.rimRear, geo.spindle);
-    this.geometries.push(drv.legs, drv.torso, drv.helmet, drv.helmetDetails, drv.upperArm, drv.forearm);
-    this.wheelHub = geo.wheelHub;
-    this.wheelBasis = geo.wheelBasis;
+    const r = geo.wheelRadius * 0.98;
+    this.anchors = {
+      hip: HIP_PIVOT.clone(),
+      steeringHub: geo.wheelHub,
+      steeringBasis: geo.wheelBasis,
+      steeringRadius: geo.wheelRadius,
+      // mãos a "9 e 3" no aro (o +Z do volante é a esquerda do piloto)
+      grips: [new THREE.Vector3(0, 0.03, r), new THREE.Vector3(0, 0.03, -r)],
+      brakePedal: geo.brakePedal,
+      throttlePedal: geo.throttlePedal,
+      pedalTravel: 0.35,
+      helmetCentre: eye.clone().add(EYE_TO_HELMET),
+    };
+    this.frame.ghost = ghost;
 
     const keep = <M extends THREE.Material>(m: M, reflective = false, colored = false): M => {
       if (ghost) ghostify(m);
@@ -112,14 +129,6 @@ export class KartMesh {
     const numberTex = numberTexture(number);
     this.textures.push(numberTex);
     const decal = keep(new THREE.MeshStandardMaterial({ map: numberTex, alphaTest: 0.5, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    const suit = keep(new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.85 }), false, true);
-    const helmet = keep(
-      ghost
-        ? new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.3 })
-        : new THREE.MeshPhysicalMaterial({ color, vertexColors: true, roughness: 0.32, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04 }),
-      true,
-      true,
-    );
 
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => {
       const o = new THREE.Mesh(g, m);
@@ -180,23 +189,15 @@ export class KartMesh {
       this.spinners.push(spinner);
     }
 
-    // piloto
-    mesh(drv.legs, suit, this.body);
-    this.torso.position.copy(HIP_PIVOT);
-    this.body.add(this.torso);
-    mesh(drv.torso, suit, this.torso);
-    this.head.position.copy(drv.neck);
-    this.head.rotation.order = 'YXZ';
-    this.body.add(this.head);
-    mesh(drv.helmet, helmet, this.head);
-    mesh(drv.helmetDetails, parts, this.head);
-    for (const k of [0, 1]) {
-      const s = k === 0 ? -1 : 1;
-      const upper = mesh(drv.upperArm, suit, this.body);
-      const fore = mesh(drv.forearm, suit, this.body);
-      // mãos a "9 e 3" no aro (o +Z do volante é a esquerda do piloto)
-      this.arms.push({ upper, fore, shoulder: drv.shoulders[k], grip: new THREE.Vector3(0, 0.03, -s * 0.15), pole: new THREE.Vector3(-0.25, -0.55, s).normalize() });
-    }
+    // piloto (src/render/kart/driverRig.ts), montado no chassis
+    this.driver = new SimpleDriverRig({
+      color,
+      ghost,
+      anchors: this.anchors,
+      variant: hashString(number),
+      keep: (m, o) => keep(m, o?.reflective ?? false, o?.colored ?? false),
+    });
+    this.body.add(this.driver.root);
 
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -216,8 +217,12 @@ export class KartMesh {
   }
 
   /** câmara de bordo: o capacete fica escondido (a câmara está lá dentro) */
+  get head(): DriverRig {
+    return this.driver;
+  }
+
   setOnboard(on: boolean): void {
-    this.head.visible = !on;
+    this.driver.setOnboard(on);
   }
 
   setEnvMap(texture: THREE.Texture | null, intensity = 1): void {
@@ -230,18 +235,41 @@ export class KartMesh {
     }
   }
 
-  /** estado do kart que a pose não leva: rodas no ar (carga 0) */
-  follow(v: Vehicle): void {
+  /** estado do kart que a pose não leva: rodas no ar (carga 0) e o que o piloto sente */
+  follow(v: Vehicle, ctx?: FollowContext): void {
     for (let i = 0; i < 4; i++) this.lifted[i] = v.wheels[i].load <= 0;
+    const f = this.frame;
+    const now = performance.now() / 1000;
+    const dt = Number.isFinite(this.lastTime) ? Math.min(0.1, now - this.lastTime) : 0;
+    this.lastTime = now;
+    if (dt > 0 && Number.isFinite(this.lastVx)) {
+      // aceleração no referencial do kart (frente = (cos ψ, −sin ψ), esquerda = (−sin ψ, −cos ψ))
+      const ax = (v.vx - this.lastVx) / dt;
+      const az = (v.vz - this.lastVz) / dt;
+      const c = Math.cos(v.yaw);
+      const s = Math.sin(v.yaw);
+      const k = 1 - Math.exp(-dt / ACCEL_TAU);
+      f.accelLong += (ax * c - az * s - f.accelLong) * k;
+      f.accelLat += (-ax * s - az * c - f.accelLat) * k;
+    }
+    this.lastVx = v.vx;
+    this.lastVz = v.vz;
+    f.dt = dt;
+    f.throttle = v.throttle;
+    f.brake = v.brake;
+    f.speed = v.speed;
+    f.yawRate = v.yawRate;
+    f.vibration = 0;
+    f.lookAhead = 0;
+    if (ctx) {
+      let rough = 0;
+      for (const s of ctx.wheelSurfaces) rough = Math.max(rough, s.id === 'asphalt' || s.id === 'carpet' ? 0 : s.id === 'kerb' ? 1 : 0.6);
+      f.vibration = Math.min(1, rough * Math.min(1, v.speed / 15) + v.speed * 0.004);
+      f.lookAhead = lookAhead(ctx, v);
+    }
   }
 
   private readonly mA = new THREE.Matrix4();
-  private readonly mB = new THREE.Matrix4();
-  private readonly vA = new THREE.Vector3();
-  private readonly vB = new THREE.Vector3();
-  private readonly vC = new THREE.Vector3();
-  private readonly vD = new THREE.Vector3();
-  private readonly q = new THREE.Quaternion();
 
   update(x: number, z: number, yaw: number, steer: number, wheelSpin: number[] | null, bodyPitch = 0, bodyRoll = 0, _bodyHeave = 0): void {
     const p = this.params;
@@ -281,47 +309,41 @@ export class KartMesh {
     B.multiply(this.mA.makeRotationZ(-bodyPitch));
     this.body.matrixWorldNeedsUpdate = true;
 
-    // piloto: tronco com as acelerações, cabeça para dentro da curva e a olhar para onde vai
-    this.torso.rotation.set(bodyRoll * TORSO_ROLL, 0, -bodyPitch * TORSO_PITCH);
-    this.head.rotation.set(headLean(bodyRoll), steer * this.onboard.headYaw, 0);
-    this.updateArms();
-  }
-
-  /** braços: ombro (no tronco) → mão (no aro do volante), com o cotovelo para fora e para baixo */
-  private updateArms(): void {
-    this.torso.updateMatrix();
-    const wheel = this.mB.makeRotationX(this.steerRot.rotation.x).premultiply(this.wheelBasis);
-    for (const a of this.arms) {
-      const S = this.vA.copy(a.shoulder).applyMatrix4(this.torso.matrix);
-      const H = this.vB.copy(a.grip).applyMatrix4(wheel).add(this.wheelHub);
-      const d = this.vC.subVectors(H, S);
-      let len = d.length();
-      d.divideScalar(len);
-      len = Math.min(len, UPPER_ARM + FOREARM - 1e-3);
-      const along = (UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + len * len) / (2 * len);
-      const up = Math.sqrt(Math.max(0, UPPER_ARM * UPPER_ARM - along * along));
-      const pole = this.vD.copy(a.pole).addScaledVector(d, -a.pole.dot(d)).normalize();
-      const E = pole.multiplyScalar(up).addScaledVector(d, along).add(S);
-      place(a.upper, S, E, this.q);
-      place(a.fore, E, H, this.q);
-    }
+    // piloto: o estado da condução (no fantasma só a pose)
+    const f = this.frame;
+    f.steer = steer;
+    f.steeringAngle = this.steerRot.rotation.x;
+    f.bodyPitch = bodyPitch;
+    f.bodyRoll = bodyRoll;
+    if (this.frame.ghost) f.dt = 1 / 60;
+    this.driver.update(f, this.anchors);
+    f.dt = 0;
   }
 
   dispose(): void {
+    this.driver.dispose();
     this.materials.forEach((m) => m.dispose());
     this.geometries.forEach((g) => g.dispose());
     this.textures.forEach((t) => t.dispose());
   }
 }
 
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const _dir = new THREE.Vector3();
+/** quanto a pista vira (rad, + esquerda) entre o kart e um ponto à frente, no sentido em que ele anda */
+function lookAhead(ctx: FollowContext, v: Vehicle): number {
+  const t = ctx.track;
+  if (ctx.index < 0) return 0;
+  const step = t.length / t.count;
+  const dirSign = Math.cos(t.headingAt(ctx.index) - v.yaw) >= 0 ? 1 : -1;
+  const k = Math.round(Math.max(LOOK_MIN, v.speed * LOOK_TIME) / step);
+  const j = (((ctx.index + dirSign * k) % t.count) + t.count) % t.count;
+  const ahead = t.headingAt(j) + (dirSign < 0 ? Math.PI : 0);
+  return Math.atan2(Math.sin(ahead - v.yaw), Math.cos(ahead - v.yaw));
+}
 
-/** põe um segmento (modelado ao longo de +Y a partir da origem) de `a` para `b` */
-function place(m: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, q: THREE.Quaternion): void {
-  m.position.copy(a);
-  q.setFromUnitVectors(Y_AXIS, _dir.subVectors(b, a).normalize());
-  m.quaternion.copy(q);
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0) / 4294967296;
 }
 
 /** placa do número: amarela de cantos redondos, número preto (fundo transparente) */

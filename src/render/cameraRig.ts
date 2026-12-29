@@ -59,6 +59,9 @@ export class CameraRig {
     this.snap = true;
   }
 
+  /** cabeça do piloto (kart): a câmara de bordo segue a orientação dela; null = pela direção */
+  head: { readonly headYaw: number; readonly headRoll: number } | null = null;
+
   /** a pista mudou: planos de recorte da disciplina (o resto lê-se de `track.disc` a cada frame) */
   setTrack(track: Track): void {
     this.track = track;
@@ -114,11 +117,11 @@ export class CameraRig {
       const cos = Math.cos(car.yaw);
       const sin = Math.sin(car.yaw);
       this.pos.set(car.x + ob.x * cos + ob.z * sin, groundY + ob.y, car.z - ob.x * sin + ob.z * cos);
-      const yaw = car.yaw + car.steer * ob.headYaw;
+      const yaw = car.yaw + (this.head ? this.head.headYaw : car.steer * ob.headYaw);
       this.look.set(this.pos.x + Math.cos(yaw) * ob.ahead, groundY + ob.lookY, this.pos.z - Math.sin(yaw) * ob.ahead);
       cam.fov = ob.fov;
       // a cabeça inclina para dentro da curva (o mesmo ângulo da malha do piloto)
-      const lean = headLean(car.bodyRoll);
+      const lean = this.head ? this.head.headRoll : headLean(car.bodyRoll);
       this.up.set(Math.sin(yaw) * Math.sin(lean), Math.cos(lean), Math.cos(yaw) * Math.sin(lean));
       this.snap = false;
       cam.up.copy(this.up);

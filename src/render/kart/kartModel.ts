@@ -72,6 +72,11 @@ export interface KartGeometry {
   /** centro do volante e base da orientação (no referencial do kart) */
   wheelHub: THREE.Vector3;
   wheelBasis: THREE.Matrix4;
+  /** raio do aro do volante (m) */
+  wheelRadius: number;
+  /** pedais (ponto de apoio do pé): travão à esquerda, acelerador à direita */
+  brakePedal: THREE.Vector3;
+  throttlePedal: THREE.Vector3;
   /** peças que rodam com o eixo de trás (eixo, disco, coroa), no referencial do eixo */
   axleSpin: THREE.BufferGeometry;
   /** rodas (referencial da roda esquerda) */
@@ -232,6 +237,9 @@ export function buildKart(p: KartParams): KartGeometry {
     wheel,
     wheelHub: hub,
     wheelBasis,
+    wheelRadius: STEERING_R,
+    brakePedal: V3(0.66, 0.15, -0.11),
+    throttlePedal: V3(0.66, 0.15, 0.11),
     axleSpin: axle.build(),
     tyreFront: tyreGeometry(rF, 0.125),
     tyreRear: tyreGeometry(rR, 0.185),
@@ -376,9 +384,10 @@ function seatGeometry(): THREE.BufferGeometry {
 }
 
 /** volante de 3 braços com o mostrador (cronómetro/conta-rotações) ao centro */
+const STEERING_R = 0.15;
 function steeringWheelGeometry(): THREE.BufferGeometry {
   const b = new PartBuilder();
-  const R = 0.15;
+  const R = STEERING_R;
   // aro (com punhos mais grossos a "9 e 3")
   add(b, new THREE.TorusGeometry(R, 0.012, 10, 48).rotateY(Math.PI / 2), BLACK);
   for (const s of [-1, 1]) {
