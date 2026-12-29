@@ -1,5 +1,5 @@
 import { Game } from './game/game';
-import { isFinished } from './game/competition';
+import { isFinished, tracksInUse } from './game/competition';
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
@@ -175,6 +175,8 @@ const editorHost: EditorHost = {
     g.start({ name: nameInput.value.trim() || settings.name || 'Piloto', color: colorInput.value });
     g.toast('Teste da pista · Esc volta ao editor', 3500);
   },
+  /** pistas de uma competição gravada por acabar (o editor não as deixa apagar e avisa ao guardar) */
+  tracksInUse: () => [...tracksInUse()],
   close() {
     editorRoot.hidden = true;
     game?.setSuspended(false);
