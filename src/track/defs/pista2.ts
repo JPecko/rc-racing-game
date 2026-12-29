@@ -1,5 +1,31 @@
 import type { TrackDef } from '../track';
-import { cantos } from './shapes';
+import { cantos, type Vertice } from './shapes';
+
+/** polígono do traçado (também serve de modelo no editor de pistas) */
+export const PISTA_2_VERTICES: Vertice[] = [
+  // reta da meta, para +x
+  [16, 0, 0],
+  // T1: gancho à direita na ponta do braço comprido
+  [58, 0, 4],
+  [58, 8, 4],
+  // "bus stop" a meio da reta de volta
+  [42, 8, 3],
+  [39, 12, 3],
+  [33, 12, 3],
+  [30, 8, 3],
+  // ângulo à esquerda para o braço curto
+  [8, 8, 4],
+  // pavilhão: "S" em alcatifa
+  [8, 20, 3],
+  [12, 25, 3],
+  [12, 29, 3],
+  [8, 34, 3],
+  // gancho à direita na ponta do braço curto
+  [8, 46, 4],
+  [0, 46, 4],
+  // reta de fora e último ângulo para a meta
+  [0, 0, 5],
+];
 
 /**
  * Circuito do Pavilhão: pista de clube 1/10 de estrada em forma de L
@@ -38,28 +64,5 @@ export const PISTA_2: TrackDef = {
     // o pavilhão: alcatifa no braço curto, do fim da travagem do T6 à saída do gancho T11
     { from: 0.455, to: 0.735, surface: 'carpet' },
   ],
-  points: cantos([
-    // reta da meta, para +x
-    [16, 0, 0],
-    // T1: gancho à direita na ponta do braço comprido
-    [58, 0, 4],
-    [58, 8, 4],
-    // "bus stop" a meio da reta de volta
-    [42, 8, 3],
-    [39, 12, 3],
-    [33, 12, 3],
-    [30, 8, 3],
-    // ângulo à esquerda para o braço curto
-    [8, 8, 4],
-    // pavilhão: "S" em alcatifa
-    [8, 20, 3],
-    [12, 25, 3],
-    [12, 29, 3],
-    [8, 34, 3],
-    // gancho à direita na ponta do braço curto
-    [8, 46, 4],
-    [0, 46, 4],
-    // reta de fora e último ângulo para a meta
-    [0, 0, 5],
-  ]),
+  points: cantos(PISTA_2_VERTICES),
 };

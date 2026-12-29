@@ -39,6 +39,9 @@
       <div class="help">↑/W acelerar · ↓/S travar/marcha-atrás · ←→/AD virar · R repor · C câmara · G fantasma · M mapa · Esc pausa</div>
     </div>
 
+    <!-- editor de pistas: preenchido em TypeScript (src/editor) -->
+    <div id="editor" class="overlay editor" hidden></div>
+
     <div id="menu" class="overlay">
       <div class="card">
         <h1>RC Racing</h1>
@@ -46,6 +49,8 @@
           <button id="tab-timeAttack" class="tab" role="tab" data-mode="timeAttack">Contra-relógio</button>
           <button id="tab-competition" class="tab" role="tab" data-mode="competition">Competição</button>
         </div>
+        <!-- o agente C liga este botão (main.ts) -->
+        <button id="menu-editor" class="menu-editor" hidden>Editor de pistas</button>
 
         <div id="menu-timeAttack" class="tab-panel" role="tabpanel">
           <p class="sub">Volta lançada · <span id="menu-track"></span></p>

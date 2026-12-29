@@ -1,5 +1,21 @@
 import type { TrackDef } from '../track';
-import { cantos } from './shapes';
+import { cantos, type Vertice } from './shapes';
+
+/** polígono do traçado (também serve de modelo no editor de pistas) */
+export const PISTA_3_VERTICES: Vertice[] = [
+  // reta da meta (para +x), com a meta em frente ao palanque
+  [0, 0, 0],
+  // T1 e lóbulo direito (T2–T3)
+  [38, 0, 7],
+  [34, 40, 9],
+  [16, 40, 6],
+  // o entalhe: gancho à esquerda (T4)
+  [2, 22, 5],
+  // lóbulo esquerdo (T5–T6), reta do lado esquerdo e T7 para a meta
+  [-12, 42, 6],
+  [-34, 40, 9],
+  [-38, 0, 7],
+];
 
 /**
  * Lameiro do Moinho: pista de relva, como as que os clubes cortam num prado,
@@ -47,18 +63,5 @@ export const PISTA_3: TrackDef = {
     // terra solta no exterior da saída do gancho
     { from: 0.49, to: 0.56, surface: 'looseDirt', latMax: -0.5 },
   ],
-  points: cantos([
-    // reta da meta (para +x), com a meta em frente ao palanque
-    [0, 0, 0],
-    // T1 e lóbulo direito (T2–T3)
-    [38, 0, 7],
-    [34, 40, 9],
-    [16, 40, 6],
-    // o entalhe: gancho à esquerda (T4)
-    [2, 22, 5],
-    // lóbulo esquerdo (T5–T6), reta do lado esquerdo e T7 para a meta
-    [-12, 42, 6],
-    [-34, 40, 9],
-    [-38, 0, 7],
-  ]),
+  points: cantos(PISTA_3_VERTICES),
 };

@@ -10,8 +10,23 @@
  */
 export type Vertice = [x: number, z: number, raio: number];
 
+/**
+ * Resultado de `tryCantos`: os pontos do eixo, ou o erro e o lado (índice do
+ * vértice onde começa) onde as curvas não cabem. Atenção: as pistas do editor
+ * guardam só os vértices e voltam a passar por aqui — mudar este algoritmo muda
+ * as pistas guardadas (subir TRACK_FILE_VERSION em customFormat.ts).
+ */
+export type CantosResult = { ok: true; points: [number, number][] } | { ok: false; error: string; edge: number };
+
 export function cantos(v: Vertice[], passo = 6): [number, number][] {
+  const r = tryCantos(v, passo);
+  if (!r.ok) throw new Error(r.error);
+  return r.points;
+}
+
+export function tryCantos(v: Vertice[], passo = 6): CantosResult {
   const n = v.length;
+  if (n < 3) return { ok: false, error: 'cantos: são precisos pelo menos 3 vértices', edge: 0 };
   // pontos de entrada e saída de cada curva
   const arcos = v.map(([x, z, r], i) => {
     const [px, pz] = v[(i - 1 + n) % n];
@@ -37,7 +52,11 @@ export function cantos(v: Vertice[], passo = 6): [number, number][] {
     const b = arcos[(i + 1) % n];
     const lado = Math.hypot(b.x - a.x, b.z - a.z);
     if (a.t + b.t > lado + 1e-6) {
-      throw new Error(`cantos: curvas em (${a.x}, ${a.z}) e (${b.x}, ${b.z}) não cabem no lado (${(a.t + b.t).toFixed(1)} > ${lado.toFixed(1)} m)`);
+      return {
+        ok: false,
+        error: `cantos: curvas em (${a.x}, ${a.z}) e (${b.x}, ${b.z}) não cabem no lado (${(a.t + b.t).toFixed(1)} > ${lado.toFixed(1)} m)`,
+        edge: i,
+      };
     }
     // curva no vértice i
     if (a.t === 0) {
@@ -63,5 +82,5 @@ export function cantos(v: Vertice[], passo = 6): [number, number][] {
       push(sx + (fx - sx) * f, sz + (fz - sz) * f);
     }
   }
-  return out;
+  return { ok: true, points: out };
 }

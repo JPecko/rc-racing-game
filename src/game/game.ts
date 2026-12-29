@@ -223,8 +223,9 @@ export class Game {
    * recomeça a sessão de contra-relógio e carrega a melhor volta dessa pista.
    * Não se chama a meio de uma tentativa da competição.
    */
-  loadTrack(def: TrackDef): void {
-    if (def.id === this.track.def.id) return;
+  /** `force`: recarrega mesmo com o mesmo id (o editor testa sempre com EDITOR_TEST_ID) */
+  loadTrack(def: TrackDef, force = false): void {
+    if (!force && def.id === this.track.def.id) return;
     if (this.race) this.exitRace();
     this.scene.remove(this.trackScene);
     disposeCanvasTextures(this.trackScene);
