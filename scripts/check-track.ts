@@ -8,145 +8,71 @@
  *
  *   npm run check-track                 # todas as pistas
  *   npm run check-track -- --track=<id> # só uma
+ *   npm run check-track -- --track-file=x.rcpista.json  # pista do editor
+ *
+ * As verificações vivem em src/track/validate.ts (as mesmas do editor): erros
+ * (✗) dão código de saída 1; avisos (!) são lições de desenho e não contam.
  */
-import { CROSSING_CLEARANCE, Track } from '../src/track/track';
-import { TRACKS, trackById } from '../src/track/tracks';
-import type { TrackDef } from '../src/track/track';
+import { Track, type TrackDef } from '../src/track/track';
+import { TRACKS } from '../src/track/tracks';
+import {
+  closeSections,
+  elevationInfo,
+  findCorners,
+  radiusProfile,
+  trackBounds,
+  validateCustom,
+  validateTrack,
+  type ValidationReport,
+} from '../src/track/validate';
+import { loadTrackFile, requestedTrack } from './trackArg';
 
-function checkTrack(def: TrackDef): boolean {
-  const track = new Track(def);
+function printIssues(report: ValidationReport): void {
+  for (const is of report.issues) {
+    const where = is.vertex != null ? ` [vértice ${is.vertex + 1}]` : is.at ? ` [${is.at[0].toFixed(1)}, ${is.at[1].toFixed(1)}]` : '';
+    console.log(`  ${is.level === 'error' ? '✗' : '!'} ${is.message}${where}`);
+  }
+}
+
+function checkTrack(def: TrackDef, report: ValidationReport): boolean {
+  const track = report.track ?? new Track(def);
   const n = track.count;
-  const clearance = def.width + 1.5;
-  let ok = true;
 
   console.log(`Pista "${def.name}": ${track.length.toFixed(1)} m, ${n} amostras`);
   {
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (let i = 0; i < n; i++) {
-      x0 = Math.min(x0, track.px[i]); x1 = Math.max(x1, track.px[i]);
-      z0 = Math.min(z0, track.pz[i]); z1 = Math.max(z1, track.pz[i]);
-    }
-    console.log(`Área (com barreiras): ${(x1 - x0 + track.def.width).toFixed(1)} × ${(z1 - z0 + track.def.width).toFixed(1)} m`);
+    const b = trackBounds(track);
+    console.log(`Área (com barreiras): ${(b.x1 - b.x0 + track.def.width).toFixed(1)} × ${(b.z1 - b.z0 + track.def.width).toFixed(1)} m`);
   }
 
   // raio de curvatura mínimo
-  let minR = Infinity;
+  const radius = radiusProfile(track);
   let minRAt = 0;
-  for (let i = 0; i < n; i++) {
-    const p = (i - 5 + n) % n;
-    const q = (i + 5) % n;
-    const ang = Math.atan2(track.tx[p] * track.tz[q] - track.tz[p] * track.tx[q], track.tx[p] * track.tx[q] + track.tz[p] * track.tz[q]);
-    const r = Math.abs((10 * 0.2) / (ang || 1e-9));
-    if (r < minR) {
-      minR = r;
-      minRAt = i;
-    }
-  }
-  console.log(`Raio mínimo: ${minR.toFixed(2)} m em ${track.dist[minRAt].toFixed(1)} m`);
-  if (minR < track.halfWidth + 0.6) {
-    console.log('  ✗ curva demasiado apertada para a largura');
-    ok = false;
-  }
+  for (let i = 0; i < n; i++) if (radius[i] < radius[minRAt]) minRAt = i;
+  console.log(`Raio mínimo: ${radius[minRAt].toFixed(2)} m em ${track.dist[minRAt].toFixed(1)} m`);
 
   // proximidade entre secções não adjacentes
-  let worst = Infinity;
-  let worstPair: [number, number] = [0, 0];
-  for (let i = 0; i < n; i += 2) {
-    for (let j = i + 1; j < n; j += 2) {
-      const along = Math.min(Math.abs(track.dist[i] - track.dist[j]), track.length - Math.abs(track.dist[i] - track.dist[j]));
-      if (along < 15) continue;
-      // cruzamento em dois níveis: um troço passa por cima do outro
-      if (Math.abs(track.py[i] - track.py[j]) >= CROSSING_CLEARANCE) continue;
-      const d = Math.hypot(track.px[i] - track.px[j], track.pz[i] - track.pz[j]);
-      if (d < worst) {
-        worst = d;
-        worstPair = [i, j];
-      }
-    }
-  }
-  console.log(
-    `Menor distância entre secções: ${worst.toFixed(2)} m (em ${track.dist[worstPair[0]].toFixed(1)} m e ${track.dist[worstPair[1]].toFixed(1)} m)`,
-  );
-  if (worst < clearance) {
-    console.log(`  ✗ abaixo de ${clearance.toFixed(1)} m`);
-    ok = false;
-  }
+  const { worst } = closeSections(track, 0);
+  console.log(`Menor distância entre secções: ${worst.d.toFixed(2)} m (em ${track.dist[worst.a].toFixed(1)} m e ${track.dist[worst.b].toFixed(1)} m)`);
 
   // desníveis: declive máximo, continuidade e cruzamentos
   if (track.hasElevation) {
-    let maxGrade = 0;
-    let maxGradeAt = 0;
-    let maxStep = 0;
-    let maxBend = 0;
-    let top = 0;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      top = Math.max(top, track.py[i]);
-      if (Math.abs(track.grade[i]) > maxGrade) {
-        maxGrade = Math.abs(track.grade[i]);
-        maxGradeAt = i;
-      }
-      maxStep = Math.max(maxStep, Math.abs(track.py[j] - track.py[i]));
-      maxBend = Math.max(maxBend, Math.abs(track.grade[j] - track.grade[i]));
-    }
+    const e = elevationInfo(track);
     console.log(
-      `Desníveis: altura máx ${top.toFixed(2)} m, declive máx ${(maxGrade * 100).toFixed(1)}% em ${track.dist[maxGradeAt].toFixed(1)} m` +
-        ` (maior salto entre amostras ${(maxStep * 1000).toFixed(1)} mm, de declive ${(maxBend * 100).toFixed(2)}%)`,
+      `Desníveis: altura máx ${e.top.toFixed(2)} m, declive máx ${(e.maxGrade * 100).toFixed(1)}% em ${track.dist[e.maxGradeAt].toFixed(1)} m` +
+        ` (maior salto entre amostras ${(e.maxStep * 1000).toFixed(1)} mm, de declive ${(e.maxBend * 100).toFixed(2)}%)`,
     );
-    if (maxGrade > 0.15) {
-      console.log('  ✗ rampa demasiado inclinada (> 15%)');
-      ok = false;
-    }
-    // sem quinas: o declive muda pouco de amostra para amostra
-    if (maxBend > 0.01) {
-      console.log('  ✗ quina no perfil de altura');
-      ok = false;
-    }
     for (const c of track.crossings) {
       const ang = Math.acos(Math.min(1, Math.abs(track.tx[c.upper] * track.tx[c.lower] + track.tz[c.upper] * track.tz[c.lower])));
       console.log(
         `Cruzamento: ponte em ${track.dist[c.upper].toFixed(1)} m (${c.upperY.toFixed(2)} m), túnel em ${track.dist[c.lower].toFixed(1)} m (${c.lowerY.toFixed(2)} m),` +
           ` ângulo ${((ang * 180) / Math.PI).toFixed(0)}°, rampas ${track.dist[c.deckFrom].toFixed(1)}–${track.dist[c.deckTo].toFixed(1)} m`,
       );
-      if (c.upperY - c.lowerY < CROSSING_CLEARANCE) {
-        console.log(`  ✗ altura livre abaixo de ${CROSSING_CLEARANCE} m`);
-        ok = false;
-      }
-      // o túnel tem de ser plano (o teto e as paredes são retos)
-      for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) {
-        if (Math.abs(track.py[i] - c.lowerY) > 0.005) {
-          console.log(`  ✗ piso do túnel não é plano em ${track.dist[i].toFixed(1)} m`);
-          ok = false;
-          break;
-        }
-      }
     }
     if (track.crossings.length === 0) console.log('Cruzamentos: nenhum');
   }
 
   // lista de curvas (troços com raio < 12 m)
-  const corners: { from: number; to: number; apex: number; minR: number; turn: number }[] = [];
-  {
-    const kc = 1 / 12;
-    let i0 = 0;
-    while (i0 < n && Math.abs(track.curvature[i0]) >= kc) i0++;
-    for (let k = 0; k < n; k++) {
-      const i = (i0 + k) % n;
-      if (Math.abs(track.curvature[i]) < kc) continue;
-      const sign = Math.sign(track.curvature[i]);
-      let len = 0;
-      let turn = 0;
-      let apex = i;
-      while (len < n && Math.sign(track.curvature[(i + len) % n]) === sign && Math.abs(track.curvature[(i + len) % n]) >= kc) {
-        const j = (i + len) % n;
-        turn += track.curvature[j] * (track.length / n);
-        if (Math.abs(track.curvature[j]) > Math.abs(track.curvature[apex])) apex = j;
-        len++;
-      }
-      if (Math.abs(turn) > 0.25) corners.push({ from: i, to: (i + len) % n, apex, minR: 1 / Math.abs(track.curvature[apex]), turn });
-      k += len - 1;
-    }
-  }
+  const corners = findCorners(track);
   console.log('Curvas:');
   corners.forEach((c, k) =>
     console.log(
@@ -163,11 +89,12 @@ function checkTrack(def: TrackDef): boolean {
     let far = 0;
     for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(track.px[i] - sx, track.pz[i] - sz));
     console.log(`Palanque a ${(Math.abs(sq.lateral) - track.halfWidth).toFixed(1)} m da barreira; ponto mais distante a ${far.toFixed(1)} m`);
-    if (Math.abs(sq.lateral) < track.halfWidth + 1.5) {
-      console.log('  ✗ palanque demasiado perto da pista');
-      ok = false;
-    }
   }
+  const st = report.stats;
+  if (st?.brakingFraction != null && st.lapEstimate != null) {
+    console.log(`Travagem (perfil do bot-lap): ${(st.brakingFraction * 100).toFixed(0)}% do tempo de volta; volta estimada ${st.lapEstimate.toFixed(2)} s`);
+  }
+  printIssues(report);
 
   // mapa ASCII
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -197,11 +124,9 @@ function checkTrack(def: TrackDef): boolean {
     if (grid[r] && c >= 0 && c < cols && !(grid[r][c] === '^' && mark === '=')) grid[r][c] = mark;
   }
   const cell = (x: number, z: number): [number, number] => [Math.floor((z - minZ + 2) * scale * 0.5), Math.floor((x - minX + 2) * scale)];
-  corners.forEach((c, k) => {
+  (report.stats?.corners ?? []).forEach((c, k) => {
     // etiqueta no interior da curva
-    const side = Math.sign(track.curvature[c.apex]);
-    const off = track.halfWidth + 1.2;
-    const [r, col] = cell(track.px[c.apex] + track.leftX(c.apex) * off * side, track.pz[c.apex] + track.leftZ(c.apex) * off * side);
+    const [r, col] = cell(c.label[0], c.label[1]);
     const label = String(k + 1);
     for (let m = 0; m < label.length; m++) if (grid[r] && grid[r][col + m] === ' ') grid[r][col + m] = label[m];
   });
@@ -210,16 +135,30 @@ function checkTrack(def: TrackDef): boolean {
     if (grid[r]) grid[r][col] = 'P';
   }
   console.log(grid.map((r) => r.join('')).join('\n'));
-  console.log(ok ? '✓ pista válida' : '✗ pista com problemas');
-  return ok;
+  console.log(report.ok ? '✓ pista válida' : '✗ pista com problemas');
+  return report.ok;
 }
 
-const arg = process.argv.find((a) => a.startsWith('--track='))?.slice('--track='.length);
-const defs = arg ? [trackById(arg)] : TRACKS;
-if (defs.some((d) => !d)) throw new Error(`Pista desconhecida: ${arg}`);
 let allOk = true;
-for (const def of defs as TrackDef[]) {
-  allOk = checkTrack(def) && allOk;
+const filePath = process.argv.find((a) => a.startsWith('--track-file='))?.slice('--track-file='.length);
+if (filePath) {
+  // pista do editor: valida também o polígono (curvas que não cabem, vértice da meta)
+  const file = loadTrackFile(filePath);
+  const report = validateCustom(file, { deep: true });
+  if (!report.track) {
+    console.log(`Pista "${file.name}": o polígono não dá pista`);
+    printIssues(report);
+    console.log('✗ pista com problemas');
+    allOk = false;
+  } else {
+    allOk = checkTrack(report.track.def, report);
+  }
   console.log('');
+} else {
+  const one = requestedTrack();
+  for (const def of one ? [one.def] : TRACKS) {
+    allOk = checkTrack(def, validateTrack(def, { deep: true })) && allOk;
+    console.log('');
+  }
 }
 if (!allOk) process.exit(1);

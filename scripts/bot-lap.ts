@@ -7,6 +7,7 @@
  *   npm run bot-lap -- --lat=8 --brake=9  # aceleração lateral / travagem (m/s²)
  *   npm run bot-lap -- --no-brake         # nunca trava: só levanta o pé, mais cedo
  *   npm run bot-lap -- --track=<id>       # outra pista (ids em src/track/tracks.ts)
+ *   npm run bot-lap -- --track-file=x.rcpista.json  # pista do editor
  *   npm run bot-lap -- --grip             # perfil de velocidade conforme o grip de cada piso
  *
  * A velocidade alvo vem de um perfil (passagens para trás e para a frente
@@ -18,7 +19,7 @@ import { collideWithBarriers } from '../src/physics/collision';
 import { applySlope } from '../src/physics/slope';
 import { SURFACES } from '../src/physics/surfaces';
 import { Track, type TrackQuery } from '../src/track/track';
-import { trackFromArgs } from '../src/track/tracks';
+import { trackFromArgs } from './trackArg';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, lineFromOffset, speedProfile } from '../src/track/racingLine';
 import { WheelSurfaceSampler } from '../src/track/surfaceSampler';

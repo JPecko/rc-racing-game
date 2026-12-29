@@ -4,6 +4,7 @@
  *
  *   npm run keyboard-lap
  *   npm run keyboard-lap -- --track=<id>   # outra pista
+ *   npm run keyboard-lap -- --track-file=x.rcpista.json  # pista do editor
  *   npm run keyboard-lap -- --lat=5        # perfil mais lento (relva: o piloto de teclado escorrega muito)
  *
  * Estratégias (todas seguem a mesma trajetória ideal, com a direção a 0/100%):
@@ -18,7 +19,7 @@ import { BUGGY_1_10, Car, type CarInput, type CarParams } from '../src/physics/c
 import { applySlope } from '../src/physics/slope';
 import { collideWithBarriers, type BarrierContact } from '../src/physics/collision';
 import { Track, type TrackQuery } from '../src/track/track';
-import { trackFromArgs } from '../src/track/tracks';
+import { trackFromArgs } from './trackArg';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, speedProfile } from '../src/track/racingLine';
 import { WheelSurfaceSampler } from '../src/track/surfaceSampler';
