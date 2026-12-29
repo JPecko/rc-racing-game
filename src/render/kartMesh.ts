@@ -4,7 +4,7 @@ import type { KartParams } from '../physics/kart';
 import type { Vehicle } from '../physics/vehicle';
 import { createPartsMaterial, ghostify } from './car/materials';
 import { HIP_PIVOT } from './kart/driver';
-import { SimpleDriverRig } from './kart/driverRig';
+import { KartDriverRig } from './kart/driverRig';
 import { KINGPIN_Z, buildKart } from './kart/kartModel';
 import type { DriverFrame, DriverRig, KartAnchors } from './kart/rig';
 import type { FollowContext } from './vehicleMesh';
@@ -190,7 +190,7 @@ export class KartMesh {
     }
 
     // piloto (src/render/kart/driverRig.ts), montado no chassis
-    this.driver = new SimpleDriverRig({
+    this.driver = new KartDriverRig({
       color,
       ghost,
       anchors: this.anchors,
