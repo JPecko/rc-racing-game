@@ -897,7 +897,7 @@ button:focus-visible {
   letter-spacing: -0.01em;
 }
 
-/* rodapé: gráficos e editor de pistas, lado a lado */
+/* rodapé: gráficos e som lado a lado, editor de pistas por baixo */
 .menu-foot {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -906,7 +906,8 @@ button:focus-visible {
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
-.menu-foot .loading {
+.menu-foot .loading,
+.menu-foot .menu-editor {
   grid-column: 1 / -1;
 }
 .card .menu-foot label.field.inline {

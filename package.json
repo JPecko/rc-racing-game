@@ -23,7 +23,8 @@
     "surface-test": "tsx scripts/surface-test.ts",
     "crossing-test": "tsx scripts/crossing-test.ts",
     "editor-test": "tsx scripts/editor-test.ts",
-    "editor-model-test": "tsx scripts/editor-model-test.ts"
+    "editor-model-test": "tsx scripts/editor-model-test.ts",
+    "audio-test": "tsx scripts/audio-test.ts"
   },
   "repository": {
     "type": "git",

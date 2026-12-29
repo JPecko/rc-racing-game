@@ -68,6 +68,8 @@ export interface BarrierContact {
   nz: number;
   /** -1 = barreira direita, 1 = esquerda, 0 = sem contacto */
   side: -1 | 0 | 1;
+  /** pontos do carro encostados à barreira neste passo (0 = sem contacto; para o som de raspar) */
+  contacts?: number;
 }
 
 const NP = 8;
@@ -160,7 +162,8 @@ export function collideWithBarriers(car: Car, track: Track, hint: number, out: B
   setupShape(car);
   out.speed = 0;
   out.side = 0;
-  if (detect(car, track, hint) === 0) return 0;
+  out.contacts = detect(car, track, hint);
+  if (out.contacts === 0) return 0;
 
   // --- velocidades: preparar contactos ---
   for (let k = 0; k < NP; k++) {

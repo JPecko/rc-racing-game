@@ -11,6 +11,7 @@ import { EDITOR_TEST_ID } from './track/customFormat';
 import { courseId } from './track/direction';
 import { clearGhost } from './game/ghost';
 import { createTrackEditor, type EditorHost } from './editor/editor';
+import { audio, SOUND_LEVEL_LABELS, type SoundLevel } from './audio/audio';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
@@ -49,6 +50,16 @@ graphicsSel.addEventListener('change', () => {
   const url = new URL(location.href);
   url.searchParams.delete('gfx');
   location.replace(url.toString());
+});
+
+/** volume do som (o jogo guarda a escolha; N liga/desliga durante o jogo) */
+const soundSel = $<HTMLSelectElement>('menu-sound');
+soundSel.innerHTML = (Object.keys(SOUND_LEVEL_LABELS) as SoundLevel[]).map((l) => `<option value="${l}">${SOUND_LEVEL_LABELS[l]}</option>`).join('');
+soundSel.value = audio.soundLevel;
+soundSel.addEventListener('change', () => {
+  audio.setLevel(soundSel.value as SoundLevel);
+  // o seletor tem foco no menu: um bip curto deixa ouvir o volume escolhido
+  audio.cue('start');
 });
 
 /** sentido do contra-relógio (melhor volta e fantasma são de cada sentido) */
@@ -277,6 +288,9 @@ async function init(): Promise<void> {
 
   const g = new Game($<HTMLCanvasElement>('game'), taTrack(), settings);
   game = g;
+  g.onSoundChange = () => (soundSel.value = audio.soundLevel);
+  // ?audiodebug: o som fica em window.rcAudio (estado para testes no browser)
+  if (params.has('audiodebug')) (window as unknown as { rcAudio: typeof audio }).rcAudio = audio;
   g.setTimeAttackDirection(directionSel.value === 'reversed');
   // o editor pode ter sido aberto enquanto o cenário carregava
   if (editor.isOpen) g.setSuspended(true);

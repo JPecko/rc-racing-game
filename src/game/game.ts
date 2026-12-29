@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { BUGGY_1_10, Car, type CarInput } from '../physics/car';
-import { collideWithBarriers } from '../physics/collision';
+import { collideWithBarriers, type BarrierContact } from '../physics/collision';
+import { audio } from '../audio/audio';
+import { impactGain, SoundModel } from '../audio/soundModel';
 import { applySlope } from '../physics/slope';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
 import { WheelSurfaceSampler } from '../track/surfaceSampler';
@@ -127,6 +129,8 @@ export class Game {
   private lastFrame = performance.now();
   private dustAcc = 0;
   onPause: () => void = () => {};
+  /** o som foi ligado/desligado pela tecla N (o menu atualiza o seletor) */
+  onSoundChange: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement, trackDef: TrackDef, settings: PlayerSettings) {
     this.settings = settings;
@@ -179,6 +183,10 @@ export class Game {
     this.minimap.setTrack(this.track);
     this.minimap.setVisible(localStorage.getItem(MINIMAP_KEY) !== 'off');
 
+    this.keys.on(['KeyN'], () => {
+      this.hud.toast(audio.toggleMute() ? 'Som ligado' : 'Som desligado');
+      this.onSoundChange();
+    });
     this.keys.on(['KeyM'], () => {
       this.minimap.setVisible(!this.minimap.isVisible);
       localStorage.setItem(MINIMAP_KEY, this.minimap.isVisible ? 'on' : 'off');
@@ -239,7 +247,10 @@ export class Game {
     this.suspended = s;
     this.keys.enabled = !s;
     this.keys.clear();
-    if (s) this.paused = true;
+    if (s) {
+      this.paused = true;
+      audio.silence();
+    }
     this.lastFrame = performance.now();
   }
 
@@ -370,6 +381,8 @@ export class Game {
     this.hud.setDelta(null);
 
     this.placeOnGrid();
+    this.sound.reset();
+    audio.cue('count');
     this.paused = false;
     this.accumulator = 0;
     this.lastFrame = performance.now();
@@ -560,6 +573,11 @@ export class Game {
   }
 
   private readonly events: LapEvent[] = [];
+  /** som: modelo do carro, contacto com a barreira e maior impacto desde o último frame */
+  private readonly sound = new SoundModel();
+  private readonly contact: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
+  private frameImpact = 0;
+  private touching = false;
   /** salto visual depois de um toque na barreira (só gráfico, a física é plana) */
   private hopY = 0;
   private hopV = 0;
@@ -605,7 +623,9 @@ export class Game {
     car.step(PHYSICS_DT, input, surface);
     // rampas: componente do peso ao longo do declive (nada numa pista plana)
     applySlope(car, this.track, this.carIndex, PHYSICS_DT);
-    const impact = collideWithBarriers(car, this.track, this.carIndex);
+    const impact = collideWithBarriers(car, this.track, this.carIndex, this.contact);
+    if (impact > this.frameImpact) this.frameImpact = impact;
+    if ((this.contact.contacts ?? 0) > 0) this.touching = true;
     // pequeno salto visual nos toques (proporcional à força do impacto)
     if (impact > 0.6) this.hopV = Math.max(this.hopV, Math.min(0.7, (impact - 0.6) * 0.25));
 
@@ -628,7 +648,9 @@ export class Game {
   /** competição: cronometragem da tentativa e gravação do fantasma desde o verde */
   private raceStep(race: RaceSession): void {
     this.raceEvents.length = 0;
+    const count = race.countdownNumber;
     race.update(PHYSICS_DT, this.carIndex, this.raceEvents);
+    if (race.countdownNumber && race.countdownNumber !== count) audio.cue('count');
     for (const e of this.raceEvents) this.onRaceEvent(race, e);
     // até à meta (no passo da meta já não): o fantasma acaba no tempo total
     if (race.phase === 'racing') this.raceRecorder.sample(race.time, this.car.x, this.car.z, this.car.yaw, this.car.steer);
@@ -639,21 +661,26 @@ export class Game {
     switch (e.type) {
       case 'go':
         this.raceRecorder.start();
+        audio.cue('go');
         break;
       case 'start':
         break;
       case 'flip':
+        audio.cue('flip');
         this.hud.toast(`Volta ${race.lapsDone}/${race.laps}: ${formatTime(race.lapTimes.at(-1)!)} · inverte o sentido!`, 2600);
         break;
       case 'turned':
         this.hud.toast(race.lapsDone === race.laps - 1 ? 'Sentido invertido · última volta!' : 'Sentido invertido — continua!');
         break;
       case 'invalid':
+        audio.cue('invalid');
         this.hud.toast('Volta não conta');
         break;
       case 'lap': {
         if (e.best) this.raceLaps.forEach((l) => (l.best = false));
         this.raceLaps.push({ lap: e.lap, time: e.time, sectors: [], valid: true, best: e.best && race.laps > 1 });
+        // a última volta tem o som da meta; a da inversão, o aviso de inverter
+        if (e.lap < race.laps && e.lap !== race.flipAt) audio.cue(e.best && e.lap > 1 ? 'best' : 'lap');
         this.hud.setLaps(this.raceLaps);
         this.hud.setLast(e.time);
         this.hud.setBest(race.bestLap);
@@ -667,6 +694,7 @@ export class Game {
         const total = e.result.time ?? race.time;
         this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.startReversed, race.flipAt > 0), spec.player.name, spec.player.color, total, [...e.result.laps]);
         this.hud.toast(`Meta! Tempo total ${formatTime(total)}`, 2600);
+        audio.cue('finish');
         break;
       }
       case 'done':
@@ -677,6 +705,7 @@ export class Game {
 
   private onLapEvent(e: LapEvent): void {
     if (e.type === 'start') {
+      audio.cue('start');
       this.recorder.start();
       this.hud.toast('Cronómetro a contar!');
       return;
@@ -688,6 +717,7 @@ export class Game {
     this.laps.push({ lap: lapNo, time: e.time, sectors: e.sectors, valid: e.valid, best: isBest });
     this.hud.setLaps(this.laps);
     this.hud.setLast(e.time);
+    audio.cue(!e.valid ? 'invalid' : isBest ? 'best' : 'lap');
     if (!e.valid) {
       this.hud.toast(`Volta ${lapNo} anulada`);
     } else if (isBest) {
@@ -788,6 +818,14 @@ export class Game {
       }
     }
     this.puddles.update(dt, pc);
+
+    // som do carro (só com o jogo a correr), atenuado com a distância da câmara
+    const st = this.sound.update(dt, car, this.surfaces.wheels, this.touching);
+    const camDist = this.rig.camera.position.distanceTo(this.shadowFocus);
+    audio.update(dt, st, camDist, !this.paused);
+    if (this.frameImpact > 0 && !this.paused) audio.impact(impactGain(this.frameImpact));
+    this.frameImpact = 0;
+    this.touching = false;
 
     // HUD
     this.hud.setSpeed(car.speed);

@@ -53,6 +53,11 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
   cada manga ("Sorteio (todas)"); a 1.ª manga também pode ser sorteada.
   Fantasmas dos adversários opcionais (todos, só o melhor tempo ou desligados). Resultados de cada manga,
   classificação geral e pódio final; a competição fica gravada no browser para continuar mais tarde
+- Som sintetizado no browser (Web Audio, sem ficheiros): motor elétrico brushless com as rotações presas às
+  rodas (silêncio parado; patinar sobe-as, bloquear a travar corta-as; o variador "canta" no arranque),
+  pneus a rolar e a deslizar com o som de cada piso (gravilha na terra solta, chiar no asfalto, corretores a
+  trepidar), toques e raspar nas barreiras, bips da contagem, das voltas, da melhor volta, da meta e da
+  inversão; mais baixo e abafado com a câmara longe (palanque). Volume no menu (Som), N liga/desliga
 - Câmaras: perseguição, palanque (como um piloto RC real) e vista de cima
 - Cenário com árvores e pedras digitalizadas (Poly Haven, CC0 — ver [ASSETS.md](ASSETS.md)),
   instanciadas e com níveis de detalhe; se os modelos não carregarem, ficam as versões procedimentais
@@ -72,6 +77,7 @@ Jogo de corridas de carros telecomandados (RC) para o browser, com física reali
 | C | Mudar de câmara |
 | G | Ligar/desligar fantasma |
 | M | Mostrar/esconder o mini mapa |
+| N | Ligar/desligar o som |
 | Esc / P | Pausa (na competição: continuar, desistir da manga ou sair para o menu) |
 | Enter | Nos menus: correr / continuar |
 
@@ -92,6 +98,7 @@ npm run keyboard-lap # piloto de teclado: travar tem de ganhar a bater nos rails
 npm run barrier-touch-test # toques leves só abanam; embates fortes fazem rodar
 npm run surface-test # pisos: aderência, travagem e velocidade em cada um (ordem e valores)
 npm run crossing-test # ponte e túnel: o carro fica no seu nível, rampas, reposição, câmara no túnel
+npm run audio-test   # som: motor preso às rodas, pneus por piso, corretores, barreiras
 ```
 
 ### Estrutura
@@ -107,6 +114,7 @@ src/
              car/ (buggy 1/10 detalhado gerado por código, pintura com verniz e flocos metálicos)
   game/      ciclo de jogo, cronometragem, fantasma, HUD, definições;
              competition.ts (mangas, pontos, classificação), run.ts (contrato tentativa ↔ menus)
+  audio/     som em Web Audio: soundModel.ts (estado do carro → níveis, testável em Node), audio.ts (síntese)
   ui/        menus da competição: configuração, vez de cada piloto, resultados, pódio, pausa
 scripts/     ferramentas de validação em Node; env-assets/ (pipeline dos modelos do cenário)
 public/assets/env/  modelos do cenário otimizados (meshopt + WebP)
@@ -118,11 +126,10 @@ Parâmetros de depuração no URL: `?autostart`, `?cam=stand|top`, `?view=…`, 
 `?reflections=off|low|high`; `?gfx=high|medium|low` e `?fx=none|all|-id,+id` (efeitos gráficos, ids em
 `render/fx/settings.ts`), `?post=on` (pós-processamento sem efeitos), `?heatHaze=debug`, `?godrays=debug|mask`; `?track=<id>` escolhe a pista; `?at=<m>` põe o carro a essa distância da meta (ex.: na ponte); `?race=N` começa logo uma competição de 1 piloto com N voltas e 1 manga (`&rev` no sentido invertido, `&flip` com inversão a meio);
 `?screen=setup|handover|heat|final|menu|pause` mostra esse ecrã da competição com dados de exemplo
-(opcional `&players=N&heats=N`), para capturas de ecrã.
+(opcional `&players=N&heats=N`), para capturas de ecrã; `?audiodebug` deixa o som em `window.rcAudio`.
 
 ## Próximos passos
 
 - Corrida com oponentes (IA)
 - Editor de pistas com zonas de pisos diferentes
 - Saltos (o relevo já existe: rampas e ponte)
-- Som do motor

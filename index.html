@@ -36,7 +36,7 @@
       <div id="hud-ghost-labels"></div>
       <div id="hud-countdown" hidden></div>
       <div id="hud-wrongway" hidden>SENTIDO ERRADO</div>
-      <div class="help">↑/W acelerar · ↓/S travar/marcha-atrás · ←→/AD virar · R repor · C câmara · G fantasma · M mapa · Esc pausa</div>
+      <div class="help">↑/W acelerar · ↓/S travar/marcha-atrás · ←→/AD virar · R repor · C câmara · G fantasma · M mapa · N som · Esc pausa</div>
     </div>
 
     <!-- editor de pistas: preenchido em TypeScript (src/editor) -->
@@ -96,6 +96,9 @@
         <footer class="menu-foot">
           <label class="field inline graphics" title="Efeitos gráficos (Baixo = sem efeitos extra). Mudar recarrega o jogo."><span>Gráficos</span>
             <select id="menu-graphics"></select>
+          </label>
+          <label class="field inline graphics" title="Volume do som (N liga e desliga durante o jogo)"><span>Som</span>
+            <select id="menu-sound"></select>
           </label>
           <button id="menu-editor" class="menu-editor" title="Desenhar uma pista nova ou alterar uma pista guardada">Editor de pistas</button>
           <p id="menu-loading" class="loading" hidden></p>
