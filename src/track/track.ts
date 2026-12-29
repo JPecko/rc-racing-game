@@ -21,8 +21,15 @@ export interface TrackDef {
    * Escapatória (kart): faixa de cada lado entre a borda da pista e a barreira,
    * com o seu piso (relva). Os corretores ficam na borda da pista, do lado de
    * dentro. Sem este campo a barreira fica encostada à borda, como no RC.
+   *
+   * `width` é a largura máxima: onde dois troços passam perto um do outro a
+   * escapatória encolhe e fica uma parede de pneus a meio (como num kartódromo
+   * a sério), e no interior das curvas apertadas a barreira não passa do centro
+   * da curva (ver `Track.barrierAt`).
    */
   runoff?: { width: number; surface: SurfaceId };
+  /** recinto (kart): edifícios, pisos pavimentados, bancada e paddock, em coordenadas do mundo */
+  venue?: TrackVenue;
   defaultSurface: SurfaceId;
   /**
    * Zonas de piso diferente, em fração da volta (0..1). Opcionalmente só numa
@@ -50,6 +57,41 @@ export interface TrackDef {
   /** competição: os pontos de uma manga nesta pista multiplicam-se por isto (Grand Slam: 2); em falta = 1 */
   pointsMultiplier?: number;
 }
+
+/**
+ * Recinto de uma pista real, em dados (o resto do cenário continua a ser
+ * gerado a partir da pista). Polígonos e linhas em metros [x, z] do mundo.
+ */
+export interface TrackVenue {
+  /** edifícios: planta (polígono), altura (m) e cor do telhado */
+  buildings?: { pts: [number, number][]; height: number; roof?: string; wall?: string }[];
+  /** áreas pavimentadas pintadas no chão (paddock, parques): polígono e cor */
+  paved?: { pts: [number, number][]; color: string }[];
+  /** faixas pavimentadas pintadas no chão (outras pistas, ligações, caminhos): linha, largura e cor; `closed` fecha a linha */
+  lanes?: { pts: [number, number][]; width: number; color: string; closed?: boolean }[];
+  /** bancada de espetadores: centro, comprimento (m) e o ponto para onde está virada */
+  grandstand?: { at: [number, number]; length: number; facing: [number, number] };
+  /** paddock: retângulo (centro, largura × fundo, rotação em Y) onde ficam as tendas das equipas */
+  paddock?: { at: [number, number]; w: number; d: number; rot: number; tents: number };
+  /** árvores reais (centro e raio da copa, m) */
+  trees?: [number, number, number][];
+  /**
+   * Cores do chão: `base` no recinto todo (ex.: restolho seco do verão) e
+   * `runoff` na faixa regada das escapatórias, à volta da pista
+   */
+  ground?: { base: string; runoff: string };
+  /** retângulo [x0, z0, x1, z1] onde `trees` são as árvores reais; fora dele o montado é gerado */
+  treesCover?: [number, number, number, number];
+  /** vedação do recinto (polígono); sem ela é um retângulo à volta da pista */
+  boundary?: [number, number][];
+  /** usos do solo à volta, pintados no chão (e vinhas com as filas de cepas, montado com sobreiros) */
+  areas?: { kind: VenueAreaKind; pts: [number, number][] }[];
+  /** filas de painéis solares: cada uma um retângulo (planta) */
+  solarRows?: [number, number][][];
+}
+
+/** usos do solo do recinto: seara (restolho), vinha, montado (relva seca com sobreiros), prado, central solar */
+export type VenueAreaKind = 'farmland' | 'vineyard' | 'grassland' | 'meadow' | 'solar';
 
 export interface ElevationKey {
   /** posição na volta (0..1, como as zonas) */
@@ -133,8 +175,14 @@ export class Track {
   /** disciplina da pista: escala do veículo, pisos, barreiras, regras */
   readonly disc: Discipline;
   readonly halfWidth: number;
-  /** distância do eixo à barreira (m): halfWidth + escapatória */
+  /** distância do eixo à barreira (m): halfWidth + escapatória (a máxima; por amostra, `barrierAt`) */
   readonly barrierHalf: number;
+  /**
+   * Distância do eixo à barreira por amostra, à esquerda e à direita (só com
+   * escapatória; sem ela a barreira está sempre a `barrierHalf`).
+   */
+  readonly barrierLeft: Float64Array | null = null;
+  readonly barrierRight: Float64Array | null = null;
   /** piso da escapatória (null = sem escapatória) */
   private readonly runoffSurface: Surface | null;
   /** amostras do eixo, espaçadas uniformemente */
@@ -256,7 +304,13 @@ export class Track {
       for (let i = k.from; i !== k.to; i = (i + 1) % n) this.kerbSide[i] = k.side;
     }
 
-    // 6) altura e declive (perfil ao longo da volta) e cruzamentos em dois níveis
+    // 6) barreiras: a escapatória encolhe onde outro troço passa perto e no interior das curvas apertadas
+    if (ro) {
+      this.barrierLeft = this.runoffBarrier(1);
+      this.barrierRight = this.runoffBarrier(-1);
+    }
+
+    // 7) altura e declive (perfil ao longo da volta) e cruzamentos em dois níveis
     this.elevKeys = (def.elevation ?? []).map((k) => ({ s: k.at * total, h: k.height })).sort((a, b) => a.s - b.s);
     this.hasElevation = this.elevKeys.some((k) => k.h !== 0);
     this.py = new Float64Array(n);
@@ -421,6 +475,70 @@ export class Track {
       if (inside && lateral >= z.latMin && lateral <= z.latMax) return z.surface;
     }
     return this.surfaceIdx[i];
+  }
+
+  /**
+   * Distância (m) do eixo à barreira na amostra `index`, do lado `side`
+   * (1 = esquerda, -1 = direita). Sem escapatória é sempre `barrierHalf`.
+   */
+  barrierAt(index: number, side: number): number {
+    const arr = side > 0 ? this.barrierLeft : this.barrierRight;
+    if (!arr) return this.barrierHalf;
+    return arr[((index % this.count) + this.count) % this.count];
+  }
+
+  /**
+   * Barreira de um lado com escapatória: `barrierHalf`, a não ser que
+   *  - outro troço passe perto (num cone de 45° para esse lado): a parede fica a
+   *    meio, com folga para a parede do outro troço (as duas encostadas, costas
+   *    com costas);
+   *  - seja o interior de uma curva apertada: não passa de 75% do raio (a
+   *    barreira de dentro de um gancho não chega ao centro da curva).
+   * Depois um mínimo móvel (±4 m) e uma média (±3 m) para a parede não
+   * ziguezaguear; nunca a menos de 0,5 m da borda do asfalto.
+   */
+  private runoffBarrier(side: 1 | -1): Float64Array {
+    const n = this.count;
+    const step = this.length / n;
+    const hw = this.halfWidth;
+    const base = this.barrierHalf;
+    const wall = this.disc.track.barrierRadius;
+    const lim = new Float64Array(n).fill(base);
+    const stride = Math.max(1, Math.round(1 / step));
+    for (let i = 0; i < n; i++) {
+      const k = this.curvature[i] * side;
+      if (k > 0) lim[i] = Math.min(lim[i], 0.75 / k);
+      const lx = this.leftX(i) * side;
+      const lz = this.leftZ(i) * side;
+      const xi = this.px[i];
+      const zi = this.pz[i];
+      for (let j = 0; j < n; j += stride) {
+        if (this.along(i, j) < 2 * base) continue;
+        const dx = this.px[j] - xi;
+        const dz = this.pz[j] - zi;
+        const l = dx * lx + dz * lz;
+        if (l <= 0 || l > 2 * base + 2 * wall) continue;
+        const f = dx * this.tx[i] + dz * this.tz[i];
+        if (Math.abs(f) > l) continue;
+        lim[i] = Math.min(lim[i], Math.hypot(dx, dz) / 2 - 2 * wall);
+      }
+    }
+    const rMin = Math.round(4 / step);
+    const mn = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let m = lim[i];
+      for (let d = -rMin; d <= rMin; d++) m = Math.min(m, lim[(i + d + n) % n]);
+      mn[i] = m;
+    }
+    const rAvg = Math.round(3 / step);
+    const out = new Float64Array(n);
+    let acc = 0;
+    for (let d = -rAvg; d <= rAvg; d++) acc += mn[(d + n) % n];
+    for (let i = 0; i < n; i++) {
+      out[i] = Math.max(hw + 0.5, acc / (2 * rAvg + 1));
+      acc += mn[(i + rAvg + 1) % n] - mn[(i - rAvg + n) % n];
+    }
+    return out;
   }
 
   /** lado do corretor na amostra (0 = sem corretor) */

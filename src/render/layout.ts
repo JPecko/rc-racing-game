@@ -1,4 +1,4 @@
-import { type Track, type TrackQuery } from '../track/track';
+import { type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -103,6 +103,28 @@ export interface EnvPlan {
   paths: { pts: [number, number][]; width: number; alpha: number }[];
   /** zonas sem relva alta */
   keepOut: { x: number; z: number; r: number }[];
+  /** altura da vedação (m) */
+  fenceHeight: number;
+  /** kart: bancada de espetadores (o +Z local aponta para a pista) e comprimento (m) */
+  grandstand: (Frame & { length: number }) | null;
+  /** kart: tendas das equipas no paddock */
+  kartPits: (Frame & { color: string })[];
+  /** edifícios do recinto (TrackDef.venue) */
+  buildings: { pts: [number, number][]; height: number; roof: string; wall: string }[];
+  /** áreas pavimentadas pintadas no chão */
+  paved: { pts: [number, number][]; color: string }[];
+  /** faixas pavimentadas pintadas no chão, já cortadas onde entram na escapatória da pista */
+  lanes: { pts: [number, number][]; width: number; color: string }[];
+  /** kart: zona pintada com mais detalhe no chão (pista, paddock e edifícios encostados) */
+  near: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
+  /** vedação do recinto em polígono (em vez do retângulo `fence`) */
+  fencePoly: [number, number][] | null;
+  /** usos do solo à volta (pintados no chão) */
+  areas: { kind: VenueAreaKind; pts: [number, number][] }[];
+  /** filas de painéis solares (centro, comprimento, largura, rotação em Y do eixo comprido) */
+  solarRows: { x: number; z: number; len: number; w: number; rot: number }[];
+  /** filas de cepas das vinhas (centro, comprimento, rotação em Y) */
+  vineRows: { x: number; z: number; len: number; rot: number }[];
 }
 
 const CANOPY_COLORS = ['#2b5fd9', '#e8e8e8', '#d8342c', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c'];
@@ -168,10 +190,27 @@ export function planEnvironment(track: Track): EnvPlan {
     pads: [],
     paths: [],
     keepOut: [],
+    fenceHeight: 1.0,
+    grandstand: null,
+    kartPits: [],
+    buildings: [],
+    paved: [],
+    lanes: [],
+    near: null,
+    fencePoly: null,
+    areas: [],
+    solarRows: [],
+    vineRows: [],
   };
 
   // --- ponte e túnel: nada de cenário por baixo ou encostado; sombra pintada no chão
   planCrossings(track, plan);
+
+  // kart: recinto à escala de um kartódromo (bancada, paddock, edifícios reais)
+  if (track.disc.id === 'kart') {
+    planKartVenue(track, plan, edgeDist, rnd);
+    return plan;
+  }
 
   // --- palanque dos pilotos, virado para o centro da pista
   const sd = track.def.driverStand;
@@ -452,5 +491,349 @@ function planRocks(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number)
     if (plan.stand && Math.hypot(x - plan.stand.x, z - plan.stand.z) < 14) continue;
     add(x, z, size, true);
     placed++;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Kart: kartódromo
+
+/** medidas do recinto de um kartódromo */
+const KART_VENUE = {
+  /** m entre as barreiras e a vedação */
+  fence: 15,
+  fenceHeight: 2,
+  /** bancada por omissão (sem `venue.grandstand`) */
+  standLength: 20,
+  /** paddock por omissão: atrás da bancada */
+  paddockBack: 18,
+  tent: 5,
+};
+
+const TENT_COLORS = ['#c8302a', '#1d4f91', '#e8e8e8', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c', '#7a2a8c'];
+
+/** ponto dentro de um polígono (par-ímpar) */
+export function inPolygon(x: number, z: number, pts: [number, number][]): boolean {
+  let c = false;
+  for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) {
+    const [xi, zi] = pts[i];
+    const [xk, zk] = pts[k];
+    if (zi > z !== zk > z && x < ((xk - xi) * (z - zi)) / (zk - zi) + xi) c = !c;
+  }
+  return c;
+}
+
+/** distância de um ponto a uma linha poligonal */
+function polylineDist(x: number, z: number, pts: [number, number][]): number {
+  let d = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, az] = pts[i];
+    const [bx, bz] = pts[i + 1];
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    d = Math.min(d, Math.hypot(x - ax - dx * t, z - az - dz * t));
+  }
+  return d;
+}
+
+/** caixas (com folga) das peças do recinto, para o teste rápido de `onVenue` */
+const venueBoxes = new WeakMap<object, [number, number, number, number]>();
+function boxOf(o: { pts: [number, number][] }, grow: number): [number, number, number, number] {
+  let b = venueBoxes.get(o);
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, z] of o.pts) b = [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)];
+    b = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+    venueBoxes.set(o, b);
+  }
+  return b;
+}
+const inBox = (b: [number, number, number, number], x: number, z: number, m: number) => x > b[0] - m && x < b[2] + m && z > b[1] - m && z < b[3] + m;
+
+/** em cima de um edifício, de uma área pavimentada ou de uma faixa do recinto */
+export function onVenue(plan: EnvPlan, x: number, z: number, margin = 0): boolean {
+  return (
+    plan.buildings.some((b) => inBox(boxOf(b, 0), x, z, 0) && inPolygon(x, z, b.pts)) ||
+    plan.paved.some((p) => inBox(boxOf(p, 0), x, z, 0) && inPolygon(x, z, p.pts)) ||
+    plan.lanes.some((l) => inBox(boxOf(l, l.width / 2), x, z, margin) && polylineDist(x, z, l.pts) < l.width / 2 + margin)
+  );
+}
+
+/**
+ * Kartódromo: a vedação a 15 m das barreiras (a abraçar também o paddock e os
+ * edifícios encostados à pista), a bancada de espetadores no lugar do palanque
+ * dos pilotos RC (a câmara "palanque" fica no topo dela), as tendas das equipas
+ * no paddock, os edifícios, os pisos e as árvores reais do `venue` quando a
+ * pista os tem. Sem `venue` (pista de teste) a bancada fica no `driverStand` e
+ * o paddock atrás dela.
+ */
+function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number) => number, rnd: () => number): void {
+  const V = KART_VENUE;
+  const venue = track.def.venue;
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  plan.fenceHeight = V.fenceHeight;
+
+  // --- recinto real: edifícios, pisos e faixas (cortadas onde entram na escapatória)
+  for (const b of venue?.buildings ?? []) {
+    plan.buildings.push({ pts: b.pts, height: b.height, roof: b.roof ?? '#d8d8d4', wall: b.wall ?? '#e4e1da' });
+  }
+  for (const p of venue?.paved ?? []) plan.paved.push({ pts: p.pts, color: p.color });
+  const outside = (x: number, z: number) => {
+    track.query(x, z, -1, q);
+    return Math.abs(q.lateral) > track.barrierAt(q.index, q.lateral > 0 ? 1 : -1) + 0.4;
+  };
+  for (const l of venue?.lanes ?? []) {
+    const pts = l.closed ? [...l.pts, l.pts[0]] : l.pts;
+    let run: [number, number][] = [];
+    const flush = () => {
+      if (run.length > 1) plan.lanes.push({ pts: run, width: l.width, color: l.color });
+      run = [];
+    };
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const m = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+      for (let k = 0; k <= m; k++) {
+        if (k === 0 && i > 0) continue;
+        const x = ax + ((bx - ax) * k) / m;
+        const z = az + ((bz - az) * k) / m;
+        if (outside(x, z)) run.push([x, z]);
+        else flush();
+      }
+    }
+    flush();
+  }
+
+  // --- bancada: a do recinto, ou no driverStand virada para o centro
+  const { cx, cz } = plan;
+  const sd = track.def.driverStand;
+  const g = venue?.grandstand ?? { at: sd ?? [cx, plan.minZ - 12], length: V.standLength, facing: [cx, cz] as [number, number] };
+  const [gx, gz] = g.at;
+  const stand: Frame = { x: gx, z: gz, rot: Math.atan2(g.facing[0] - gx, g.facing[1] - gz) };
+  plan.grandstand = { ...stand, length: g.length };
+  plan.keepOut.push({ x: gx, z: gz, r: g.length / 2 + 1.5 });
+  {
+    const [bx, bz] = shadowOffset(3);
+    plan.blobs.push({ x: gx + bx, z: gz + bz, rx: g.length / 2 + 0.5, rz: 3.2, rot: stand.rot, alpha: 0.5 });
+    plan.pads.push({ x: gx, z: gz, w: g.length + 3, d: 7, rot: stand.rot, color: '#8f8a7c', alpha: 0.5 });
+  }
+
+  // --- paddock: tendas das equipas numa fila, viradas para a pista
+  const pd = venue?.paddock ?? (() => {
+    const [x, z] = toWorld(stand, 0, -V.paddockBack);
+    return { at: [x, z] as [number, number], w: 48, d: 10, rot: stand.rot, tents: 7 };
+  })();
+  const pf: Frame = { x: pd.at[0], z: pd.at[1], rot: pd.rot };
+  if (!venue?.paved?.length) plan.pads.push({ x: pf.x, z: pf.z, w: pd.w + 6, d: pd.d + 6, rot: pf.rot, color: '#7d7a74', alpha: 0.6 });
+  const gap = pd.w / Math.max(1, pd.tents);
+  for (let k = 0; k < pd.tents; k++) {
+    const lx = -pd.w / 2 + gap * (k + 0.5);
+    const [x, z] = toWorld(pf, lx, 0);
+    if (edgeDist(x, z) < 4) continue;
+    const color = TENT_COLORS[Math.floor(rnd() * TENT_COLORS.length)];
+    plan.kartPits.push({ x, z, rot: pf.rot + (rnd() - 0.5) * 0.04, color });
+    plan.keepOut.push({ x, z, r: V.tent * 0.75 });
+    const [bx, bz] = shadowOffset(2.6);
+    plan.blobs.push({ x: x + bx, z: z + bz, rx: V.tent * 0.55, rz: V.tent * 0.55, rot: pf.rot, alpha: 0.45 });
+  }
+
+  // --- vedação: as barreiras + o paddock, a bancada e os edifícios encostados à pista
+  let fx0 = plan.minX, fx1 = plan.maxX, fz0 = plan.minZ, fz1 = plan.maxZ;
+  const grow = (x: number, z: number) => {
+    fx0 = Math.min(fx0, x); fx1 = Math.max(fx1, x);
+    fz0 = Math.min(fz0, z); fz1 = Math.max(fz1, z);
+  };
+  const nearTrack = (pts: [number, number][]) =>
+    pts.some(([x, z]) => x > plan.minX - 30 && x < plan.maxX + 30 && z > plan.minZ - 30 && z < plan.maxZ + 30);
+  for (const k of [...plan.kartPits, stand]) grow(k.x, k.z);
+  for (const b of plan.buildings) if (nearTrack(b.pts)) b.pts.forEach(([x, z]) => grow(x, z));
+  for (const p of plan.paved) if (nearTrack(p.pts)) p.pts.forEach(([x, z]) => grow(x, z));
+  plan.fence = { minX: fx0 - V.fence, maxX: fx1 + V.fence, minZ: fz0 - V.fence, maxZ: fz1 + V.fence, gaps: [] };
+  plan.near = { minX: plan.fence.minX, maxX: plan.fence.maxX, minZ: plan.fence.minZ, maxZ: plan.fence.maxZ };
+  // recinto real: a vedação segue o limite do recinto
+  if (venue?.boundary?.length) {
+    const b = venue.boundary;
+    plan.fencePoly = b;
+    plan.fence = {
+      minX: Math.min(...b.map((p) => p[0])),
+      maxX: Math.max(...b.map((p) => p[0])),
+      minZ: Math.min(...b.map((p) => p[1])),
+      maxZ: Math.max(...b.map((p) => p[1])),
+      gaps: [],
+    };
+  }
+  planSurroundings(track, plan);
+  // o centro do recinto passa a ser o da vedação: as colinas e a mata do horizonte ficam para lá dela
+  plan.cx = (plan.fence.minX + plan.fence.maxX) / 2;
+  plan.cz = (plan.fence.minZ + plan.fence.maxZ) / 2;
+  plan.radius = Math.hypot(plan.fence.maxX - plan.fence.minX, plan.fence.maxZ - plan.fence.minZ) / 2;
+
+  // --- painel de cronometragem junto à meta, do lado oposto à bancada
+  {
+    const lx = track.leftX(0);
+    const lz = track.leftZ(0);
+    const toStand = (gx - track.px[0]) * lx + (gz - track.pz[0]) * lz;
+    const side = toStand > 0 ? -1 : 1;
+    const b = track.barrierAt(0, side);
+    for (const off of [b + 2.6, b + 3.6, b + 5]) {
+      const x = track.px[0] + lx * off * side;
+      const z = track.pz[0] + lz * off * side;
+      if (edgeDist(x, z) > 2 && !onVenue(plan, x, z, 1)) {
+        plan.tower = { x, z, rot: Math.atan2(-lx * side, -lz * side) };
+        plan.keepOut.push({ x, z, r: 1.5 });
+        const [bx, bz] = shadowOffset(1.8);
+        plan.blobs.push({ x: x + bx, z: z + bz, rx: 1.0, rz: 1.0, rot: 0, alpha: 0.5 });
+        break;
+      }
+    }
+  }
+
+  // --- bandeiras junto à meta, por fora das barreiras
+  for (const [ds, side] of [
+    [-14, 1],
+    [-6, 1],
+    [8, -1],
+    [-16, -1],
+  ] as const) {
+    const i = (Math.round(ds / (track.length / track.count)) + track.count) % track.count;
+    const off = track.barrierAt(i, side) + 2.2;
+    const x = track.px[i] + track.leftX(i) * off * side;
+    const z = track.pz[i] + track.leftZ(i) * off * side;
+    if (edgeDist(x, z) < 0.7 || onVenue(plan, x, z)) continue;
+    plan.flags.push({ x, z, rot: track.headingAt(i) + (side > 0 ? 0 : Math.PI) });
+  }
+
+  // --- pilhas de pneus de reserva por fora das barreiras
+  for (let i = 0; i < track.count; i += 97) {
+    const side = rnd() > 0.5 ? 1 : -1;
+    const off = track.barrierAt(i, side) + 1.2 + rnd() * 1.5;
+    const x = track.px[i] + track.leftX(i) * off * side;
+    const z = track.pz[i] + track.leftZ(i) * off * side;
+    if (edgeDist(x, z) < 0.8 || onVenue(plan, x, z) || plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + 0.4)) continue;
+    plan.tires.push({ x, z, h: 2 + Math.floor(rnd() * 3), rot: rnd() * Math.PI });
+  }
+
+  // --- árvores: as reais do recinto, ou uma orla junto à vedação; e uma mata ao longe
+  const f = plan.fence;
+  const trees = plan.trees;
+  if (venue?.trees?.length) {
+    // montado: sobreiros espalhados na relva seca, fora do retângulo das árvores reais
+    const cover = venue.treesCover;
+    const covered = (x: number, z: number) => cover != null && x > cover[0] && x < cover[2] && z > cover[1] && z < cover[3];
+    for (const a of plan.areas) {
+      if (a.kind !== 'grassland' && a.kind !== 'meadow') continue;
+      const xs = a.pts.map((p) => p[0]);
+      const zs = a.pts.map((p) => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      const count = Math.min(900, Math.round(((x1 - x0) * (z1 - z0)) / (a.kind === 'meadow' ? 2500 : 650)));
+      for (let k = 0; k < count; k++) {
+        const x = x0 + rnd() * (x1 - x0);
+        const z = z0 + rnd() * (z1 - z0);
+        if (!inPolygon(x, z, a.pts) || covered(x, z) || onVenue(plan, x, z, 2) || edgeDist(x, z) < 4) continue;
+        if (plan.areas.some((o) => (o.kind === 'vineyard' || o.kind === 'solar') && inPolygon(x, z, o.pts))) continue;
+        const t = treeSpot(x, z, 1, false, rnd);
+        t.s = 1.1 + rnd() * 0.9;
+        trees.push(t);
+      }
+    }
+    for (const [x, z, r] of venue.trees) {
+      // longe das barreiras (e de outro troço), fora dos edifícios e dos pisos
+      if (edgeDist(x, z) < Math.max(1.5, r * 0.6) || onVenue(plan, x, z, 0.5)) continue;
+      if (plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + r * 0.5)) continue;
+      const t = treeSpot(x, z, 1, rnd() < 0.15, rnd);
+      // escala pelo raio da copa medido
+      t.s = Math.max(0.6, Math.min(2.2, r / (TREE_MODELS[t.model].r * TREE_MODELS[t.model].scale)));
+      trees.push(t);
+    }
+  } else {
+    for (let tries = 0; tries < 1500 && trees.length < 120; tries++) {
+      const a = rnd() * Math.PI * 2;
+      const d = 6 + rnd() * rnd() * 40;
+      const hx = (f.maxX - f.minX) / 2 + d;
+      const hz = (f.maxZ - f.minZ) / 2 + d;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      const k = 1 / Math.max(Math.abs(c) / hx, Math.abs(sn) / hz);
+      const x = (f.minX + f.maxX) / 2 + c * k + (rnd() - 0.5) * 4;
+      const z = (f.minZ + f.maxZ) / 2 + sn * k + (rnd() - 0.5) * 4;
+      if (x > f.minX - 3 && x < f.maxX + 3 && z > f.minZ - 3 && z < f.maxZ + 3) continue;
+      trees.push(treeSpot(x, z, 1 + rnd() * 0.9, rnd() < 0.5, rnd));
+    }
+  }
+  for (const t of trees) {
+    const m = TREE_MODELS[t.model];
+    const sc = t.s * m.scale;
+    const [bx, bz] = shadowOffset(m.crown[1] * sc);
+    const along = Math.atan2(bz, bx);
+    const r = m.r * sc;
+    const len = m.conifer ? r * 0.75 + Math.hypot(...shadowOffset(m.h * sc)) * 0.35 : r * 1.25;
+    plan.blobs.push({ x: t.x + bx, z: t.z + bz, rx: len, rz: r * (m.conifer ? 0.75 : 0.95), rot: -along, alpha: m.conifer ? 0.5 : 0.42 });
+    plan.blobs.push({ x: t.x, z: t.z, rx: 0.5 * sc, rz: 0.5 * sc, rot: 0, alpha: 0.35 });
+  }
+  // mata do horizonte (os recintos com usos do solo já têm o montado à volta)
+  for (let k = 0; k < (plan.areas.length ? 0 : 220); k++) {
+    const a = (k / 220) * Math.PI * 2 + rnd() * 0.03;
+    const r = plan.radius + 30 + rnd() * 60;
+    const x = plan.cx + Math.cos(a) * r;
+    const z = plan.cz + Math.sin(a) * r;
+    if (onVenue(plan, x, z, 2)) continue;
+    trees.push(treeSpot(x, z, 1.5 + rnd() * 1.3, rnd() < 0.5, rnd));
+  }
+}
+
+/**
+ * Arredores de um recinto real: usos do solo (pintados no chão pelo ground.ts),
+ * as filas de cepas das vinhas (a cada 2,8 m, ao longo do lado mais comprido de
+ * cada vinha) e as filas de painéis da central solar.
+ */
+function planSurroundings(track: Track, plan: EnvPlan): void {
+  const venue = track.def.venue;
+  for (const a of venue?.areas ?? []) plan.areas.push({ kind: a.kind, pts: a.pts });
+  for (const r of venue?.solarRows ?? []) {
+    // eixo comprido do retângulo
+    let best = 0, bl = 0;
+    for (let i = 0; i < r.length; i++) {
+      const [ax, az] = r[i];
+      const [bx, bz] = r[(i + 1) % r.length];
+      const l = Math.hypot(bx - ax, bz - az);
+      if (l > bl) [bl, best] = [l, i];
+    }
+    const [ax, az] = r[best];
+    const [bx, bz] = r[(best + 1) % r.length];
+    const cx = r.reduce((s, p) => s + p[0], 0) / r.length;
+    const cz = r.reduce((s, p) => s + p[1], 0) / r.length;
+    let w = 0;
+    for (const [x, z] of r) w = Math.max(w, Math.abs(((x - ax) * (bz - az) - (z - az) * (bx - ax)) / bl));
+    plan.solarRows.push({ x: cx, z: cz, len: bl, w: Math.min(6, w * 0.7), rot: Math.atan2(-(bz - az), bx - ax) });
+  }
+  for (const a of plan.areas) {
+    if (a.kind !== 'vineyard') continue;
+    const P = a.pts;
+    let best = 0, bl = 0;
+    for (let i = 0; i < P.length; i++) {
+      const l = Math.hypot(P[(i + 1) % P.length][0] - P[i][0], P[(i + 1) % P.length][1] - P[i][1]);
+      if (l > bl) [bl, best] = [l, i];
+    }
+    const dx = (P[(best + 1) % P.length][0] - P[best][0]) / bl;
+    const dz = (P[(best + 1) % P.length][1] - P[best][1]) / bl;
+    // coordenadas ao longo (u) e de través (v) das filas
+    const us = P.map(([x, z]) => x * dx + z * dz);
+    const vs = P.map(([x, z]) => -x * dz + z * dx);
+    const v0 = Math.min(...vs), v1 = Math.max(...vs);
+    for (let v = v0 + 1.4; v < v1; v += 2.8) {
+      // interseções da linha v = const com o polígono, aos pares
+      const cuts: number[] = [];
+      for (let i = 0; i < P.length; i++) {
+        const j = (i + 1) % P.length;
+        if (vs[i] > v === vs[j] > v) continue;
+        cuts.push(us[i] + ((v - vs[i]) / (vs[j] - vs[i])) * (us[j] - us[i]));
+      }
+      cuts.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < cuts.length; k += 2) {
+        const len = cuts[k + 1] - cuts[k] - 3;
+        if (len < 4) continue;
+        const u = (cuts[k] + cuts[k + 1]) / 2;
+        plan.vineRows.push({ x: u * dx - v * dz, z: u * dz + v * dx, len, rot: Math.atan2(-dz, dx) });
+      }
+    }
   }
 }

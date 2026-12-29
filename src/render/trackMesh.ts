@@ -45,10 +45,12 @@ export function racingLine(track: Track): Float32Array {
     const dtz = track.tz[b] - track.tz[a];
     curv[i] = (dtx * track.leftX(i) + dtz * track.leftZ(i)) / (2 * ds);
   }
-  const smooth = boxBlur(boxBlur(curv, Math.round(1.5 / ds)), Math.round(1.5 / ds));
-  const lead = Math.round(3 / ds);
-  const A = track.halfWidth - 0.4;
-  const t = (i: number) => Math.tanh(smooth[(i + n) % n] * 4);
+  // à escala do veículo (RC 1; kart: a janela da curvatura, 4)
+  const vs = track.disc.track.curvatureWindow;
+  const smooth = boxBlur(boxBlur(curv, Math.round((1.5 * vs) / ds)), Math.round((1.5 * vs) / ds));
+  const lead = Math.round((3 * vs) / ds);
+  const A = track.halfWidth - 0.4 * (vs > 1 ? 2.5 : 1);
+  const t = (i: number) => Math.tanh(smooth[(i + n) % n] * 4 * vs);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const here = t(i);
@@ -56,7 +58,7 @@ export function racingLine(track: Track): Float32Array {
     const v = A * here - 0.7 * A * free * (t(i + lead) + t(i - lead)) * 0.5;
     out[i] = Math.max(-A, Math.min(A, v));
   }
-  return boxBlur(out, Math.round(1 / ds));
+  return boxBlur(out, Math.round((1 * vs) / ds));
 }
 
 function boxBlur(src: Float32Array, r: number): Float32Array {
@@ -194,6 +196,8 @@ function surfaceMaps(
   // pequenas variações lentas da trajetória (carros diferentes, voltas diferentes)
   const wob = fbm(256, 8, 2, 8, 0.5);
   const g2 = (x: number, s: number) => Math.exp(-(x * x) / (s * s));
+  // largura da faixa emborrachada do asfalto: à escala das vias do veículo (kart ~2,5× o RC)
+  const ws = track.disc.track.curvatureWindow > 1 ? 2.5 : 1;
   const latOf = (y: number) => edge * (1 - (2 * (y + 0.5)) / H);
 
   // 1) classe de cada texel, com a fronteira deformada por ruído (bordas naturais)
@@ -315,16 +319,16 @@ function surfaceMaps(
           case Look.Asphalt: {
             let v = 1.0 + gn * 0.08 + mt * 0.2;
             // trajetória emborrachada
-            const rub = 0.3 * g2(o, 0.4) + 0.1 * g2(o, 0.95);
+            const rub = 0.3 * g2(o, 0.4 * ws) + 0.1 * g2(o, 0.95 * ws);
             v -= rub;
             // borracha e pó ("marbles") fora da trajetória, junto às barreiras
-            v += 0.14 * smoothstep(hw - 0.75, hw - 0.2, aL) * (0.5 + rnd());
+            v += 0.14 * smoothstep(hw - 0.75 * ws, hw - 0.2, aL) * (0.5 + rnd());
             set(asphalt, v);
             rough = 0.84 - rub * 0.7;
             // trajetória ligeiramente cavada pelo uso
-            if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45));
+            if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45 * ws));
             // linha branca pintada
-            const ln = smoothstep(0.034, 0.018, Math.abs(aL - (hw - 0.2))) * (0.85 + gn * 0.3);
+            const ln = smoothstep(0.034 * ws, 0.018 * ws, Math.abs(aL - (hw - 0.2 * ws))) * (0.85 + gn * 0.3);
             if (ln > 0) {
               mix(paint, 0.92 + gn * 0.15, ln);
               rough += (0.7 - rough) * ln;
@@ -466,14 +470,16 @@ function buildSurface(track: Track): THREE.Mesh {
 function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   const pts: THREE.Vector3[] = [];
   const BARRIER_R = track.disc.track.barrierRadius;
-  const off = track.barrierHalf + BARRIER_R;
   for (let i = 0; i < track.count; i += 3) {
+    // com escapatória a barreira muda de distância ao longo da volta (Track.barrierAt)
+    const off = track.barrierAt(i, sign) + BARRIER_R;
     pts.push(
       new THREE.Vector3(track.px[i] + track.leftX(i) * off * sign, track.py[i] + BARRIER_R, track.pz[i] + track.leftZ(i) * off * sign),
     );
   }
   const curve = new THREE.CatmullRomCurve3(pts, true);
   const geo = new THREE.TubeGeometry(curve, pts.length * 2, BARRIER_R, 8, true);
+  if (track.disc.id === 'kart') return tyreWall(track, geo, sign);
   const c = makeCanvas(64, 16);
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#e4e4e0';
@@ -519,6 +525,10 @@ function buildStartLine(track: Track): THREE.Group {
   line.receiveShadow = true;
   g.add(line);
 
+  if (track.disc.id === 'kart') {
+    g.add(kartGantry(track));
+    return g;
+  }
   // pórtico da meta: postes em treliça simplificada e faixa
   const lx = track.leftX(0);
   const lz = track.leftZ(0);
@@ -544,5 +554,125 @@ function buildStartLine(track: Track): THREE.Group {
   banner.rotation.y = track.headingAt(0) + Math.PI / 2;
   banner.castShadow = true;
   g.add(banner);
+  return g;
+}
+
+/**
+ * Parede de pneus de um kartódromo: pneus empilhados e cintados, quase todos
+ * pretos, com troços pintados de branco e vermelho de ~5 em ~5 m (e do lado de
+ * fora da pista, pó agarrado em baixo).
+ */
+function tyreWall(track: Track, geo: THREE.TubeGeometry, sign: 1 | -1): THREE.Mesh {
+  const c = makeCanvas(256, 32);
+  const ctx = c.getContext('2d')!;
+  // 8 pneus por repetição da textura, cada um com o piso e o friso da jante
+  for (let k = 0; k < 8; k++) {
+    const x = k * 32;
+    const painted = k === 6 ? '#e8e8e4' : k === 7 ? '#c8302a' : null;
+    ctx.fillStyle = painted ?? '#1b1b1c';
+    ctx.fillRect(x, 0, 32, 32);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x, 0, 2, 32);
+    ctx.fillRect(x + 30, 0, 2, 32);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(x + 6, 0, 3, 32);
+  }
+  // cinta de borracha a meio da altura
+  ctx.fillStyle = 'rgba(10,10,10,0.6)';
+  ctx.fillRect(0, 13, 256, 6);
+  const gr = ctx.createLinearGradient(0, 0, 0, 32);
+  gr.addColorStop(0, 'rgba(120,95,65,0.3)');
+  gr.addColorStop(0.3, 'rgba(120,95,65,0)');
+  gr.addColorStop(0.7, 'rgba(120,95,65,0)');
+  gr.addColorStop(1, 'rgba(120,95,65,0.3)');
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, 256, 32);
+  const tex = canvasTexture(c, true);
+  // pneus de ~0,62 m de diâmetro: 8 por repetição
+  tex.repeat.set(Math.round(track.length / (8 * 0.62)), 1);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = sign > 0 ? 'tyre-wall-left' : 'tyre-wall-right';
+  return mesh;
+}
+
+/**
+ * Pórtico da partida de um kartódromo: dois postes em treliça por fora das
+ * paredes de pneus, uma viga a ~5 m por cima da pista com a faixa e a caixa
+ * das luzes de partida (cinco pares de luzes vermelhas, viradas para a grelha).
+ */
+function kartGantry(track: Track): THREE.Group {
+  const g = new THREE.Group();
+  const lx = track.leftX(0);
+  const lz = track.leftZ(0);
+  const y0 = track.py[0];
+  const heading = track.headingAt(0);
+  const H = 5.2;
+  const steel = new THREE.MeshStandardMaterial({ color: '#2a2d31', roughness: 0.5, metalness: 0.6 });
+  const offL = track.barrierAt(0, 1) + 2 * track.disc.track.barrierRadius + 0.5;
+  const offR = track.barrierAt(0, -1) + 2 * track.disc.track.barrierRadius + 0.5;
+  const at = (lat: number, y: number) => new THREE.Vector3(track.px[0] + lx * lat, y0 + y, track.pz[0] + lz * lat);
+  for (const lat of [offL, -offR]) {
+    // poste em treliça: 4 tubos e travessas
+    for (const [a, b] of [
+      [-0.25, -0.25],
+      [0.25, -0.25],
+      [-0.25, 0.25],
+      [0.25, 0.25],
+    ]) {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, H, 6), steel);
+      const p = at(lat + a, H / 2);
+      tube.position.set(p.x + track.tx[0] * b, p.y, p.z + track.tz[0] * b);
+      tube.castShadow = true;
+      g.add(tube);
+    }
+    for (let y = 0.5; y < H; y += 0.9) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 0.5), steel);
+      bar.position.copy(at(lat, y));
+      bar.rotation.y = heading;
+      g.add(bar);
+    }
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(1, 0.3, 1), new THREE.MeshStandardMaterial({ color: '#9a978f', roughness: 0.9 }));
+    foot.position.copy(at(lat, 0.15));
+    foot.rotation.y = heading;
+    foot.castShadow = foot.receiveShadow = true;
+    g.add(foot);
+  }
+  const span = offL + offR;
+  const mid = (offL - offR) / 2;
+  // viga em treliça: duas cordas e a faixa à frente
+  for (const y of [H - 0.05, H - 0.75]) {
+    const chord = new THREE.Mesh(new THREE.BoxGeometry(span + 0.5, 0.08, 0.08), steel);
+    chord.position.copy(at(mid, y));
+    chord.rotation.y = heading + Math.PI / 2;
+    chord.castShadow = true;
+    g.add(chord);
+  }
+  const banner = new THREE.Mesh(
+    new THREE.BoxGeometry(span - 1, 0.8, 0.05),
+    new THREE.MeshStandardMaterial({ map: bannerTexture('PARTIDA · ' + track.def.name.toUpperCase(), '#c8302a'), roughness: 0.7 }),
+  );
+  banner.position.copy(at(mid, H - 0.4));
+  banner.rotation.y = heading + Math.PI / 2;
+  banner.castShadow = true;
+  g.add(banner);
+  // luzes de partida: caixa preta a meio, virada para trás (para a grelha)
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.3), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.5 }));
+  const bp = at(0, H - 1.15);
+  box.position.set(bp.x - track.tx[0] * 0.1, bp.y, bp.z - track.tz[0] * 0.1);
+  box.rotation.y = heading + Math.PI / 2;
+  box.castShadow = true;
+  g.add(box);
+  const lamp = new THREE.MeshStandardMaterial({ color: '#3a0505', emissive: '#ff1a10', emissiveIntensity: 0.25, roughness: 0.3 });
+  for (let k = 0; k < 5; k++) {
+    for (const dy of [0.12, -0.12]) {
+      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 12), lamp);
+      const p = at(-0.84 + k * 0.42, H - 1.15 + dy);
+      l.position.set(p.x - track.tx[0] * 0.27, p.y, p.z - track.tz[0] * 0.27);
+      l.rotation.set(0, heading, Math.PI / 2, 'YXZ');
+      g.add(l);
+    }
+  }
   return g;
 }

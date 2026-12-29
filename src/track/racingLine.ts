@@ -15,6 +15,8 @@ export interface RacingLine {
   /** comprimento de cada troço i → i+1 (m) */
   ds: Float64Array;
   length: number;
+  /** amostras de cada lado na média da curvatura do perfil de velocidade */
+  smooth: number;
 }
 
 /**
@@ -26,7 +28,10 @@ export function computeRacingLine(track: Track, margin = 0.35, iterations = 600)
   const n = track.count;
   const lim = track.halfWidth - margin;
   const off = new Float64Array(n);
-  const span = Math.max(2, Math.round(1.2 / (track.length / n)));
+  // vizinhos a ±1,2 m no RC; à escala da disciplina (kart: ±4,8 m), senão a trajetória
+  // de uma pista larga fica aos solavancos onde encosta às bordas
+  const sc = track.disc.track.curvatureWindow;
+  const span = Math.max(2, Math.round((1.2 * sc) / (track.length / n)));
   for (let it = 0; it < iterations; it++) {
     for (let i = 0; i < n; i++) {
       const a = (i - span + n) % n;
@@ -59,9 +64,10 @@ export function lineFromOffset(track: Track, offset: Float64Array): RacingLine {
     ds[i] = Math.hypot(x[j] - x[i], z[j] - z[i]);
     length += ds[i];
   }
-  // curvatura pelo círculo que passa por 3 pontos a ±w amostras
+  // curvatura pelo círculo que passa por 3 pontos a ±w amostras (RC: ±0,8 m; kart: ±3,2 m)
+  const sc = track.disc.track.curvatureWindow;
   const curvature = new Float64Array(n);
-  const w = Math.max(1, Math.round(0.8 / (track.length / n)));
+  const w = Math.max(1, Math.round((0.8 * sc) / (track.length / n)));
   for (let i = 0; i < n; i++) {
     const a = (i - w + n) % n;
     const b = (i + w) % n;
@@ -72,7 +78,9 @@ export function lineFromOffset(track: Track, offset: Float64Array): RacingLine {
     // esquerda = (tz, -tx): virar à esquerda dá cross < 0
     curvature[i] = (-2 * cross) / (la * lb * lc || 1);
   }
-  return { offset, x, z, curvature, ds, length };
+  // média da curvatura no perfil: ±0,4 m no RC (2 amostras), ±1,6 m no kart
+  const smooth = Math.max(2, Math.round((0.4 * sc) / (track.length / n)));
+  return { offset, x, z, curvature, ds, length, smooth };
 }
 
 export interface SpeedLimits {
@@ -95,9 +103,10 @@ export function speedProfile(line: RacingLine, lim: SpeedLimits): Float64Array {
   const v = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     // curvatura média num pequeno troço (evita picos de ruído)
+    const m = line.smooth ?? 2;
     let k = 0;
-    for (let d = -2; d <= 2; d++) k += Math.abs(line.curvature[(i + d + n) % n]);
-    k /= 5;
+    for (let d = -m; d <= m; d++) k += Math.abs(line.curvature[(i + d + n) % n]);
+    k /= 2 * m + 1;
     v[i] = Math.min(lim.topSpeed, Math.sqrt(lim.latAccel / Math.max(k, 1e-4)));
   }
   const avail = (vi: number, i: number, aMax: number) => {

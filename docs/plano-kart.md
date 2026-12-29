@@ -242,6 +242,34 @@ A validação de pistas usava espaçamentos do RC fixos no código (a janela da 
 
 Preciso do teu briefing (como fizeste com as pistas 1–3): comprimento, carácter e piso das escapatórias. Inclui a validação com as regras do kart, o `check-track` com `--discipline`, o keyboard-lap com "travar ganha > 1 s", o paddock, as boxes, a vedação e as bancadas, e a cozedura do chão adaptada.
 
+Briefing (tu): "pode ser muito fiel ao Kartódromo Internacional de Palmela".
+
+**Feito:** a pista `kart-palmela` ("Kartódromo de Palmela", `src/track/defs/kartPalmela.ts`, no grupo "Kart 125 (protótipo)" do contrarrelógio), reproduzida do OpenStreetMap. A volta completa são as vias `highway=raceway` 360618173 → 360618174 → 360618176 → 128947452 → 360618175, que fecham sem folgas e medem 1260,9 m (o KIP anuncia 1270 m e 10 m de largura constante). As outras vias são as ligações da configuração curta (128947431, 128947466), a via do paddock e as pistas pequenas. O sentido (o dos ponteiros do relógio) e a meta (na reta de poente, ao lado do edifício principal) vêm da imagem de satélite: a linha branca e as marcas da grelha atrás dela. O eixo é um polígono `cantos()` de 45 vértices, ajustado ao OSM por otimização. Desvio do eixo ao OSM: média 0,20 m e máximo 1,6 m; do OSM ao eixo: média 0,23 m e máximo 1,6 m. A volta dá 1259,1 m, menos 0,9 % do que o oficial: o OSM corta as curvas com cordas de ~12 m. Tem 25 curvas, os ganchos com ~9,5 m de raio no eixo, e a reta mais comprida tem ~115 m.
+
+- **Escapatória por amostra** (`Track.barrierAt`). A relva vai até 6 m, mas encolhe onde outro troço passa perto: fica uma parede de pneus a meio, costas com costas, como em Palmela, onde os troços mais juntos estão a 24 m entre eixos. No interior das curvas a barreira não passa de 75 % do raio. A colisão lê a barreira da amostra (`collision.ts`); no RC é sempre `barrierHalf`, bit a bit igual. Com isto a regra `sectionGap` do kart passou a medir entre bordas de asfalto: 6 m, em vez de 4 m somados às escapatórias inteiras. Com a regra antiga, Palmela (e qualquer kartódromo real) falhava.
+- **Trajetória e perfil à escala da disciplina** (`racingLine.ts`: vizinhos, curvatura e média ×`curvatureWindow`). Com as janelas do RC, a trajetória de uma pista de 10 m tinha solavancos que davam "curvas" de 2 m de raio e travagens falsas. No kart de teste a volta ao teclado desceu de 56,8 s para 47,3 s.
+- **Validação:** `check-track --discipline=kart|rc`. A área e o palanque passaram a ser medidos até às barreiras. Palmela passa sem avisos e trava 30 % do tempo; a volta estimada pelo perfil é de 75 s.
+- **Volta ao teclado** (no `kart-test`, que agora corre nas duas pistas de kart): mediana de 1:24,1 sem toques. Ir sempre a fundo dá uma volta em 3 min (atola na relva e bate 25 vezes), por isso travar ganha muito. O tempo é o de um piloto de teclado com a trajetória aproximada; um piloto a sério deve fazer bem menos.
+- **Recinto, em dados** (`TrackDef.venue`, gerado do OSM e do satélite):
+  - os 18 edifícios do OSM, extrudidos (boxes de 4–5 m, edifício principal de 7 m, o monte da Herdade de Algeruz com telha);
+  - o paddock de betão e o parque, pintados no chão;
+  - as ligações fechadas, a via das boxes, a pista de iniciação, as pistas de poente e as estradas (Rua Principal de Algeruz e caminhos), pintadas e cortadas onde entrariam na escapatória;
+  - a vedação pelo limite do recinto (`leisure=sports_centre`, com 2 m de altura);
+  - as searas, as vinhas (com filas de cepas instanciadas), o montado e o prado com sobreiros gerados, e as 29 filas da central solar a nascente;
+  - 1224 árvores com o sítio e o tamanho da copa tirados da imagem de satélite;
+  - o chão seco do verão, com a faixa regada das escapatórias.
+- **Kart, à parte do RC:** bancada de 24 m em frente ao edifício principal (com a câmara "palanque" no topo) e 8 tendas de equipa no paddock, cada uma com um kart no cavalete. O pórtico da partida tem 5,2 m, faixa e cinco pares de luzes. Há parede de pneus pretos com troços pintados, riscas dos corretores de 0,5 m e a borracha da trajetória à largura do kart. As faixas e as bandeiras são de kart. Sem `venue` (o kart de teste), a bancada fica no `driverStand` e o paddock atrás dela.
+- **Chão:** perto da pista uma cozedura de 4096² com ~0,1 m/px; à volta, outra de 2048² com 1,8 km de lado. Os dois planos partilham a grelha de 20 m sem se sobreporem. O plano vai até 1,5 km.
+- **Efeitos gráficos (nível Alto):** o relevo (POM) do asfalto e da relva da pista funciona à escala do kart. O ar quente funciona por cima do asfalto todo, incluindo a reta. Não há poças: só nascem em terra ou relva da pista, e Palmela é toda de asfalto. As árvores estão fora das escapatórias, para as sombras, a luz pelas folhas e os raios de sol.
+
+Desvios do real e porquê:
+- não há corretores do lado de fora nas saídas das curvas, que o real tem: o modelo só admite um corretor por amostra;
+- as alturas e as cores dos edifícios são estimadas pelas sombras da imagem de satélite;
+- a bancada não está confirmada no real: está onde o edifício principal dá para a reta;
+- as vinhas são sebes contínuas e o montado é gerado, não as árvores reais;
+- sem linhas de alta tensão;
+- as sombras em cascata (`CSM_FAR` 180 m) e o LOD da vegetação continuam com os valores do RC: são da fase 4.
+
 ### Fase 4 — kart e piloto, câmaras
 
 `KartMesh` procedimental, no estilo do `buggy.ts`: tubos do chassis, pontões, painel frontal com número, para-choques traseiro, motor, escape, piloto com capacete e fato (cores do jogador), volante e cabeça a acompanhar a direção, e a roda de dentro a levantar visivelmente. Inclui a câmara de perseguição baixa, a de bordo e a do palanque; as marcas e o pó à escala do kart; e o fantasma com a malha do kart.

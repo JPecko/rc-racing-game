@@ -11,7 +11,8 @@ export function buildTrackFeatures(track: Track): THREE.Group {
   const n = track.count;
   const red = new THREE.Color('#c8352e');
   const white = new THREE.Color('#ecebe6');
-  const stripe = 0.25; // m por risca
+  // m por risca: metade do ciclo do "trrr" do som (RC: 0,25 m; kart: 0,5 m)
+  const stripe = track.disc.audio.kerbStripe / 2;
 
   for (const k of track.kerbs) {
     const lat0 = (track.halfWidth - track.disc.track.kerbWidth) * k.side;

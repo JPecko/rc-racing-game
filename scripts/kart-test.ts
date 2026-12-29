@@ -13,8 +13,8 @@
  *  - direção a fundo ao teclado (degraus 30–80 km/h, com e sem gás): nunca pião;
  *  - a roda de dentro levanta nas curvas lentas e sem isso o kart não curva
  *    (o eixo rígido arrasta: pião com gás);
- *  - volta ao teclado na pista de teste: completa, sem bater, e travar ganha a
- *    quem vai sempre a fundo (mediana das voltas).
+ *  - volta ao teclado na pista de teste e em Palmela: completa, sem bater, e
+ *    travar ganha a quem vai sempre a fundo (mediana das voltas).
  */
 import { Kart, KART_125, type KartParams } from '../src/physics/kart';
 import { KART } from '../src/discipline/kart';
@@ -22,6 +22,8 @@ import { collideWithBarriers, type BarrierContact } from '../src/physics/collisi
 import { applySlope } from '../src/physics/slope';
 import { Track, type TrackQuery } from '../src/track/track';
 import { KART_TESTE } from '../src/track/defs/kartTeste';
+import { KART_PALMELA } from '../src/track/defs/kartPalmela';
+import type { TrackDef } from '../src/track/track';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, speedProfile } from '../src/track/racingLine';
 import { WheelSurfaceSampler } from '../src/track/surfaceSampler';
@@ -158,8 +160,8 @@ function rolling(v: number, noLift = false): Kart {
 
 /* ---------- volta ao teclado na pista de teste ---------- */
 type Strategy = 'travar' | 'rails';
-function keyboardLap(strategy: Strategy) {
-  const track = new Track(KART_TESTE);
+function keyboardLap(def: TrackDef, strategy: Strategy) {
+  const track = new Track(def);
   const car = new Kart(P);
   const timer = new LapTimer(track);
   const sampler = new WheelSurfaceSampler(track);
@@ -182,7 +184,7 @@ function keyboardLap(strategy: Strategy) {
   let offTrack = 0;
   let lastHit = -1;
   let laps = 0;
-  for (let t = 0; t < 400 && laps < 5; t += dt) {
+  for (let t = 0; t < 600 && laps < 5; t += dt) {
     const u = car.forwardSpeed;
     const look = Math.round((3 + Math.max(0, u) * 0.25) / spacing);
     const li = (idx + look) % n;
@@ -236,14 +238,21 @@ function keyboardLap(strategy: Strategy) {
   const median = m === 0 ? Infinity : m % 2 ? times[(m - 1) / 2] : (times[m / 2 - 1] + times[m / 2]) / 2;
   return { laps, median, best: times[0] ?? Infinity, hits: hits / Math.max(1, laps), offTrack: offTrack / Math.max(1, laps) };
 }
-{
-  const brake = keyboardLap('travar');
-  const rails = keyboardLap('rails');
+// [pista, tempo de volta mínimo e máximo aceitável (s)]
+const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
+  [KART_TESTE, 40, 60],
+  // 1259 m sinuosos (25 curvas, ganchos de ~9,5 m de raio no eixo)
+  [KART_PALMELA, 55, 90],
+];
+for (const [def, tMin, tMax] of KEYBOARD_TRACKS) {
+  const brake = keyboardLap(def, 'travar');
+  const rails = keyboardLap(def, 'rails');
+  console.log(`    ${def.name}:`);
   console.log(`    travar: ${brake.laps} voltas, mediana ${formatTime(brake.median)}, melhor ${formatTime(brake.best)}, ${brake.hits.toFixed(1)} toques/volta, ${brake.offTrack.toFixed(1)} s/volta fora do asfalto`);
   console.log(`    sempre a fundo: ${rails.laps} voltas, mediana ${formatTime(rails.median)}, ${rails.hits.toFixed(1)} toques/volta, ${rails.offTrack.toFixed(1)} s/volta fora do asfalto`);
-  check(brake.laps >= 4, `volta ao teclado na pista de teste: ${brake.laps} voltas`);
+  check(brake.laps >= 4, `volta ao teclado (${def.id}): ${brake.laps} voltas`);
   check(brake.hits === 0, `a travar não toca nas barreiras (${brake.hits.toFixed(1)} toques/volta)`);
-  check(brake.median >= 40 && brake.median <= 60, `tempo de volta ${formatTime(brake.median)} (40–60 s para 900 m)`);
+  check(brake.median >= tMin && brake.median <= tMax, `tempo de volta ${formatTime(brake.median)} (${tMin}–${tMax} s para ${Math.round(new Track(def).length)} m)`);
   // não acabar as voltas (atolado na relva ou preso na parede de pneus) também é perder
   const gain = rails.laps < brake.laps ? Infinity : rails.median - brake.median;
   check(gain > 1, `travar ganha ${isFinite(gain) ? gain.toFixed(2) + ' s' : 'muito'} a quem vai sempre a fundo (> 1 s)`);

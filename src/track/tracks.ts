@@ -4,6 +4,7 @@ import { PISTA_2 } from './defs/pista2';
 import { PISTA_3 } from './defs/pista3';
 import { GRAND_SLAM } from './defs/grandSlam';
 import { KART_TESTE } from './defs/kartTeste';
+import { KART_PALMELA } from './defs/kartPalmela';
 import { defFromCustom, geometryHash, isCustomId } from './customFormat';
 import { listCustomTracks, onCustomTracksChanged } from './customTracks';
 
@@ -17,7 +18,7 @@ export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
  * Pistas de kart (protótipo: só no contra-relógio, num grupo à parte; a
  * competição de kart entra com a fase 6 do docs/plano-kart.md).
  */
-export const KART_TRACKS: TrackDef[] = [KART_TESTE];
+export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA];
 
 /** a primeira pista (a dos testes de física e da condução afinada) */
 export const SAMPLE_TRACK = QUINTA_DO_PO;

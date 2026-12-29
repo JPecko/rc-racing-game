@@ -9,6 +9,9 @@
  *   npm run check-track                 # todas as pistas
  *   npm run check-track -- --track=<id> # só uma
  *   npm run check-track -- --track-file=x.rcpista.json  # pista do editor
+ *   npm run check-track -- --discipline=kart  # só as pistas de uma disciplina (rc, kart)
+ *
+ * Cada pista é validada com as regras da sua disciplina (`TrackDef.discipline`).
  *
  * As verificações vivem em src/track/validate.ts (as mesmas do editor): erros
  * (✗) dão código de saída 1; avisos (!) são lições de desenho e não contam.
@@ -26,6 +29,7 @@ import {
   type ValidationReport,
 } from '../src/track/validate';
 import { loadTrackFile, requestedTrack } from './trackArg';
+import { DISCIPLINE_IDS, disciplineOf, isDisciplineId } from '../src/discipline';
 
 function printIssues(report: ValidationReport): void {
   for (const is of report.issues) {
@@ -41,7 +45,8 @@ function checkTrack(def: TrackDef, report: ValidationReport): boolean {
   console.log(`Pista "${def.name}": ${track.length.toFixed(1)} m, ${n} amostras`);
   {
     const b = trackBounds(track);
-    console.log(`Área (com barreiras): ${(b.x1 - b.x0 + track.def.width).toFixed(1)} × ${(b.z1 - b.z0 + track.def.width).toFixed(1)} m`);
+    const bw = 2 * track.barrierHalf;
+    console.log(`Área (com barreiras): ${(b.x1 - b.x0 + bw).toFixed(1)} × ${(b.z1 - b.z0 + bw).toFixed(1)} m`);
   }
 
   // raio de curvatura mínimo
@@ -88,7 +93,7 @@ function checkTrack(def: TrackDef, report: ValidationReport): boolean {
     const sq = track.query(sx, sz, -1, { index: 0, lateral: 0, distance: 0 });
     let far = 0;
     for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(track.px[i] - sx, track.pz[i] - sz));
-    console.log(`Palanque a ${(Math.abs(sq.lateral) - track.halfWidth).toFixed(1)} m da barreira; ponto mais distante a ${far.toFixed(1)} m`);
+    console.log(`Palanque a ${(Math.abs(sq.lateral) - track.barrierAt(sq.index, sq.lateral > 0 ? 1 : -1)).toFixed(1)} m da barreira; ponto mais distante a ${far.toFixed(1)} m`);
   }
   const st = report.stats;
   if (st?.brakingFraction != null && st.lapEstimate != null) {
@@ -156,7 +161,10 @@ if (filePath) {
   console.log('');
 } else {
   const one = requestedTrack();
-  for (const def of one ? [one.def] : [...TRACKS, ...KART_TRACKS]) {
+  const disc = process.argv.find((a) => a.startsWith('--discipline='))?.slice('--discipline='.length);
+  if (disc && !isDisciplineId(disc)) throw new Error(`Disciplina desconhecida: ${disc} (há: ${DISCIPLINE_IDS.join(', ')})`);
+  const defs = (one ? [one.def] : [...TRACKS, ...KART_TRACKS]).filter((d) => !disc || disciplineOf(d).id === disc);
+  for (const def of defs) {
     allOk = checkTrack(def, validateTrack(def, { deep: true })) && allOk;
     console.log('');
   }

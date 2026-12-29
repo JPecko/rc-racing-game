@@ -88,7 +88,6 @@ function setupShape(car: Vehicle): void {
 function detect(car: Vehicle, track: Track, hint: number): number {
   const cos = Math.cos(car.yaw);
   const sin = Math.sin(car.yaw);
-  const hwT = track.barrierHalf;
   let count = 0;
   for (let k = 0; k < NP; k++) {
     // mundo = lx*F + ly*L, F = (cos, -sin), L = (-sin, -cos)
@@ -97,13 +96,14 @@ function detect(car: Vehicle, track: Track, hint: number): number {
     wx[k] = x;
     wz[k] = z;
     track.query(x, z, hint, q);
-    const d = Math.abs(q.lateral) - hwT;
+    const s = q.lateral > 0 ? 1 : -1;
+    // barreira à distância da amostra (com escapatória varia; sem ela é sempre barrierHalf)
+    const d = Math.abs(q.lateral) - track.barrierAt(q.index, s);
     if (d <= 0) {
       pen[k] = 0;
       sideOf[k] = 0;
       continue;
     }
-    const s = q.lateral > 0 ? 1 : -1;
     pen[k] = d;
     sideOf[k] = s;
     cnx[k] = -track.leftX(q.index) * s;
@@ -220,9 +220,10 @@ export function collideWithBarriers(car: Vehicle, track: Track, hint: number, ou
 
   // --- salvaguarda: o centro nunca passa a barreira ---
   track.query(car.x, car.z, hint, q);
-  const limit = track.barrierHalf - car.body.halfWidth * 0.5;
+  const s0 = q.lateral > 0 ? 1 : -1;
+  const limit = track.barrierAt(q.index, s0) - car.body.halfWidth * 0.5;
   if (Math.abs(q.lateral) > limit) {
-    const s = q.lateral > 0 ? 1 : -1;
+    const s = s0;
     const nx = -track.leftX(q.index) * s;
     const nz = -track.leftZ(q.index) * s;
     const d = Math.abs(q.lateral) - limit;
