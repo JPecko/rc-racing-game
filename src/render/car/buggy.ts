@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarParams } from '../../physics/car';
-import { M, PartBuilder, V, ball, cylY, helix, hexZ, hole, latheZ, plate, rbox, rod, segMatrix, shape, slot } from './parts';
+import { M, PartBuilder, type Skin, V, ball, cylY, helix, hexZ, hole, latheZ, plate, rbox, rod, segMatrix, shape, slot } from './parts';
 import { shellGeometry } from './shell';
 
 /**
@@ -14,8 +14,12 @@ import { shellGeometry } from './shell';
  *   "stick" com fitas, motor sem escovas com dissipador, ESC com ventoinha,
  *   servo com salva-servos, recetor com tubo de antena, cabos, para-choques,
  *   suportes de asa, carroçaria em lexan e asa com abas laterais.
- * - não suspensa (presa ao chão): braços triangulares, tirantes de sopé,
- *   barras de direção, semieixos CVD com foles.
+ * - suspensão (malha com esqueleto, `suspension`): braços triangulares,
+ *   tirantes de sopé, barras de direção, semieixos CVD com foles e
+ *   amortecedores. Cada peça tem o seu osso por canto (ver `SuspCorner`): os
+ *   braços e tirantes rodam à volta da ponta na manga para seguir a carroçaria;
+ *   os amortecedores têm o corpo preso à torre, a haste ao braço e a mola estica
+ *   entre os dois.
  * - rodas (instanciadas, 4 cópias): pneu de pitões (carcaça + 88 pitões
  *   sextavados em 4 filas desencontradas), jante de prato com cubo sextavado e
  *   porca, e manga de eixo / porta-cubo.
@@ -24,15 +28,42 @@ import { shellGeometry } from './shell';
  * chão em y = 0; as rodas são modeladas no referencial da roda esquerda
  * (eixo em Z, face de fora para -Z).
  */
+/** peça entre a carroçaria (`inner`) e a manga / roda (`outer`, fixa) */
+export interface SuspLink {
+  inner: THREE.Vector3;
+  outer: THREE.Vector3;
+  /** estica para manter as duas pontas ligadas (tirantes, semieixos); os braços só rodam */
+  stretch: boolean;
+  /** osso (índice no esqueleto) */
+  bone: number;
+}
+
+/** um canto da suspensão (FL, FR, RL, RR), em coordenadas do carro */
+export interface SuspCorner {
+  /** braço, tirante de sopé, semieixo e (à frente) barra de direção */
+  links: SuspLink[];
+  /** o braço que leva a ponta de baixo do amortecedor (= links[0]) */
+  arm: SuspLink;
+  /** pontas do amortecedor em repouso: em baixo no braço, em cima na torre */
+  shockLow: THREE.Vector3;
+  shockUp: THREE.Vector3;
+  shockLowBone: number;
+  shockUpBone: number;
+}
+
+/** ossos por canto: braço, haste, corpo do amortecedor, tirante, semieixo, direção */
+export const BONES_PER_CORNER = 6;
+
 export interface BuggyGeometry {
-  /** altura do pivô da carroçaria (rolamento/arfagem) */
+  /** altura do referencial da geometria suspensa */
   bodyY: number;
-  /** geometrias da parte suspensa, já relativas ao pivô */
+  /** geometrias da parte suspensa, já relativas a bodyY */
   paint: THREE.BufferGeometry;
   carbon: THREE.BufferGeometry;
   sprung: THREE.BufferGeometry;
-  /** parte não suspensa (coordenadas do carro) */
-  unsprung: THREE.BufferGeometry;
+  /** suspensão (coordenadas do carro), com skinIndex/skinWeight: 4 × BONES_PER_CORNER ossos */
+  suspension: THREE.BufferGeometry;
+  corners: SuspCorner[];
   /** referencial da roda esquerda */
   tyre: THREE.BufferGeometry;
   rim: THREE.BufferGeometry;
@@ -114,7 +145,10 @@ export function buildBuggy(params: CarParams): BuggyGeometry {
   const sprung = new PartBuilder();
   const carbon = new PartBuilder(true);
   const paint = new PartBuilder(true);
-  const unsprung = new PartBuilder();
+  const susp = new PartBuilder(false, true);
+  /** canto: 0 FL, 1 FR, 2 RL, 3 RR (esquerda = -Z) */
+  const cornerOf = (front: boolean, s: number) => (front ? 0 : 2) + (s > 0 ? 1 : 0);
+  const corners: SuspCorner[] = [];
 
   // =====================================================================
   // chassis: placa de alumínio de 2,5 mm com rasgos e parafusos de cabeça embutida
@@ -225,25 +259,37 @@ export function buildBuggy(params: CarParams): BuggyGeometry {
   // pilares do convés
   for (const x of [-0.022, 0.06]) add(sprung, cylY(0.003, 0.003, 0.0335, 8), ALU, M(x, CH, 0));
 
-  /** amortecedor entre p0 (em baixo, no braço) e p1 (em cima, na torre) */
-  const shock = (p0: THREE.Vector3, p1: THREE.Vector3) => {
+  /**
+   * amortecedor entre p0 (em baixo, no braço) e p1 (em cima, na torre): a rótula,
+   * a haste e o prato de baixo seguem o osso `low`; o corpo, a tampa e a rótula
+   * de cima seguem `up`; a mola mistura os dois ao longo do comprimento (estica e
+   * encolhe). A haste é comprida (fica escondida dentro do corpo em extensão).
+   */
+  const shock = (p0: THREE.Vector3, p1: THREE.Vector3, low: number, up: number) => {
     const L = p0.distanceTo(p1);
     const m = segMatrix(p0, p1);
-    const at = (g: THREE.BufferGeometry, f: Finish, y: number) => add(sprung, g, f, m.clone().multiply(M(0, y, 0)));
-    at(ball(0.0028, 6), NYLON, 0);
-    at(cylY(0.00165, 0.00165, 0.45 * L, 6, true), TIN, 0);
-    at(cylY(0.0088, 0.0088, 0.0016, 12), NYLON, 0.3 * L);
-    at(cylY(0.0058, 0.0058, 0.56 * L, 12, true), BLUE_ANO, 0.36 * L);
-    at(cylY(0.0068, 0.0068, 0.0035, 12), BLUE_ANO, 0.88 * L - 0.0035);
-    at(cylY(0.0066, 0.006, 0.08 * L, 12), BLUE_ANO, 0.92 * L);
-    at(helix(0.0078, 0.56 * L, 6.5, 0.00105, 8, 4), SPRING, 0.315 * L);
-    at(ball(0.0026, 6), NYLON, L);
+    const at = (g: THREE.BufferGeometry, f: Finish, y: number, bone: Skin) => {
+      susp.bone = bone;
+      add(susp, g, f, m.clone().multiply(M(0, y, 0)));
+    };
+    at(ball(0.0028, 6), NYLON, 0, low);
+    at(cylY(0.00165, 0.00165, 0.66 * L, 6, true), TIN, 0, low);
+    at(cylY(0.0088, 0.0088, 0.0016, 12), NYLON, 0.1 * L, low);
+    at(cylY(0.0058, 0.0058, 0.56 * L, 12, true), BLUE_ANO, 0.36 * L, up);
+    at(cylY(0.0068, 0.0068, 0.0035, 12), BLUE_ANO, 0.88 * L - 0.0035, up);
+    at(cylY(0.0066, 0.006, 0.08 * L, 12), BLUE_ANO, 0.92 * L, up);
+    // mola do prato de baixo (0,116 L) ao colar de cima (0,875 L); y local da hélice: 0..len
+    const y0 = 0.116 * L;
+    const len = 0.875 * L - y0;
+    at(helix(0.0078, len, 8, 0.00105, 8, 4), SPRING, y0, (_x, y) => [low, up, Math.min(1, Math.max(0, y / len))]);
+    at(ball(0.0026, 6), NYLON, L, up);
   };
   const ftHole = (z: number) => V(-0.004, 0.085, z).applyMatrix4(ftM);
   const rtHole = (z: number) => V(0.004, 0.097, z).applyMatrix4(rtM);
+  const shockEnds: [THREE.Vector3, THREE.Vector3][] = [];
   for (const s of [-1, 1]) {
-    shock(V(a + 0.004, 0.03, s * 0.088), ftHole(s * 0.074));
-    shock(V(-b + 0.006, 0.03, s * 0.092), rtHole(s * 0.087));
+    shockEnds[cornerOf(true, s)] = [V(a + 0.004, 0.03, s * 0.088), ftHole(s * 0.074)];
+    shockEnds[cornerOf(false, s)] = [V(-b + 0.006, 0.03, s * 0.092), rtHole(s * 0.087)];
   }
 
   // =====================================================================
@@ -401,9 +447,19 @@ export function buildBuggy(params: CarParams): BuggyGeometry {
   }
 
   // =====================================================================
-  // não suspensa: braços, tirantes, barras de direção e semieixos
-  for (const s of [-1, 1]) {
+  // suspensão: braços, tirantes, barras de direção, semieixos e amortecedores
+  for (const [front, s] of [
+    [true, -1],
+    [true, 1],
+    [false, -1],
+    [false, 1],
+  ] as const) {
+    const c = cornerOf(front, s);
+    const base = c * BONES_PER_CORNER;
+    const links: SuspLink[] = [];
     const arm = (xc: number, inW: number, outW: number, zIn: number, zOut: number, y: number) => {
+      susp.bone = base;
+      links.push({ inner: V(xc, y - 0.003, s * zIn), outer: V(xc, y - 0.003, s * zOut), stretch: false, bone: base });
       const pts: [number, number][] = [
         [xc - inW / 2, s * zIn],
         [xc + inW / 2, s * zIn],
@@ -418,34 +474,44 @@ export function buildBuggy(params: CarParams): BuggyGeometry {
           [xc - outW / 2 + 0.0025, s * (zOut - 0.016)],
         ].map(([x, z]) => new THREE.Vector2(x, z)),
       );
-      add(unsprung, planXZ(shape(pts, [inner]), 0.006, y), NYLON);
+      add(susp, planXZ(shape(pts, [inner]), 0.006, y), NYLON);
       // varões de articulação interiores e exteriores
-      add(unsprung, rod(V(xc - inW / 2 - 0.002, y - 0.003, s * zIn), V(xc + inW / 2 + 0.002, y - 0.003, s * zIn), 0.0032, 8, false), NYLON);
-      add(unsprung, rod(V(xc - outW / 2 - 0.002, y - 0.003, s * zOut), V(xc + outW / 2 + 0.002, y - 0.003, s * zOut), 0.0028, 8, false), NYLON);
+      add(susp, rod(V(xc - inW / 2 - 0.002, y - 0.003, s * zIn), V(xc + inW / 2 + 0.002, y - 0.003, s * zIn), 0.0032, 8, false), NYLON);
+      add(susp, rod(V(xc - outW / 2 - 0.002, y - 0.003, s * zOut), V(xc + outW / 2 + 0.002, y - 0.003, s * zOut), 0.0028, 8, false), NYLON);
     };
-    arm(a, 0.034, 0.014, 0.03, t - 0.027, 0.027);
-    arm(-b, 0.042, 0.016, 0.032, t - 0.027, 0.027);
+    if (front) arm(a, 0.034, 0.014, 0.03, t - 0.027, 0.027);
+    else arm(-b, 0.042, 0.016, 0.032, t - 0.027, 0.027);
 
-    // tirantes de sopé (esticadores com rótulas)
-    const link = (p0: THREE.Vector3, p1: THREE.Vector3) => {
-      add(unsprung, rod(p0, p1, 0.0015, 6), CHROME);
-      for (const p of [p0, p1]) add(unsprung, rbox(0.006, 0.0055, 0.008, 0.002, 0), NYLON, M(p.x, p.y, p.z));
+    // tirantes (esticadores com rótulas): p0 na carroçaria, p1 na manga
+    const link = (p0: THREE.Vector3, p1: THREE.Vector3, bone: number) => {
+      susp.bone = bone;
+      links.push({ inner: p0, outer: p1, stretch: true, bone });
+      add(susp, rod(p0, p1, 0.0015, 6), CHROME);
+      for (const p of [p0, p1]) add(susp, rbox(0.006, 0.0055, 0.008, 0.002, 0), NYLON, M(p.x, p.y, p.z));
     };
-    link(V(a - 0.006, 0.057, s * 0.028), V(a, 0.06, s * (t - 0.032)));
-    link(V(-b + 0.004, 0.074, s * 0.032), V(-b, 0.063, s * (t - 0.032)));
-    // barras de direção (do salva-servos às mangas)
-    link(V(a - 0.034, CH + 0.03, s * 0.008), V(a - 0.018, 0.05, s * (t - 0.04)));
+    // tirante de sopé
+    if (front) link(V(a - 0.006, 0.057, s * 0.028), V(a, 0.06, s * (t - 0.032)), base + 3);
+    else link(V(-b + 0.004, 0.074, s * 0.032), V(-b, 0.063, s * (t - 0.032)), base + 3);
 
-    // semieixos CVD: copo, fole, veio
-    for (const x of [a, -b]) {
+    // semieixo CVD: copo, fole, veio
+    {
+      const x = front ? a : -b;
       const p0 = V(x, R, s * 0.032);
       const p1 = V(x, R, s * (t - 0.022));
-      add(unsprung, rod(p0, p1, 0.0024, 8), STEEL);
+      susp.bone = base + 4;
+      links.push({ inner: p0, outer: p1, stretch: true, bone: base + 4 });
+      add(susp, rod(p0, p1, 0.0024, 8), STEEL);
       const boot = cylY(0.0062, 0.0034, 0.009, 10).applyMatrix4(segMatrix(p0, p1));
-      add(unsprung, boot, RUBBER);
+      add(susp, boot, RUBBER);
       const p2 = V(x, R, s * (t - 0.028));
-      add(unsprung, cylY(0.0034, 0.0058, 0.006, 10).applyMatrix4(segMatrix(p2, p1)), RUBBER);
+      add(susp, cylY(0.0034, 0.0058, 0.006, 10).applyMatrix4(segMatrix(p2, p1)), RUBBER);
     }
+    // barra de direção (do salva-servos à manga)
+    if (front) link(V(a - 0.034, CH + 0.03, s * 0.008), V(a - 0.018, 0.05, s * (t - 0.04)), base + 5);
+
+    const [lo, up] = shockEnds[c];
+    shock(lo, up, base + 1, base + 2);
+    corners[c] = { links, arm: links[0], shockLow: lo, shockUp: up, shockLowBone: base + 1, shockUpBone: base + 2 };
   }
 
   // =====================================================================
@@ -461,7 +527,8 @@ export function buildBuggy(params: CarParams): BuggyGeometry {
     paint: toBody(paint.build()),
     carbon: toBody(carbon.build()),
     sprung: toBody(sprung.build()),
-    unsprung: unsprung.build(),
+    suspension: susp.build(),
+    corners,
     tyre,
     rim,
     upright,

@@ -49,8 +49,13 @@ uniform mat4 prevViewProj;
 uniform mat4 prevFromCur;
 varying vec4 vCur;
 varying vec4 vPrev;
+#include <skinning_pars_vertex>
 void main() {
-  vec4 p = vec4(position, 1.0);
+  // suspensão do carro (malha com esqueleto)
+  vec3 transformed = position;
+  #include <skinbase_vertex>
+  #include <skinning_vertex>
+  vec4 p = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
     p = instanceMatrix * p;
   #endif

@@ -12,15 +12,51 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const KEEP = new Set(['position', 'normal', 'uv']);
 const tmpColor = new THREE.Color();
 
+/**
+ * Osso(s) de uma peça num lote com esqueleto: um índice (peça rígida) ou uma
+ * função da posição do vértice *antes* da matriz da peça que devolve
+ * [osso A, osso B, peso de B] (ex.: mola que estica entre as duas pontas).
+ */
+export type Skin = number | ((x: number, y: number, z: number) => [number, number, number]);
+
 /** Junta peças com cor/PBR por vértice; `build()` devolve uma geometria indexada. */
 export class PartBuilder {
   private readonly geos: THREE.BufferGeometry[] = [];
-  /** ignora cor/PBR (lotes de material único, ex.: pintura, carbono, borracha) */
-  constructor(private readonly plain = false) {}
+  /** osso das próximas peças (só nos lotes com `skinned`) */
+  bone: Skin = 0;
+  /**
+   * plain: ignora cor/PBR (lotes de material único, ex.: pintura, carbono, borracha);
+   * skinned: grava skinIndex/skinWeight por vértice (para um THREE.SkinnedMesh).
+   */
+  constructor(
+    private readonly plain = false,
+    private readonly skinned = false,
+  ) {}
 
   add(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation = '#ffffff', rough = 0.5, metal = 0, m?: THREE.Matrix4): this {
-    if (m) geo.applyMatrix4(m);
     for (const name of Object.keys(geo.attributes)) if (!KEEP.has(name)) geo.deleteAttribute(name);
+    if (this.skinned) {
+      const pos = geo.attributes.position;
+      const n = pos.count;
+      const si = new Uint16Array(n * 4);
+      const sw = new Float32Array(n * 4);
+      const bone = this.bone;
+      for (let i = 0; i < n; i++) {
+        if (typeof bone === 'number') {
+          si[i * 4] = bone;
+          sw[i * 4] = 1;
+        } else {
+          const [b0, b1, w] = bone(pos.getX(i), pos.getY(i), pos.getZ(i));
+          si[i * 4] = b0;
+          si[i * 4 + 1] = b1;
+          sw[i * 4] = 1 - w;
+          sw[i * 4 + 1] = w;
+        }
+      }
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    }
+    if (m) geo.applyMatrix4(m);
     geo.morphAttributes = {};
     if (!geo.attributes.normal) geo.computeVertexNormals();
     const n = geo.attributes.position.count;
