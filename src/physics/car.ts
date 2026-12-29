@@ -8,7 +8,9 @@ import type { Surface } from './surfaces';
  *  - força lateral pela "Magic Formula" de Pacejka simplificada (slip angle)
  *  - força longitudinal do motor/travão repartida pelos eixos (4WD)
  *  - círculo de atrito combinado (acelerar em curva tira aderência lateral)
- *  - transferência de carga longitudinal e lateral, filtrada como suspensão
+ *  - transferência de carga longitudinal e lateral pela suspensão: massa suspensa
+ *    com mola e amortecedor (2.ª ordem, ligeiramente subamortecida) em arfagem e
+ *    rolamento — a carga chega depressa ao travar, passa um pouco e devolve ao largar
  *  - travão do variador com repartição por eixo, que só bloqueia as rodas se se
  *    pedir bem mais do que o pneu tem livre (travar a curvar ainda deixa virar)
  *  - ESC "Fwd/Brk/Rev": não engata a marcha-atrás enquanto se trava a andar
@@ -75,7 +77,10 @@ export interface CarParams {
   frontDrive: number; // fração da tração no eixo dianteiro
   frontBrake: number; // fração da travagem no eixo dianteiro
   /**
-   * Quanto o travão pode pedir além do grip livre do pneu (fração do grip). 0 = nunca
+   * Quanto o travão pode pedir além do grip livre do pneu (fração do grip), com o
+   * pneu a dar toda a força lateral. Escala com a parte do grip gasta de lado: a
+   * direito o travão do variador fica no limite sem bloquear (a força cai quando a
+   * roda abranda); a curvar pede mais do que sobra e o pneu desliza. 0 = nunca
    * bloqueia (tipo ABS); 1 = bloqueia como um travão de disco.
    */
   brakeLock: number;
@@ -87,7 +92,17 @@ export interface CarParams {
   rearBrakeLock: number;
   /** distribuição da rigidez anti-rolamento à frente (0..1) */
   frontRollStiffness: number;
-  suspensionTime: number; // s, constante de tempo da transferência de carga
+  /** Hz, frequência natural da massa suspensa em arfagem (mergulho ao travar) */
+  pitchFreq: number;
+  /** Hz, idem em rolamento */
+  rollFreq: number;
+  /** fator de amortecimento ζ dos amortecedores (< 1: passa um pouco e volta) */
+  suspensionDamping: number;
+  /**
+   * Fração da transferência de carga que passa logo aos pneus, sem passar pelas
+   * molas (massa não suspensa, geometria anti-afundamento dos braços).
+   */
+  suspensionDirect: number;
   tireB: number; // rigidez Pacejka
   tireC: number; // forma Pacejka
   tireMu: number; // atrito pico base (multiplicado pelo piso)
@@ -133,8 +148,10 @@ export interface CarParams {
   stabilityGain: number;
   dragCoef: number; // N/(m/s)²
   throttleRate: number; // 1/s, rampa do acelerador (teclado)
-  /** 1/s, rampa do travão: travagem progressiva ao teclado (um toque curto trava menos) */
+  /** 1/s, rampa do travão (o travão do variador morde quase logo) */
   brakeRate: number;
+  /** 1/s, rampa a largar o travão */
+  brakeReleaseRate: number;
 }
 
 export const BUGGY_1_10: CarParams = {
@@ -158,7 +175,7 @@ export const BUGGY_1_10: CarParams = {
   steerReleaseDelay: 0.07,
   motorForce: 26,
   topSpeed: 20,
-  brakeForce: 20,
+  brakeForce: 30, // muito acima do grip: a travagem fica limitada pelos pneus (~1.2 g em terra)
   reverseForce: 10,
   reverseTopSpeed: 4,
   reverseDelay: 0.3,
@@ -166,9 +183,12 @@ export const BUGGY_1_10: CarParams = {
   frontDrive: 0.4,
   frontBrake: 0.55,
   brakeLock: 0.15,
-  rearBrakeLock: 0.35, // a traseira solta-se um pouco ao travar a curvar
+  rearBrakeLock: 0.3, // a traseira solta-se um pouco ao travar a curvar
   frontRollStiffness: 0.7,
-  suspensionTime: 0.06,
+  pitchFreq: 4,
+  rollFreq: 4.5,
+  suspensionDamping: 0.5,
+  suspensionDirect: 0.25,
   tireB: 9,
   tireC: 1.5,
   tireMu: 1.0,
@@ -184,7 +204,8 @@ export const BUGGY_1_10: CarParams = {
   stabilityGain: 0, // desligado: lutava contra o piloto ao travar e virar
   dragCoef: 0.012,
   throttleRate: 6,
-  brakeRate: 3.5, // ~0.3 s até travar a fundo: travagem progressiva
+  brakeRate: 30, // ~35 ms até travar a fundo: o travão do variador é direto
+  brakeReleaseRate: 25,
 };
 
 export interface CarInput {
@@ -217,9 +238,20 @@ export class Car {
   private handsOff = 0;
   throttle = 0; // acelerador filtrado
   brake = 0;
-  /** acelerações no referencial do carro, filtradas (suspensão) */
+  /**
+   * acelerações no referencial do carro tal como chegam às cargas dos pneus
+   * (através da suspensão)
+   */
   accLong = 0;
   accLat = 0;
+  /**
+   * estado da suspensão: deflexão das molas em arfagem/rolamento, em unidades de
+   * aceleração (a deflexão que, em regime, equilibra essa aceleração), e a sua derivada
+   */
+  private suspLong = 0;
+  private suspLongV = 0;
+  private suspLat = 0;
+  private suspLatV = 0;
   /**
    * Atitude da carroçaria sobre a suspensão (rad), para o desenho do carro:
    * bodyPitch > 0 = frente baixa (mergulho ao travar), bodyRoll > 0 = inclina para a
@@ -285,6 +317,7 @@ export class Car {
     this.steer = this.steerCmd = this.throttle = this.brake = 0;
     this.handsOff = 0;
     this.accLong = this.accLat = this.ayRaw = 0;
+    this.suspLong = this.suspLongV = this.suspLat = this.suspLatV = 0;
     this.bodyPitch = this.bodyRoll = this.bodyHeave = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
@@ -333,7 +366,7 @@ export class Car {
     this.steer += Math.max(-maxDs, Math.min(maxDs, ds));
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
     // o travão sobe com a rampa e solta-se depressa
-    this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : 12) * dt);
+    this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : p.brakeReleaseRate) * dt);
 
     // --- força longitudinal pedida ao conjunto ---
     let drive = 0; // N, positivo = para a frente
@@ -425,8 +458,12 @@ export class Car {
       if (brakeF > 0) {
         // travão do motor (ESC): a força cai quando a roda abranda, por isso só bloqueia
         // a roda se o pedido passar bem do que o pneu ainda tem livre depois da força lateral
+        // A margem para bloquear cresce com o grip gasto de lado: a direito o travão
+        // fica no limite do pneu (o carro trava a direito sem a traseira fugir); a curvar
+        // pede mais do que sobra e o pneu desliza (a traseira solta-se: trail braking).
         const free = Math.sqrt(Math.max(0, fyMax * fyMax - fyw * fyw));
-        brakeW = Math.min((brakeF * brakeShare) / 2, free + (front ? p.brakeLock : p.rearBrakeLock) * fyMax);
+        const latUse = fyMax > 0 ? Math.sqrt(Math.min(1, Math.abs(fyw) / fyMax)) : 0;
+        brakeW = Math.min((brakeF * brakeShare) / 2, free + (front ? p.brakeLock : p.rearBrakeLock) * fyMax * latUse);
         fxw -= brakeW * Math.tanh(wu / 0.3);
       }
       // resistência ao rolamento
@@ -482,14 +519,30 @@ export class Car {
     this.z += this.vz * dt;
     this.yaw += this.yawRate * dt;
 
-    // aceleração sentida no carro (inclui a centrípeta), filtrada pela suspensão
-    const k = 1 - Math.exp(-dt / p.suspensionTime);
-    this.accLong += (ax - this.accLong) * k;
+    // --- suspensão: massa suspensa sobre molas e amortecedores ---
+    // A aceleração sentida no carro (inclui a centrípeta) faz um momento m·h·a na
+    // carroçaria; as molas (k) e os amortecedores (c) respondem. Em unidades de
+    // aceleração (q = k·θ/(m·h)): q'' = ω²(a − q) − 2ζω·q'. Os pneus recebem a força
+    // das molas mais a dos amortecedores, k·θ + c·θ' ∝ q + (2ζ/ω)·q' — em regime dá a
+    // transferência estática m·a·h/L; num degrau de travagem chega depressa, passa um
+    // pouco (ζ < 1) e ao largar a frente sobe e volta.
+    const z = p.suspensionDamping;
+    const wP = 2 * Math.PI * p.pitchFreq;
+    const wR = 2 * Math.PI * p.rollFreq;
+    // Euler semi-implícito (estável com ω·dt ≪ 2; a 1/360 s, ω·dt ≈ 0.08)
+    this.suspLongV += (wP * wP * (ax - this.suspLong) - 2 * z * wP * this.suspLongV) * dt;
+    this.suspLong += this.suspLongV * dt;
     // ay > 0 = aceleração para a esquerda → carga para a direita
-    this.accLat += (ay - this.accLat) * k;
-    // atitude da carroçaria (exagerada para se notar no ecrã)
-    this.bodyPitch = clamp(-this.accLong * 0.006, -0.09, 0.09);
-    this.bodyRoll = clamp(this.accLat * 0.007, -0.11, 0.11);
+    this.suspLatV += (wR * wR * (ay - this.suspLat) - 2 * z * wR * this.suspLatV) * dt;
+    this.suspLat += this.suspLatV * dt;
+    const d = p.suspensionDirect;
+    this.accLong = d * ax + (1 - d) * (this.suspLong + ((2 * z) / wP) * this.suspLongV);
+    this.accLat = d * ay + (1 - d) * (this.suspLat + ((2 * z) / wR) * this.suspLatV);
+    // atitude da carroçaria = deflexão das molas (exagerada para se notar no ecrã)
+    this.bodyPitch = clamp(-this.suspLong * 0.006, -0.11, 0.11);
+    this.bodyRoll = clamp(this.suspLat * 0.007, -0.11, 0.11);
+    // a carroçaria afunda um pouco quando carrega nas molas (travar, curvar)
+    this.bodyHeave = -0.03 * Math.abs(this.bodyPitch) - 0.02 * Math.abs(this.bodyRoll);
   }
 
   /**
