@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import type { OnboardCamera } from '../discipline/types';
 import type { KartParams } from '../physics/kart';
 import type { Vehicle } from '../physics/vehicle';
-import { createPartsMaterial, ghostify } from './car/materials';
+import { ghostify } from './car/materials';
 import { HIP_PIVOT } from './kart/driver';
 import { KartDriverRig } from './kart/driverRig';
-import { KINGPIN_Z, buildKart } from './kart/kartModel';
+import { createDecalAtlas } from './kart/kartDecals';
+import { createBodyworkMaterial, createMechMaterial, createTwistDepthMaterial, createTyreMaterial, newTwist, type TwistUniform, type TyreUniforms } from './kart/kartMaterials';
+import { KINGPIN_Z, RIM_R, TYRE_GROW, buildKart, kingpinAxis, type ChainPath } from './kart/kartModel';
 import type { DriverFrame, DriverRig, KartAnchors } from './kart/rig';
 import type { FollowContext } from './vehicleMesh';
-import { canvasTexture, makeCanvas } from './textures';
 
 /** o volante roda este múltiplo do ângulo das rodas (≈ 75° a fundo) */
 const STEER_RATIO = 3;
@@ -29,6 +30,22 @@ const LOOK_MIN = 6;
 const EYE_TO_HELMET = new THREE.Vector3(-0.03, -0.02, 0);
 /** câmara de bordo por omissão (se a disciplina não a der) */
 const DEFAULT_EYE: OnboardCamera = { x: -0.24, y: 0.83, z: 0, ahead: 5, lookY: 0.05, fov: 75, headYaw: 0.5 };
+/** pneus: rigidez vertical (N/m), compressão máxima (m), rigidez lateral do piso (N/m), deslocamento máximo (m) */
+const TYRE_KZ = 85000;
+const TYRE_CMAX = 0.014;
+const TYRE_KLAT = 70000;
+const TYRE_LAT_MAX = 0.011;
+/** inchaço do flanco por metro de compressão */
+const TYRE_BULGE = 0.6;
+/** vibração do motor: amplitude (m) ao ralenti e a mais às rpm máximas */
+const VIB_IDLE = 0.0004;
+const VIB_MAX = 0.0011;
+const IDLE_RPM = 2500;
+const MAX_RPM = 16000;
+/** curso dos pedais (rad, a fundo) */
+const PEDAL_TRAVEL = 0.35;
+/** x onde fica o volante/coluna para a torção (a coluna é rígida) */
+const STEER_TWIST_X = 0.45;
 
 /** ?lift=0|1|both força a roda de trás no ar (esquerda, direita) — capturas de ecrã */
 const LIFT_DEBUG = ((): number | null => {
@@ -36,26 +53,35 @@ const LIFT_DEBUG = ((): number | null => {
   return v == null ? null : Number(v);
 })();
 
+/** estado do motor que só o kart tem (lido por "duck typing" do Vehicle) */
+interface KartState {
+  rpm?: number;
+}
+
 /**
- * Kart 125 cc com piloto (modelo procedimental em src/render/kart/). Mesma
- * interface que `CarMesh`. Eixos locais: +X frente, −Z esquerda, +Y cima; a
- * origem está no chão por baixo do CG.
+ * Kart 125 cc com piloto (modelo procedimental em src/render/kart/, kart v2).
+ * Mesma interface que `CarMesh`. Eixos locais: +X frente, −Z esquerda, +Y cima;
+ * a origem está no chão por baixo do CG.
  *
- * O chassis é rígido: não há suspensão. O que mexe vem da física:
- *  - rodas da frente: viram à volta do pino da manga (`steer`), e o volante e a
- *    cabeça do piloto acompanham a direção
- *  - todas as rodas giram (`wheelSpin`; no fantasma, pela distância percorrida)
- *  - **a roda de trás de dentro levanta** quando a carga dela é 0 (`follow`,
- *    `Kart.wheels[i].load`): o chassis e o eixo rodam à volta do contacto da
- *    roda de fora (a roda da frente de dentro fica no chão: é a torção do
- *    chassis com o "jacking" do caster); a altura cresce com a força lateral
- *  - o tronco do piloto inclina-se com as acelerações (`bodyRoll/Pitch`), a
- *    cabeça para dentro da curva, e os braços seguem o volante (cinemática
- *    inversa)
- *
- * Chamadas de desenho: chassis e mecânica (cor/PBR por vértice), carenagem,
- * placas do número, volante, eixo, 4 pneus + 4 jantes + 2 mangas, e o piloto
- * (pernas, tronco, capacete, viseira, 4 segmentos dos braços).
+ * Não há suspensão; o que mexe vem da física (`follow` + `update`):
+ *  - rodas da frente: viram à volta do pino inclinado (avanço e inclinação); a
+ *    altura do pivô corrige o "jacking" para o pneu ficar no chão. O volante,
+ *    a coluna e o prato de direção rodam 3× o ângulo das rodas e os tirantes
+ *    (instanciados) ligam o prato aos braços das mangas a cada frame
+ *  - todas as rodas giram (no fantasma, pela distância percorrida); a corrente
+ *    (elos instanciados) corre com o eixo, o pinhão e o tambor da embraiagem
+ *    giram com ela (× coroa/pinhão) e as maxilas às rpm do motor
+ *  - **pneus**: a carga de cada roda (`wheels[i].load`) comprime o pneu no chão
+ *    (achata, o flanco incha) e baixa o canto; a força lateral desloca o piso
+ *    em relação ao aro (shader de vértices, ver kartMaterials.ts)
+ *  - **a roda de trás de dentro levanta** quando a carga dela é 0; o eixo e a
+ *    traseira inclinam-se, e **o chassis torce**: a frente fica no chão com
+ *    as rodas da frente (torção no shader de todas as peças do chassis, que
+ *    cresce de trás para a frente)
+ *  - o motor, o escape e a caixa de ar vibram (0,4–1,5 mm, pela rotação),
+ *    soltos do chassis
+ *  - pedais pelo acelerador e travão; os pontos de apoio dos pés vão para
+ *    `anchors` antes de o piloto se atualizar (a perna segue o pedal)
  */
 export class KartMesh {
   readonly root = new THREE.Group();
@@ -69,10 +95,22 @@ export class KartMesh {
 
   /** chassis (tudo o que levanta com a roda de trás) */
   private readonly body = new THREE.Group();
+  private readonly twist: TwistUniform;
   private readonly frontPivots: THREE.Group[] = [];
   private readonly spinners: THREE.Object3D[] = [];
+  private readonly rearAxle = new THREE.Group();
   private readonly axleSpin: THREE.Mesh;
+  /** frente do chassis (torcida) onde estão a direção e os pedais */
+  private readonly steerFront = new THREE.Group();
+  private readonly pedalFront = new THREE.Group();
   private readonly steerRot = new THREE.Group();
+  private readonly pedalGroups: THREE.Group[] = [];
+  private readonly tieRods: THREE.InstancedMesh;
+  private readonly engineGroup = new THREE.Group();
+  private readonly drive: THREE.Group;
+  private readonly clutch: THREE.Group;
+  private readonly chainMesh: THREE.InstancedMesh;
+  private readonly tyres: TyreUniforms[] = [];
   /** o piloto (montado no chassis) e os pontos onde se agarra */
   readonly driver: DriverRig;
   readonly anchors: KartAnchors;
@@ -81,32 +119,68 @@ export class KartMesh {
     bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: false,
   };
   private lastTime = NaN;
+  private lastUpdate = NaN;
   private lastVx = NaN;
   private lastVz = NaN;
   private readonly params: KartParams;
   private readonly spin = [0, 0, 0, 0];
   private readonly lift = [0, 0, 0, 0];
   private readonly lifted = [false, false, false, false];
+  private readonly loads = [0, 0, 0, 0];
+  private hasLoads = false;
+  /** compressão filtrada de cada pneu (m) */
+  private readonly comp = [TYRE_GROW, TYRE_GROW, TYRE_GROW, TYRE_GROW];
+  private rpm = IDLE_RPM;
+  private hasRpm = false;
+  private engAngle = 0;
+  private lastAxle = NaN;
+  private axleOmega = 0;
   private lastX = NaN;
   private lastZ = NaN;
+
+  // geometria de referência para a animação
+  private readonly engineOrigin: THREE.Vector3;
+  private readonly hubRest: THREE.Vector3;
+  private readonly basisRest: THREE.Matrix4;
+  private readonly plateHoles: [THREE.Vector3, THREE.Vector3];
+  private readonly armTip: THREE.Vector3;
+  private readonly tieRodLength: number;
+  private readonly pedalPivot: THREE.Vector3[];
+  private readonly pedalContact: THREE.Vector3[];
+  private readonly chain: ChainPath;
+  private readonly chainPath: ChainSampler;
+  private readonly driveRatio: number;
+  private readonly kpAxes = [kingpinAxis(-1), kingpinAxis(1)];
 
   constructor(p: KartParams, color: string, ghost = false, onboard: OnboardCamera = DEFAULT_EYE, number = '7') {
     this.root.userData.carGhost = ghost;
     this.params = p;
     const eye = new THREE.Vector3(onboard.x, onboard.y, onboard.z);
     const geo = buildKart(p);
-    this.geometries.push(geo.parts, geo.paint, geo.decals, geo.wheel, geo.axleSpin, geo.tyreFront, geo.tyreRear, geo.rimFront, geo.rimRear, geo.spindle);
+    this.geometries.push(geo.chassis, geo.bodywork, geo.fastener, geo.engine, geo.drive, geo.clutch, geo.chainLink, geo.axleSpin, geo.steering, geo.tieRod, geo.spindle, geo.tyreFront, geo.tyreRear, geo.rimFront, geo.rimRear);
+    for (const pd of geo.pedals) this.geometries.push(pd.geo);
+    this.engineOrigin = geo.engineOrigin.clone();
+    this.hubRest = geo.wheelHub.clone();
+    this.basisRest = geo.wheelBasis.clone();
+    this.plateHoles = geo.plateHoles;
+    this.armTip = geo.armTip;
+    this.tieRodLength = geo.tieRodLength;
+    this.pedalPivot = geo.pedals.map((d) => d.pivot);
+    this.pedalContact = geo.pedals.map((d) => d.contact);
+    this.chain = geo.chain;
+    this.chainPath = new ChainSampler(geo.chain);
+    this.driveRatio = geo.chain.r2 / geo.chain.r1;
     const r = geo.wheelRadius * 0.98;
     this.anchors = {
       hip: HIP_PIVOT.clone(),
-      steeringHub: geo.wheelHub,
-      steeringBasis: geo.wheelBasis,
+      steeringHub: geo.wheelHub.clone(),
+      steeringBasis: geo.wheelBasis.clone(),
       steeringRadius: geo.wheelRadius,
       // mãos a "9 e 3" no aro (o +Z do volante é a esquerda do piloto)
       grips: [new THREE.Vector3(0, 0.03, r), new THREE.Vector3(0, 0.03, -r)],
-      brakePedal: geo.brakePedal,
-      throttlePedal: geo.throttlePedal,
-      pedalTravel: 0.35,
+      brakePedal: geo.pedals[0].contact.clone(),
+      throttlePedal: geo.pedals[1].contact.clone(),
+      pedalTravel: PEDAL_TRAVEL,
       helmetCentre: eye.clone().add(EYE_TO_HELMET),
     };
     this.frame.ghost = ghost;
@@ -118,46 +192,83 @@ export class KartMesh {
       if (colored && m instanceof THREE.MeshStandardMaterial) this.colored.push(m);
       return m;
     };
-    const parts = keep(createPartsMaterial(), true);
-    const paint = keep(
-      ghost
-        ? new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.4 })
-        : new THREE.MeshPhysicalMaterial({ color, vertexColors: true, roughness: 0.4, metalness: 0, clearcoat: 0.7, clearcoatRoughness: 0.12 }),
-      true,
-      true,
-    );
-    const numberTex = numberTexture(number);
-    this.textures.push(numberTex);
-    const decal = keep(new THREE.MeshStandardMaterial({ map: numberTex, alphaTest: 0.5, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    this.twist = newTwist();
+    const mechBody = keep(createMechMaterial(this.twist), true);
+    const mech = keep(createMechMaterial(null), true);
+    const decals = createDecalAtlas(number);
+    this.textures.push(decals.texture);
+    const bodywork = keep(createBodyworkMaterial(color, this.twist, decals), true, true);
+    const depth = ghost ? null : createTwistDepthMaterial(this.twist);
+    if (depth) this.materials.push(depth);
 
-    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => {
+    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, twisted = false) => {
       const o = new THREE.Mesh(g, m);
+      if (twisted && depth) o.customDepthMaterial = depth;
       parent.add(o);
       return o;
     };
 
-    // chassis: matriz escrita à mão (inclinação à volta do contacto da roda de fora)
+    // chassis: matriz escrita à mão (inclinação do eixo de trás, compressão dos pneus)
     this.body.matrixAutoUpdate = false;
     this.root.add(this.body);
-    mesh(geo.parts, parts, this.body);
-    mesh(geo.paint, paint, this.body);
-    mesh(geo.decals, decal, this.body);
+    mesh(geo.chassis, mechBody, this.body, true);
+    mesh(geo.bodywork, bodywork, this.body, true);
+    const bolts = new THREE.InstancedMesh(geo.fastener, mechBody, geo.fasteners.length);
+    geo.fasteners.forEach((m, i) => bolts.setMatrixAt(i, m));
+    bolts.frustumCulled = false;
+    if (depth) bolts.customDepthMaterial = depth;
+    this.body.add(bolts);
 
-    // volante: base (orientação da coluna) e rotação à volta do eixo da coluna
+    // motor, escape e caixa de ar: vibram soltos do chassis
+    this.engineGroup.position.copy(this.engineOrigin);
+    this.body.add(this.engineGroup);
+    mesh(geo.engine, mech, this.engineGroup);
+    this.drive = new THREE.Group();
+    this.drive.position.copy(geo.driveCentre);
+    this.engineGroup.add(this.drive);
+    mesh(geo.drive, mech, this.drive);
+    this.clutch = new THREE.Group();
+    this.clutch.position.copy(geo.driveCentre);
+    this.engineGroup.add(this.clutch);
+    mesh(geo.clutch, mech, this.clutch);
+
+    // corrente: elos instanciados ao longo do percurso (as placas de dentro levam escala em z)
+    this.chainMesh = new THREE.InstancedMesh(geo.chainLink, mechBody, this.chainPath.links);
+    this.chainMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.chainMesh.frustumCulled = false;
+    this.body.add(this.chainMesh);
+
+    // direção: frente do chassis (torcida) → base (orientação da coluna) → rotação à volta da coluna
+    this.steerFront.matrixAutoUpdate = false;
+    this.body.add(this.steerFront);
     const steer = new THREE.Group();
     steer.position.copy(geo.wheelHub);
     steer.quaternion.setFromRotationMatrix(geo.wheelBasis);
     steer.add(this.steerRot);
-    this.body.add(steer);
-    mesh(geo.wheel, parts, this.steerRot);
+    this.steerFront.add(steer);
+    mesh(geo.steering, mech, this.steerRot);
+    this.tieRods = new THREE.InstancedMesh(geo.tieRod, mech, 2);
+    this.tieRods.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.tieRods.frustumCulled = false;
+    this.root.add(this.tieRods);
 
-    // eixo de trás: eixo, disco e coroa giram; as rodas de trás estão presas a ele
+    // pedais
+    this.pedalFront.matrixAutoUpdate = false;
+    this.body.add(this.pedalFront);
+    for (const pd of geo.pedals) {
+      const g = new THREE.Group();
+      g.position.copy(pd.pivot);
+      this.pedalFront.add(g);
+      mesh(pd.geo, mech, g);
+      this.pedalGroups.push(g);
+    }
+
+    // eixo de trás: eixo, disco, coroa e cubos giram; as rodas de trás estão presas a ele
     const xf = p.cgToFront;
     const xr = -p.cgToRear;
-    const rearAxle = new THREE.Group();
-    rearAxle.position.set(xr, p.wheelRadiusRear, 0);
-    this.body.add(rearAxle);
-    this.axleSpin = mesh(geo.axleSpin, parts, rearAxle);
+    this.rearAxle.position.set(xr, p.wheelRadiusRear, 0);
+    this.body.add(this.rearAxle);
+    this.axleSpin = mesh(geo.axleSpin, mech, this.rearAxle);
 
     // rodas: FL, FR, RL, RR (as da direita são o espelho das da esquerda)
     for (let i = 0; i < 4; i++) {
@@ -168,15 +279,20 @@ export class KartMesh {
       const mirror = new THREE.Group();
       if (right) mirror.scale.set(1, 1, -1);
       spinner.add(mirror);
-      mesh(front ? geo.tyreFront : geo.tyreRear, parts, mirror);
-      mesh(front ? geo.rimFront : geo.rimRear, parts, mirror);
+      const tyre = createTyreMaterial();
+      keep(tyre.material);
+      tyre.uniforms.uTyre.value.set(0, right ? -1 : 1, front ? p.wheelRadiusFront : p.wheelRadiusRear, (front ? p.wheelRadiusFront : p.wheelRadiusRear) + TYRE_GROW);
+      tyre.uniforms.uTyreShape.value.set(RIM_R, TYRE_BULGE, i * 0.37);
+      this.tyres.push(tyre.uniforms);
+      mesh(front ? geo.tyreFront : geo.tyreRear, tyre.material, mirror);
+      mesh(front ? geo.rimFront : geo.rimRear, mech, mirror);
       if (front) {
         // pivô no pino da manga; a roda fica para fora
         const pivot = new THREE.Group();
         pivot.position.set(xf, p.wheelRadiusFront, side * KINGPIN_Z);
         const sp = new THREE.Group();
         if (right) sp.scale.set(1, 1, -1);
-        mesh(geo.spindle, parts, sp);
+        mesh(geo.spindle, mech, sp);
         pivot.add(sp);
         spinner.position.set(0, 0, side * (p.trackFront / 2 - KINGPIN_Z));
         pivot.add(spinner);
@@ -184,7 +300,7 @@ export class KartMesh {
         this.frontPivots.push(pivot);
       } else {
         spinner.position.set(0, 0, side * (p.trackRear / 2));
-        rearAxle.add(spinner);
+        this.rearAxle.add(spinner);
       }
       this.spinners.push(spinner);
     }
@@ -235,9 +351,18 @@ export class KartMesh {
     }
   }
 
-  /** estado do kart que a pose não leva: rodas no ar (carga 0) e o que o piloto sente */
+  /** estado do kart que a pose não leva: cargas das rodas (rodas no ar, pneus), rpm e o que o piloto sente */
   follow(v: Vehicle, ctx?: FollowContext): void {
-    for (let i = 0; i < 4; i++) this.lifted[i] = v.wheels[i].load <= 0;
+    for (let i = 0; i < 4; i++) {
+      this.loads[i] = v.wheels[i].load;
+      this.lifted[i] = v.wheels[i].load <= 0;
+    }
+    this.hasLoads = true;
+    const ks = v as Vehicle & KartState;
+    if (typeof ks.rpm === 'number') {
+      this.rpm = ks.rpm;
+      this.hasRpm = true;
+    }
     const f = this.frame;
     const now = performance.now() / 1000;
     const dt = Number.isFinite(this.lastTime) ? Math.min(0.1, now - this.lastTime) : 0;
@@ -270,9 +395,22 @@ export class KartMesh {
   }
 
   private readonly mA = new THREE.Matrix4();
+  private readonly mB = new THREE.Matrix4();
+  private readonly mC = new THREE.Matrix4();
+  private readonly vA = new THREE.Vector3();
+  private readonly vB = new THREE.Vector3();
+  private readonly vC = new THREE.Vector3();
+  private readonly qA = new THREE.Quaternion();
+  private readonly qB = new THREE.Quaternion();
+  private readonly sA = new THREE.Vector3();
+  private readonly UP = new THREE.Vector3(0, 1, 0);
+  private readonly DOWN = new THREE.Vector3(0, -1, 0);
 
   update(x: number, z: number, yaw: number, steer: number, wheelSpin: number[] | null, bodyPitch = 0, bodyRoll = 0, _bodyHeave = 0): void {
     const p = this.params;
+    const now = performance.now() / 1000;
+    const dt = this.frame.ghost ? 1 / 60 : Number.isFinite(this.lastUpdate) ? Math.min(0.1, now - this.lastUpdate) : 0;
+    this.lastUpdate = now;
     this.root.position.set(x, 0, z);
     this.root.rotation.y = yaw;
     // rodas: rotação da física ou, no fantasma, pela distância percorrida (sempre para a frente)
@@ -285,11 +423,26 @@ export class KartMesh {
     this.lastX = x;
     this.lastZ = z;
     for (let i = 0; i < 4; i++) this.spinners[i].rotation.z = -this.spin[i];
-    this.axleSpin.rotation.z = -(this.spin[2] + this.spin[3]) / 2;
-    for (let i = 0; i < 2; i++) this.frontPivots[i].rotation.y = steer;
+    const axle = (this.spin[2] + this.spin[3]) / 2;
+    this.axleSpin.rotation.z = -axle;
+    if (dt > 0 && Number.isFinite(this.lastAxle)) this.axleOmega += ((axle - this.lastAxle) / dt - this.axleOmega) * 0.3;
+    this.lastAxle = axle;
     this.steerRot.rotation.x = steer * STEER_RATIO;
 
-    // roda no ar: altura pela força lateral (a inclinação do chassis é proporcional a ela)
+    // ---------------------------------------------------------------- transmissão e motor
+    this.chainPath.place(this.chainMesh, -axle * this.chain.r2, this.chain.z);
+    this.drive.rotation.z = -axle * this.driveRatio;
+    // rpm: as da física (jogador) ou pela velocidade do eixo (fantasma)
+    const rpm = this.hasRpm ? this.rpm : Math.max(IDLE_RPM, ((Math.abs(this.axleOmega) * this.driveRatio * 60) / (2 * Math.PI)) | 0);
+    this.engAngle = (this.engAngle + (rpm / 60) * 2 * Math.PI * dt) % (Math.PI * 2000);
+    this.clutch.rotation.z = -this.engAngle;
+    // vibração do monocilíndrico: sobretudo segundo o cilindro, à frequência da cambota
+    const amp = VIB_IDLE + VIB_MAX * Math.min(1, rpm / MAX_RPM);
+    const ph = this.engAngle;
+    this.engineGroup.position.set(this.engineOrigin.x + amp * 0.35 * Math.sin(ph + 1.3), this.engineOrigin.y + amp * Math.sin(ph), this.engineOrigin.z + amp * 0.3 * Math.sin(2.13 * ph + 0.7));
+    this.engineGroup.rotation.set(amp * 1.2 * Math.sin(1.7 * ph), 0, amp * 2.5 * Math.sin(ph + 0.4));
+
+    // ---------------------------------------------------------------- rodas no ar e compressão dos pneus
     const h = Math.min(LIFT_MAX, LIFT_MIN + Math.abs(bodyRoll) * LIFT_GAIN);
     for (let i = 0; i < 4; i++) {
       let on = this.lifted[i];
@@ -297,19 +450,84 @@ export class KartMesh {
       const target = on ? (i < 2 ? LIFT_FRONT : LIFT_DEBUG != null ? LIFT_MAX : h) : 0;
       this.lift[i] += (target - this.lift[i]) * LIFT_RATE;
       if (Math.abs(this.lift[i]) < 1e-4 && target === 0) this.lift[i] = 0;
+      // compressão pela carga (fantasma: a estática)
+      const c = on ? 0 : this.hasLoads ? Math.min(TYRE_CMAX, Math.max(0, this.loads[i]) / TYRE_KZ) : TYRE_GROW;
+      this.comp[i] += (c - this.comp[i]) * 0.35;
     }
-    for (let i = 0; i < 2; i++) this.frontPivots[i].position.y = p.wheelRadiusFront + this.lift[i];
-    // chassis: roda à volta do contacto da roda de trás de fora (+ arfagem, quase nada)
-    const dl = (this.lift[2] - this.lift[3]) / p.trackRear;
-    const pz = (dl >= 0 ? 1 : -1) * (p.trackRear / 2);
+    // eixo de trás: alturas das pontas (roda no ar sobe; pneu mais carregado baixa)
+    const yL = this.lift[2] - (this.comp[2] - TYRE_GROW);
+    const yR = this.lift[3] - (this.comp[3] - TYRE_GROW);
+    const heave = (yL + yR) / 2;
+    const roll = (yL - yR) / p.trackRear;
     const B = this.body.matrix;
-    B.makeTranslation(0, 0, pz);
-    B.multiply(this.mA.makeRotationX(dl));
-    B.multiply(this.mA.makeTranslation(0, 0, -pz));
+    B.makeTranslation(0, heave, 0);
+    B.multiply(this.mA.makeRotationX(roll));
     B.multiply(this.mA.makeRotationZ(-bodyPitch));
     this.body.matrixWorldNeedsUpdate = true;
+    // torção: a frente do chassis desfaz a inclinação da roda no ar (fica no chão com as rodas da frente)
+    const tw = this.twist.value;
+    tw.x = -(this.lift[2] - this.lift[3]) / p.trackRear;
+    tw.y = -(this.lift[2] + this.lift[3]) / 2;
+    twistMatrix(this.steerFront.matrix, tw, STEER_TWIST_X);
+    twistMatrix(this.pedalFront.matrix, tw, 1);
+    this.steerFront.matrixWorldNeedsUpdate = true;
+    this.pedalFront.matrixWorldNeedsUpdate = true;
 
-    // piloto: o estado da condução (no fantasma só a pose)
+    // rodas da frente: pino inclinado; a altura do pivô corrige o "jacking" (pneu no chão)
+    const xf = p.cgToFront;
+    const lat = this.frame.accelLat / 9.81;
+    for (let i = 0; i < 2; i++) {
+      const side = i === 1 ? 1 : -1;
+      const pv = this.frontPivots[i];
+      pv.quaternion.setFromAxisAngle(this.kpAxes[i], steer);
+      const off = this.vA.copy(this.spinners[i].position).applyQuaternion(pv.quaternion);
+      const hc = p.wheelRadiusFront + this.lift[i] - (this.comp[i] - TYRE_GROW);
+      pv.position.set(xf, hc - off.y, side * KINGPIN_Z);
+      const u = this.tyres[i];
+      u.uTyre.value.x = this.spinners[i].rotation.z;
+      u.uTyre.value.z = hc;
+      const dn = this.vB.copy(this.DOWN).applyQuaternion(this.qA.copy(pv.quaternion).invert());
+      u.uTyreDown.value.set(dn.x, dn.y, dn.z, this.latShift(i, lat));
+    }
+    // rodas de trás: no eixo (que inclina com o chassis)
+    this.qB.setFromRotationMatrix(B);
+    const dnR = this.vB.copy(this.DOWN).applyQuaternion(this.qA.copy(this.qB).invert());
+    for (let i = 2; i < 4; i++) {
+      const c = this.vC.set(this.rearAxle.position.x, this.rearAxle.position.y, this.spinners[i].position.z).applyMatrix4(B);
+      const u = this.tyres[i];
+      u.uTyre.value.x = this.spinners[i].rotation.z;
+      u.uTyre.value.z = c.y;
+      u.uTyreDown.value.set(dnR.x, dnR.y, dnR.z, this.latShift(i, lat));
+    }
+
+    // ---------------------------------------------------------------- tirantes: prato de direção → braço da manga
+    // prato (no referencial do kart): corpo × frente torcida × base do volante × rotação da coluna
+    const Ms = this.mB.copy(B).multiply(this.steerFront.matrix).multiply(this.mC.compose(this.hubRest, this.qA.setFromRotationMatrix(this.basisRest), this.sA.set(1, 1, 1))).multiply(this.mA.makeRotationX(this.steerRot.rotation.x));
+    for (let i = 0; i < 2; i++) {
+      const a = this.vA.copy(this.plateHoles[i]).applyMatrix4(Ms);
+      const pv = this.frontPivots[i];
+      const b = this.vB.set(this.armTip.x, this.armTip.y, i === 1 ? -this.armTip.z : this.armTip.z).applyQuaternion(pv.quaternion).add(pv.position);
+      const d = this.vC.subVectors(b, a);
+      const len = d.length();
+      this.qB.setFromUnitVectors(this.UP, d.divideScalar(len));
+      this.mA.compose(a, this.qB, this.sA.set(1, len / this.tieRodLength, 1));
+      this.tieRods.setMatrixAt(i, this.mA);
+    }
+    this.tieRods.instanceMatrix.needsUpdate = true;
+
+    // ---------------------------------------------------------------- pedais e apoio dos pés (antes do piloto)
+    const inputs = [this.frame.ghost ? 0 : this.frame.brake, this.frame.ghost ? 0 : this.frame.throttle];
+    for (let k = 0; k < 2; k++) {
+      const ang = -PEDAL_TRAVEL * Math.min(1, Math.max(0, inputs[k]));
+      this.pedalGroups[k].rotation.z = ang;
+      const out = k === 0 ? this.anchors.brakePedal : this.anchors.throttlePedal;
+      out.copy(this.pedalContact[k]).sub(this.pedalPivot[k]).applyAxisAngle(AXIS_Z, ang).add(this.pedalPivot[k]).applyMatrix4(this.pedalFront.matrix);
+    }
+    // volante na frente torcida
+    this.anchors.steeringHub.copy(this.hubRest).applyMatrix4(this.steerFront.matrix);
+    this.anchors.steeringBasis.extractRotation(this.steerFront.matrix).multiply(this.basisRest);
+
+    // ---------------------------------------------------------------- piloto: o estado da condução (no fantasma só a pose)
     const f = this.frame;
     f.steer = steer;
     f.steeringAngle = this.steerRot.rotation.x;
@@ -320,11 +538,113 @@ export class KartMesh {
     f.dt = 0;
   }
 
+  /** deslocamento lateral do piso (m, +z) pela força lateral da roda (aceleração lateral × carga) */
+  private latShift(i: number, lat: number): number {
+    if (!this.hasLoads || this.lifted[i]) return 0;
+    const fy = lat * Math.max(0, this.loads[i]);
+    return Math.max(-TYRE_LAT_MAX, Math.min(TYRE_LAT_MAX, -fy / TYRE_KLAT));
+  }
+
   dispose(): void {
     this.driver.dispose();
     this.materials.forEach((m) => m.dispose());
     this.geometries.forEach((g) => g.dispose());
     this.textures.forEach((t) => t.dispose());
+    this.chainMesh.dispose();
+    this.tieRods.dispose();
+  }
+}
+
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+/** matriz da torção do chassis (como no shader) para um ponto em x, ou com fração s (s > 0.999 = frente toda) */
+function twistMatrix(out: THREE.Matrix4, tw: THREE.Vector4, xOrS: number): void {
+  let s: number;
+  if (xOrS === 1) s = 1;
+  else {
+    const t = Math.min(1, Math.max(0, (xOrS - tw.z) / (tw.w - tw.z)));
+    s = t * t * (3 - 2 * t);
+  }
+  out.makeRotationX(tw.x * s);
+  out.elements[13] = tw.y * s;
+}
+
+/**
+ * Percurso da corrente (dois arcos e duas tangentes exteriores, no sentido
+ * direto visto de +Z) e a colocação dos elos instanciados.
+ */
+class ChainSampler {
+  readonly links: number;
+  private readonly pitch: number;
+  private readonly length: number;
+  /** troços: [tipo 0 = arco / 1 = reta, comprimento, ...parâmetros] */
+  private readonly segs: { arc: boolean; len: number; cx: number; cy: number; r: number; a0: number; x0: number; y0: number; dx: number; dy: number }[] = [];
+  private readonly m = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly pos = new THREE.Vector3();
+  private readonly scl = new THREE.Vector3();
+  private readonly ax = new THREE.Vector3(0, 0, 1);
+
+  constructor(c: ChainPath) {
+    const dx = c.c2.x - c.c1.x;
+    const dy = c.c2.y - c.c1.y;
+    const L = Math.hypot(dx, dy);
+    const phi = Math.atan2(dy, dx);
+    const beta = Math.acos((c.r1 - c.r2) / L);
+    const pt = (cx: number, cy: number, r: number, a: number) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    const arc = (cx: number, cy: number, r: number, a0: number, a1: number) => this.segs.push({ arc: true, len: r * (a1 - a0), cx, cy, r, a0, x0: 0, y0: 0, dx: 0, dy: 0 });
+    const line = (a: number[], b: number[]) => {
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      this.segs.push({ arc: false, len: l, cx: 0, cy: 0, r: 0, a0: 0, x0: a[0], y0: a[1], dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l });
+    };
+    // coroa (lado de fora), tangente de cima até ao pinhão, pinhão, tangente de baixo
+    arc(c.c2.x, c.c2.y, c.r2, phi - beta, phi + beta);
+    line(pt(c.c2.x, c.c2.y, c.r2, phi + beta), pt(c.c1.x, c.c1.y, c.r1, phi + beta));
+    arc(c.c1.x, c.c1.y, c.r1, phi + beta, phi - beta + Math.PI * 2);
+    line(pt(c.c1.x, c.c1.y, c.r1, phi - beta), pt(c.c2.x, c.c2.y, c.r2, phi - beta));
+    const total = this.segs.reduce((s, g) => s + g.len, 0);
+    // número par de elos (placas de fora e de dentro alternadas); o passo ajusta-se ao percurso
+    this.links = Math.max(2, Math.round(total / 0.00777 / 2) * 2);
+    this.pitch = total / this.links;
+    this.length = total;
+  }
+
+  /** põe os elos com a corrente deslocada `travel` metros ao longo do percurso */
+  place(mesh: THREE.InstancedMesh, travel: number, z: number): void {
+    const L = this.length;
+    for (let i = 0; i < this.links; i++) {
+      let s = (i * this.pitch + travel) % L;
+      if (s < 0) s += L;
+      // centro do elo a meio passo; direção pela tangente nesse ponto
+      let k = 0;
+      while (k < this.segs.length - 1 && s > this.segs[k].len) {
+        s -= this.segs[k].len;
+        k++;
+      }
+      const g = this.segs[k];
+      let x: number;
+      let y: number;
+      let tx: number;
+      let ty: number;
+      if (g.arc) {
+        const a = g.a0 + s / g.r;
+        x = g.cx + Math.cos(a) * g.r;
+        y = g.cy + Math.sin(a) * g.r;
+        tx = -Math.sin(a);
+        ty = Math.cos(a);
+      } else {
+        x = g.x0 + g.dx * s;
+        y = g.y0 + g.dy * s;
+        tx = g.dx;
+        ty = g.dy;
+      }
+      this.q.setFromAxisAngle(this.ax, Math.atan2(ty, tx));
+      this.pos.set(x, y, z);
+      this.scl.set(1, 1, i % 2 ? 0.72 : 1);
+      this.m.compose(this.pos, this.q, this.scl);
+      mesh.setMatrixAt(i, this.m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -344,29 +664,4 @@ function hashString(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return (h >>> 0) / 4294967296;
-}
-
-/** placa do número: amarela de cantos redondos, número preto (fundo transparente) */
-function numberTexture(number: string): THREE.CanvasTexture {
-  const W = 256;
-  const H = 192;
-  const c = makeCanvas(W, H);
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, W, H);
-  const r = 34;
-  ctx.beginPath();
-  ctx.roundRect(4, 4, W - 8, H - 8, r);
-  ctx.fillStyle = '#f3c623';
-  ctx.fill();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = '#141414';
-  ctx.stroke();
-  ctx.fillStyle = '#111111';
-  ctx.font = '800 150px system-ui, "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(number, W / 2, H / 2 + 8, W - 40);
-  const tex = canvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
 }
