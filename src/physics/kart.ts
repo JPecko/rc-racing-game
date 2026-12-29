@@ -77,6 +77,18 @@ export interface KartParams {
 
   // --- travão (só atrás, no eixo) ---
   brakeTorque: number; // N·m no eixo, a fundo
+  /**
+   * Fração do binário que o eixo aguenta antes de bloquear (pelo grip das rodas de
+   * trás a direito) até onde vai o travão a fundo: o piloto doseia o pedal, o que
+   * o teclado não faz. A direito fica no limite sem bloquear; em curva o pneu já
+   * gasta grip de lado, o mesmo binário bloqueia e a traseira solta-se.
+   * Sem isto, travar a fundo bloqueava o eixo, a embraiagem abria e o motor caía
+   * ao ralenti; de volta ao gás na curva, agarrava como num arranque (pião).
+   * 0 = sem limite.
+   */
+  brakeLockMargin: number;
+  /** a margem cresce com a força lateral (√ do uso do grip de lado): em curva o eixo volta a bloquear e a traseira solta-se (trail braking) */
+  brakeLockLateral: number;
   brakeRate: number; // 1/s
   brakeReleaseRate: number; // 1/s
 
@@ -152,6 +164,8 @@ export const KART_125: KartParams = {
   throttleRate: 8,
 
   brakeTorque: 240,
+  brakeLockMargin: 0.95,
+  brakeLockLateral: 0.2,
   brakeRate: 8,
   brakeReleaseRate: 15,
 
@@ -161,7 +175,7 @@ export const KART_125: KartParams = {
   tireBx: 10,
   loadSensitivity: 0.15,
   frontGrip: 0.9,
-  rearGrip: 1.25,
+  rearGrip: 1.4,
   falloff: 0.6,
   dragCoef: 0.48,
 
@@ -509,7 +523,20 @@ export class Kart implements Vehicle {
     const net = axleDrive - rr * F0;
     let omega = this.omega + (dt * net) / (inertia + dt * rr * Math.max(0, dFdw));
     // travão de atrito no eixo (bloqueia: não inverte o sentido)
-    const brakeImp = (p.brakeTorque * this.brake * dt) / inertia;
+    let brakeT = p.brakeTorque * this.brake;
+    if (p.brakeLockMargin > 0 && brakeT > 0) {
+      // o que as rodas de trás aguentam a direito (pico do pneu) com as cargas de agora
+      const staticLoad = (p.mass * G * p.cgToFront) / (p.cgToFront + p.cgToRear) / 2;
+      let peak = 0;
+      for (let i = 2; i < 4; i++) {
+        if (l[i] <= 0) continue;
+        const muLoad = Math.max(0.5, 1 - p.loadSensitivity * (l[i] / staticLoad - 1));
+        peak += p.tireMu * surface.grip * muLoad * p.rearGrip * l[i];
+      }
+      const lat = Math.min(1, Math.abs(this.accLat) / (p.tireMu * surface.grip * G));
+      brakeT = Math.min(brakeT, peak * rr * (p.brakeLockMargin + p.brakeLockLateral * Math.sqrt(lat)));
+    }
+    const brakeImp = (brakeT * dt) / inertia;
     if (brakeImp > 0) {
       if (Math.abs(omega) <= brakeImp) omega = 0;
       else omega -= Math.sign(omega) * brakeImp;

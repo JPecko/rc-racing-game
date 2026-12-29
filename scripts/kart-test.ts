@@ -96,6 +96,27 @@ function rolling(v: number, noLift = false): Kart {
   check(hard > 8 && hard > 4 * free, `travar a fundo a meio da curva solta a traseira: β ${hard.toFixed(0)}° (sem travar ${free.toFixed(0)}°)`);
 }
 
+/* ---------- curva lenta: abrandar demais e voltar ao gás com a direção virada ---------- */
+{
+  // a 70 km/h, trava a direito até à velocidade da curva e entra com gás a fundo e a direção virada
+  // (o que se faz ao teclado). Um kart real afoga e foge de frente; não dá pião.
+  const spins: string[] = [];
+  for (const v of [15, 20, 25, 30, 35, 40])
+    for (const steer of [0.6, 1]) {
+      const k = new Kart(P);
+      for (let t = 0; t < 15 && k.speed < 70 / 3.6; t += dt) k.step(dt, { throttle: 1, brake: 0, steer: 0 }, S);
+      for (let t = 0; t < 10 && k.speed > v / 3.6; t += dt) k.step(dt, { throttle: 0, brake: 1, steer: 0 }, S);
+      for (let t = 0; t < 2.5; t += dt) {
+        k.step(dt, { throttle: 1, brake: 0, steer }, S);
+        if (Math.abs(slipAngle(k)) > 1 && k.speed > 1.5) {
+          spins.push(`${v} km/h dir. ${steer}`);
+          break;
+        }
+      }
+    }
+  check(spins.length <= 1, `curva lenta com gás a fundo e direção virada (15–40 km/h): ${spins.length ? 'pião em ' + spins.join(', ') : 'nunca pião'} (≤ 1 de 12)`);
+}
+
 /* ---------- lateral em regime (círculo de 12 m, velocidade a subir devagar) ---------- */
 {
   const R = 12;
