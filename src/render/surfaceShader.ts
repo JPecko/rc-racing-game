@@ -11,6 +11,7 @@ import {
   pomUniforms,
   type PomInputs,
 } from './fx/pomShader';
+import { NO_TILE_GLSL, textureMean } from './fx/noTile';
 
 /**
  * Remendo ("onBeforeCompile") para materiais de chão planos (o relvado à volta da pista):
@@ -48,6 +49,7 @@ export function sharedDetailTexture(): THREE.DataTexture {
 export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: SurfaceShaderOptions): void {
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
+    uDetailMean: { value: textureMean(sharedDetailTexture()) },
     uAmt: { value: new THREE.Vector3(o.fine, o.mid, o.coarse) },
     uScale: { value: new THREE.Vector3(o.fineScale ?? 1.6, o.midScale ?? 0.32, o.coarseScale ?? 0.045) },
     uBump: { value: o.bump },
@@ -70,12 +72,15 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
         /* glsl */ `#include <common>
         varying vec2 vSurfXZ;
         uniform sampler2D uDetail;
+        uniform vec4 uDetailMean;
         uniform vec3 uAmt;
         uniform vec3 uScale;
         uniform float uBump;
         uniform float uRoughMap;
         uniform vec4 uStripe;
-        float surfMapLum = 0.5;`,
+        float surfMapLum = 0.5;
+        float surfNi = 0.0;
+        ${NO_TILE_GLSL}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -84,10 +89,15 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
           surfMapLum = dot(sampledDiffuseColor.rgb, vec3(0.333));
         #endif
         {
-          float dA = texture2D(uDetail, vSurfXZ * uScale.x).r - 0.5;
-          float dB = texture2D(uDetail, vSurfXZ * uScale.y + 0.37).g - 0.5;
+          surfNi = ntIndex(vSurfXZ);
+          float dA = ntSample(uDetail, vSurfXZ * uScale.x, surfNi, uDetailMean).r - 0.5;
+          float dB = ntSample(uDetail, vSurfXZ * uScale.y + 0.37, surfNi, uDetailMean).g - 0.5;
           float dC = texture2D(uDetail, vSurfXZ * uScale.z + 0.71).b - 0.5;
           diffuseColor.rgb *= max(0.0, 1.0 + dA * uAmt.x + dB * uAmt.y + dC * uAmt.z);
+          // manchas grandes: relva mais viçosa / mais seca e amarelada
+          float mac = ntMacro(vSurfXZ);
+          diffuseColor.rgb *= 1.0 + mac * 0.09;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.1, 1.0, 0.72), clamp(mac, 0.0, 1.0) * 0.3);
           if (uStripe.w > 0.0) {
             float s = dot(vSurfXZ, uStripe.xy) / uStripe.z;
             float aa = fwidth(s);
@@ -110,15 +120,15 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
           // gradiente do ruído fino por diferenças finitas (1 texel)
           vec2 uv0 = vSurfXZ * uScale.x;
           float e = 1.0 / 256.0;
-          float h0 = texture2D(uDetail, uv0).r;
-          float hx = texture2D(uDetail, uv0 + vec2(e, 0.0)).r;
-          float hz = texture2D(uDetail, uv0 + vec2(0.0, e)).r;
+          float h0 = ntSample(uDetail, uv0, surfNi, uDetailMean).r;
+          float hx = ntSample(uDetail, uv0 + vec2(e, 0.0), surfNi, uDetailMean).r;
+          float hz = ntSample(uDetail, uv0 + vec2(0.0, e), surfNi, uDetailMean).r;
           vec3 nW = normalize(vec3((h0 - hx) * uBump, 1.0, (h0 - hz) * uBump));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'surface-v1';
+  mat.customProgramCacheKey = () => 'surface-v2';
 }
 
 /**
@@ -138,6 +148,7 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
 export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs): void {
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
+    uDetailMean: { value: textureMean(sharedDetailTexture()) },
     uClassMap: { value: classMap },
     uAsphMicro: tunedUniform(TRACK.asphaltMicro),
     uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
@@ -161,6 +172,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         /* glsl */ `#include <common>
         varying vec2 vSurfXZ;
         uniform sampler2D uDetail;
+        uniform vec4 uDetailMean;
         uniform sampler2D uClassMap;
         float surfRough = 1.0;
         float surfBump = 2.2;
@@ -171,7 +183,11 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         uniform float uAsphAlb;
         uniform float uSurfRoughMin;
         // pesos: terra batida, terra solta, asfalto, alcatifa, relva
-        float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;${pom ? POM_FRAGMENT_DECL : ''}`,
+        float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;
+        // variação da rugosidade em grande escala (asfalto mais oxidado = mais claro e baço)
+        float surfMacroR = 0.0;
+        float surfNi = 0.0;
+        ${NO_TILE_GLSL}${pom ? POM_FRAGMENT_DECL : ''}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -192,11 +208,12 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         #endif
         {
           vec2 xz = ${XZ};
-          float dA = texture2D(uDetail, xz * 2.6).r - 0.5;
-          float dB = texture2D(uDetail, xz * 0.32 + 0.37).g - 0.5;
+          surfNi = ntIndex(xz);
+          float dA = ntSample(uDetail, xz * 2.6, surfNi, uDetailMean).r - 0.5;
+          float dB = ntSample(uDetail, xz * 0.32 + 0.37, surfNi, uDetailMean).g - 0.5;
           float dC = texture2D(uDetail, xz * 0.045 + 0.71).b - 0.5;
-          float dF = texture2D(uDetail, xz * 6.0 + 0.13).r - 0.5;
-          float dS = texture2D(uDetail, xz * 1.1 + 0.53).r - 0.5;
+          float dF = ntSample(uDetail, xz * 6.0 + 0.13, surfNi, uDetailMean).r - 0.5;
+          float dS = ntSample(uDetail, xz * 1.1 + 0.53, surfNi, uDetailMean).r - 0.5;
           float k = wClay * (dA * 0.55 + dB * 0.28 + dC * 0.22)
                   + wLoose * (dA * 0.7 + dS * 0.6 + dB * 0.3 + dC * 0.2)
                   + wAsph * (dF * 0.5 + dA * 0.12 + dB * 0.06 + dC * 0.1) * uAsphAlb
@@ -209,6 +226,10 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           float seamW = fwidth(roll) * 2.0;
           float seam = smoothstep(1.0 - max(0.006, seamW), 1.0, seamD) * (1.0 - smoothstep(0.02, 0.08, seamW));
           k += wCarp * ((mod(floor(roll), 2.0) * 2.0 - 1.0) * 0.05 - seam * 0.35);
+          // manchas grandes em espaço do mundo (nenhum piso é da mesma cor de ponta a ponta)
+          float mac = ntMacro(xz);
+          k += mac * (wAsph * 0.07 + (wClay + wLoose) * 0.07 + wGrass * 0.07 + wCarp * 0.02);
+          surfMacroR = mac * (wAsph * 0.05 + (wClay + wLoose) * 0.03);
           diffuseColor.rgb *= max(0.0, 1.0 + k);
           surfMicro = wAsph * dF;
           surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
@@ -217,7 +238,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(surfRough + surfMicro * uAsphMicro, uSurfRoughMin, 1.0);`,
+        roughnessFactor = clamp(surfRough + surfMicro * uAsphMicro + surfMacroR, uSurfRoughMin, 1.0);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -226,11 +247,11 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           // gradiente do ruído por diferenças finitas (1 texel), à escala de cada piso
           float e = 1.0 / 256.0;
           vec2 uA = ${XZ} * 2.6;
-          float a0 = texture2D(uDetail, uA).r;
-          vec2 gA = vec2(a0 - texture2D(uDetail, uA + vec2(e, 0.0)).r, a0 - texture2D(uDetail, uA + vec2(0.0, e)).r);
+          float a0 = ntSample(uDetail, uA, surfNi, uDetailMean).r;
+          vec2 gA = vec2(a0 - ntSample(uDetail, uA + vec2(e, 0.0), surfNi, uDetailMean).r, a0 - ntSample(uDetail, uA + vec2(0.0, e), surfNi, uDetailMean).r);
           vec2 uF = ${XZ} * 6.0 + 0.13;
-          float f0 = texture2D(uDetail, uF).r;
-          vec2 gF = vec2(f0 - texture2D(uDetail, uF + vec2(e, 0.0)).r, f0 - texture2D(uDetail, uF + vec2(0.0, e)).r);
+          float f0 = ntSample(uDetail, uF, surfNi, uDetailMean).r;
+          vec2 gF = vec2(f0 - ntSample(uDetail, uF + vec2(e, 0.0), surfNi, uDetailMean).r, f0 - ntSample(uDetail, uF + vec2(0.0, e), surfNi, uDetailMean).r);
           float coarse = wClay + wLoose + wGrass * 0.5;
           vec2 g = (gA * coarse + gF * (1.0 - coarse)) * surfBump;${
             pom
@@ -245,5 +266,5 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       );
     if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => (pom ? 'track-surface-v3-pom' : 'track-surface-v3');
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v4-pom' : 'track-surface-v4');
 }

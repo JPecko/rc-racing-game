@@ -376,7 +376,7 @@ Decisões: corretores com um salto físico **muito ligeiro**; declives na própr
 | Fase | Conteúdo | Estado |
 |---|---|---|
 | A | Vento partilhado (`render/wind.ts`): rajadas que atravessam o recinto, balanço das árvores e da relva, pó levado pelo vento. Bandeiras em tecido animado (`render/flags.ts`): pena, mastros (kart) e manga de vento (kart) | feito |
-| A2 | Amostragem estocástica em hexágonos contra a repetição; variação macro em espaço do mundo | por fazer |
+| A2 | Texturas sem repetição (`fx/noTile.ts`, efeito `noTile`, Alto e Médio): cada zona de ~10 m lê os mosaicos do detalhe e do relevo com outro desvio, misturados com a variância corrigida pela média de cada canal; manchas de tom e rugosidade de ~45 m e ~13 m no piso e na relva. `?fx=-noTile` para comparar | feito |
 | B | Desgaste do asfalto: fissuras em rede, fissuras seladas com betume, remendos, marcas de travagem históricas (SkidMarks pré-semeado), pó e terra nas saídas largas, rugosidade da trajetória | por fazer |
 | C | Corretores v2: perfil (dente de serra / meia-cana), lascas de tinta, borracha e sujidade; salto físico ligeiro | por fazer |
 | D | Relva densa perto da câmara, variação (trevo, seca, por cortar junto às vedações), contacto com a pista e as barreiras | por fazer |

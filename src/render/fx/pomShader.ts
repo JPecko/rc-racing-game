@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { textureMean } from './noTile';
 import { SUN_DIR } from '../sky';
 import { POM_TILE, pomHeightTexture } from './pomMaps';
 
@@ -60,6 +61,7 @@ export interface PomInputs {
 export function pomUniforms(p: PomInputs): Record<string, THREE.IUniform> {
   return {
     uPomHeight: { value: pomHeightTexture() },
+    uPomMean: { value: textureMean(pomHeightTexture()) },
     uPomMacro: { value: p.macro },
     uPomUvPerM: { value: new THREE.Vector2(1 / p.length, 1 / p.width) },
     uPomSun: { value: SUN_DIR.clone() },
@@ -80,6 +82,7 @@ export const POM_FRAGMENT_DECL = /* glsl */ `
 varying vec2 vPomDir;
 varying vec3 vPomWorld;
 uniform sampler2D uPomHeight;
+uniform vec4 uPomMean;
 uniform sampler2D uPomMacro;
 uniform vec2 uPomUvPerM;
 uniform vec3 uPomSun;
@@ -101,25 +104,27 @@ const mat2 POM_ROT = mat2(0.8, -0.6, 0.6, 0.8);
 /** profundidade do piso (m abaixo do topo) num ponto do mundo / das UV da pista */
 float pomDepth(vec2 xz, vec2 uv) {
   float d = textureGrad(uPomMacro, uv, pomUgx, pomUgy).r * ${f(POM_MACRO_MAX * MACRO_GAIN)};
+  // cada zona do mundo lê os mosaicos com outro desvio (fx/noTile.ts): sem padrão a repetir
+  float ni = ntIndex(xz);
   if (pomW.x > 0.003) {
     const float sA = ${f(1 / POM_TILE.asphalt)};
     const float sK = ${f(1 / POM_TILE.cracks)};
-    float a = textureGrad(uPomHeight, xz * sA, pomGx * sA, pomGy * sA).r;
+    float a = ntSampleGrad(uPomHeight, xz * sA, pomGx * sA, pomGy * sA, ni, uPomMean).r;
     // fissuras num mosaico maior e rodado, para a repetição não alinhar com a brita
-    float k = textureGrad(uPomHeight, POM_ROT * xz * sK + 0.37, POM_ROT * pomGx * sK, POM_ROT * pomGy * sK).a;
+    float k = ntSampleGrad(uPomHeight, POM_ROT * xz * sK + 0.37, POM_ROT * pomGx * sK, POM_ROT * pomGy * sK, ni, uPomMean).a;
     d += pomW.x * ((1.0 - a) * ${f(AMP.asphalt)} + (1.0 - k) * ${f(AMP.cracks)});
   }
   if (pomW.y > 0.003) {
     const float sC = ${f(1 / POM_TILE.clay)};
-    d += pomW.y * (1.0 - textureGrad(uPomHeight, xz * sC, pomGx * sC, pomGy * sC).g) * ${f(AMP.clay)};
+    d += pomW.y * (1.0 - ntSampleGrad(uPomHeight, xz * sC, pomGx * sC, pomGy * sC, ni, uPomMean).g) * ${f(AMP.clay)};
   }
   if (pomW.z > 0.003) {
     const float sL = ${f(1 / POM_TILE.loose)};
-    d += pomW.z * (1.0 - textureGrad(uPomHeight, xz * sL, pomGx * sL, pomGy * sL).b) * ${f(AMP.loose)};
+    d += pomW.z * (1.0 - ntSampleGrad(uPomHeight, xz * sL, pomGx * sL, pomGy * sL, ni, uPomMean).b) * ${f(AMP.loose)};
   }
   if (pomW.w > 0.003) {
     // relva: o mesmo ruído das folhas que o detalhe de cor usa (tufos macios)
-    d += pomW.w * (1.0 - textureGrad(uDetail, xz * 2.6, pomGx * 2.6, pomGy * 2.6).r) * ${f(AMP.grass)};
+    d += pomW.w * (1.0 - ntSampleGrad(uDetail, xz * 2.6, pomGx * 2.6, pomGy * 2.6, ni, uDetailMean).r) * ${f(AMP.grass)};
   }
   if (pomWCarp > 0.003) {
     // alcatifa: quase lisa, só o rego das juntas dos rolos de 2 m
