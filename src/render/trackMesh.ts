@@ -490,7 +490,15 @@ function buildSurface(track: Track): THREE.Mesh {
     mat,
     maps.classes,
     maps.relief ? { macro: maps.relief, length: track.length, width: hw * 2 } : undefined,
-    { length: track.length, edge: hw, halfWidth: track.halfWidth, ws: track.disc.track.curvatureWindow > 1 ? 2.5 : 1 },
+    {
+      length: track.length,
+      edge: hw,
+      halfWidth: track.halfWidth,
+      ws: track.disc.track.curvatureWindow > 1 ? 2.5 : 1,
+      kart: track.disc.id === 'kart',
+      // borda recortada só onde a fita encosta ao chão (kart com escapatória)
+      edgeRag: track.disc.id === 'kart' && track.barrierHalf > track.halfWidth ? 0.07 : 0,
+    },
   );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
