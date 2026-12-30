@@ -71,7 +71,8 @@ export const RC: Discipline = {
     reflectionMaxLead: 0.6,
     vegetationLod: [26, 60],
     puddles: true,
-    eyeAdaptation: false,
+    // exposição automática lenta e subtil também no RC (só no nível Alto, com o pipeline)
+    eyeAdaptation: true,
     exhaust: null,
   },
   audio: {
