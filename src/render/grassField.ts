@@ -4,7 +4,15 @@ import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS } from './layout';
 import { hideFromReflections } from './reflections';
 import { makeCanvas } from './textures';
+import type { Terrain } from './terrain';
 import { WIND_GLSL, WIND_UNIFORMS } from './wind';
+
+/** terreno plano (sem o efeito): uma textura de 1×1 a zero */
+const FLAT = (() => {
+  const t = new THREE.DataTexture(new Uint16Array([0]), 1, 1, THREE.RedFormat, THREE.HalfFloatType);
+  t.needsUpdate = true;
+  return t;
+})();
 
 /**
  * Relva densa perto da câmara (`FX.grassField`): tufos de lâminas, tudo na GPU.
@@ -270,7 +278,7 @@ interface Ring {
   fill: number;
 }
 
-function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0: number; z0: number; size: number }, seed: number): THREE.Mesh {
+function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0: number; z0: number; size: number }, seed: number, terr: Terrain | null): THREE.Mesh {
   const G = Math.ceil((2 * ring.outer) / ring.cell);
   const geo = clumpGeometry(ring.blades, seed);
   geo.instanceCount = G * G;
@@ -282,6 +290,9 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
     uGroundTr: { value: new THREE.Vector3(ground.x0, ground.z0, ground.size) },
     uRing: { value: new THREE.Vector4(ring.cell, G, ring.outer, ring.inner) },
     uClump: { value: new THREE.Vector3(ring.width, ring.height, ring.fill) },
+    // altura do chão (terrain.ts): grelha de N pontos de CELL m a partir de (x0, z0)
+    uTerrain: { value: terr?.tex ?? FLAT },
+    uTerrTr: { value: new THREE.Vector4(terr?.x0 ?? 0, terr?.z0 ?? 0, terr ? terr.size / (terr.tex.image.width - 1) : 1, terr?.tex.image.width ?? 1) },
   };
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide, alphaTest: 0.01 });
   mat.onBeforeCompile = (shader) => {
@@ -301,6 +312,8 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
         uniform vec3 uGroundTr;
         uniform vec4 uRing;
         uniform vec3 uClump;
+        uniform sampler2D uTerrain;
+        uniform vec4 uTerrTr;
         varying vec3 vGrassCol;
         varying float vGrassT;
         vec3 grassP; vec3 grassN;
@@ -329,7 +342,8 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
           float g = windGust(xz);
           float sway = uWindSpeed * g * 0.05 * (0.7 + 0.3 * sin(uWindTime * (4.0 + 2.0 * g) + dot(xz, vec2(1.7, 2.3))));
           vec2 bend = (ld * 0.35 + uWindDir * sway) * t * t * h;
-          grassP = vec3(xz.x + lp.x + bend.x, t * h - 0.004, xz.y + lp.y + bend.y);
+          float gy = textureLod(uTerrain, ((xz - uTerrTr.xy) / uTerrTr.z + 0.5) / uTerrTr.w, 0.0).r;
+          grassP = vec3(xz.x + lp.x + bend.x, t * h - 0.004 + gy, xz.y + lp.y + bend.y);
           vec3 bn = normalize(vec3((R * normal.xz), normal.y));
           // normal quase para cima: a relva acende como o chão à volta
           grassN = normalize(mix(bn, vec3(0.0, 1.0, 0.0), 0.8));
@@ -355,7 +369,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'grass-field-v1';
+  mat.customProgramCacheKey = () => 'grass-field-v2';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.castShadow = false;
@@ -365,7 +379,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
 }
 
 /** os anéis de relva densa (null sem o efeito ou sem mapa) */
-export function buildGrassField(track: Track, mask: GrassMask, ground: { tex: THREE.Texture; x0: number; z0: number; size: number }): THREE.Group | null {
+export function buildGrassField(track: Track, mask: GrassMask, ground: { tex: THREE.Texture; x0: number; z0: number; size: number }, terr: Terrain | null = null): THREE.Group | null {
   if (!FX.grassField) return null;
   const kart = track.disc.id === 'kart';
   // Médio: só metade dos tufos e o anel de longe mais curto
@@ -381,7 +395,7 @@ export function buildGrassField(track: Track, mask: GrassMask, ground: { tex: TH
       ];
   const g = new THREE.Group();
   g.name = 'grass-field';
-  rings.forEach((r, i) => g.add(ringMesh(r, mask, ground, 101 + i * 37)));
+  rings.forEach((r, i) => g.add(ringMesh(r, mask, ground, 101 + i * 37, terr)));
   hideFromReflections(g);
   return g;
 }

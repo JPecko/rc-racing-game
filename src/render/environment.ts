@@ -8,6 +8,7 @@ import { FX } from './fx/settings';
 import { type EnvPlan, type Frame, toWorld } from './layout';
 import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildRocks, buildScannedTrees } from './vegetation';
+import { cachedTerrain, groundY } from './terrain';
 
 /**
  * Recinto do clube: palanque com pilotos, boxes com tendas, contentor, torre de
@@ -722,6 +723,7 @@ function chainLinkTexture(): THREE.Texture {
 }
 
 function buildTires(plan: EnvPlan): THREE.Object3D {
+  const terr = cachedTerrain(plan);
   const total = plan.tires.reduce((a, t) => a + t.h, 0);
   if (total === 0) return new THREE.Group();
   const geo = new THREE.TorusGeometry(0.2, 0.085, 8, 18);
@@ -737,7 +739,7 @@ function buildTires(plan: EnvPlan): THREE.Object3D {
     const painted = rnd() < 0.3;
     for (let k = 0; k < t.h; k++) {
       e.set((rnd() - 0.5) * 0.08, t.rot + k * 0.7, (rnd() - 0.5) * 0.08);
-      m.compose(new THREE.Vector3(t.x + (rnd() - 0.5) * 0.04, 0.085 + k * 0.165, t.z + (rnd() - 0.5) * 0.04), q.setFromEuler(e), new THREE.Vector3(1, 1, 1));
+      m.compose(new THREE.Vector3(t.x + (rnd() - 0.5) * 0.04, 0.085 + k * 0.165 + groundY(terr, t.x, t.z), t.z + (rnd() - 0.5) * 0.04), q.setFromEuler(e), new THREE.Vector3(1, 1, 1));
       mesh.setMatrixAt(i, m);
       mesh.setColorAt(i, col.set(painted ? (k % 2 ? '#d8d8d8' : '#c8302a') : '#1c1c1c'));
       i++;
@@ -750,6 +752,7 @@ function buildTires(plan: EnvPlan): THREE.Object3D {
 
 /** árvores procedimentais (recurso se o modelo digitalizado não carregar): pinheiros (cones) e folhosas */
 function buildTrees(plan: EnvPlan): THREE.Group {
+  const terr = cachedTerrain(plan);
   const g = new THREE.Group();
   const pines = plan.trees.filter((t) => t.pine);
   const leafy = plan.trees.filter((t) => !t.pine);
@@ -788,11 +791,11 @@ function buildTrees(plan: EnvPlan): THREE.Group {
   const place = (mesh: THREE.InstancedMesh, list: typeof plan.trees, base: string, offset: number) => {
     list.forEach((t, i) => {
       q.setFromAxisAngle(up, t.rot);
-      m.compose(new THREE.Vector3(t.x, 0, t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + t.tint * 0.3), t.s));
+      m.compose(new THREE.Vector3(t.x, groundY(terr, t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s * (0.9 + t.tint * 0.3), t.s));
       mesh.setMatrixAt(i, m);
       col.set(base).offsetHSL((t.tint - 0.5) * 0.05, (t.tint - 0.5) * 0.15, (t.tint - 0.5) * 0.08);
       mesh.setColorAt(i, col);
-      const tm = new THREE.Matrix4().compose(new THREE.Vector3(t.x, 0, t.z), q, new THREE.Vector3(t.s, t.s * (t.pine ? 2.2 : 2.0), t.s));
+      const tm = new THREE.Matrix4().compose(new THREE.Vector3(t.x, groundY(terr, t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s * (t.pine ? 2.2 : 2.0), t.s));
       trunks.setMatrixAt(offset + i, tm);
     });
   };

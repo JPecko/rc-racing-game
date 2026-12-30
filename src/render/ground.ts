@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import { addWindSway } from './wind';
 import { buildGrassField, buildGrassMask } from './grassField';
+import { type Terrain, groundY, terrainFor } from './terrain';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS, onVenue } from './layout';
@@ -33,6 +34,8 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   const g = new THREE.Group();
   const kart = track.disc.id === 'kart';
   const G = kart ? GROUND.kart : GROUND.rc;
+  // terreno ondulado (terrain.ts): a grelha fica mais fina para o seguir
+  const terr = terrainFor(track, plan);
   const mat = (tex: THREE.Texture) => {
     const m = new THREE.MeshStandardMaterial({
       map: tex,
@@ -65,7 +68,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     const nz0 = Math.floor((nr.minZ - 30) / C) * C;
     const size = Math.ceil(Math.max(nr.maxX + 30 - nx0, nr.maxZ + 30 - nz0) / C) * C;
     const nearTex = bakeGround(track, plan, nx0, nz0, size, barrierR, G.bakePx, false);
-    g.add(groundGrid(nx0, nz0, nx0 + size, nz0 + size, C, nx0, nz0, size, mat(nearTex), null));
+    g.add(groundGrid(nx0, nz0, nx0 + size, nz0 + size, C, nx0, nz0, size, mat(nearTex), null, terr, terr ? 5 : 1));
     const FAR = 1800;
     const fx0 = Math.round((plan.cx - FAR / 2) / C) * C;
     const fz0 = Math.round((plan.cz - FAR / 2) / C) * C;
@@ -73,7 +76,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     const R = Math.ceil(G.R / C) * C;
     const gx0 = Math.round((plan.cx - R) / C) * C;
     const gz0 = Math.round((plan.cz - R) / C) * C;
-    g.add(groundGrid(gx0, gz0, gx0 + 2 * R, gz0 + 2 * R, C, fx0, fz0, FAR, mat(farTex), [nx0, nz0, nx0 + size, nz0 + size]));
+    g.add(groundGrid(gx0, gz0, gx0 + 2 * R, gz0 + 2 * R, C, fx0, fz0, FAR, mat(farTex), [nx0, nz0, nx0 + size, nz0 + size], terr, terr ? 2 : 1));
     g.add(buildGrassTufts(track, plan, barrierR));
     addGrassField(g, track, plan, barrierR, nearTex, nx0, nz0, size);
     return g;
@@ -93,7 +96,8 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   // 1,4 km a profundidade interpolada perdia precisão e, com a câmara baixa, a relva
   // (7 mm abaixo) chegava a tapar o piso da pista
   const R = G.R;
-  const N = G.N;
+  // com terreno: quadrados de ~6,7 m em vez de 20 (o terreno só existe até ~radius + 125 m)
+  const N = terr ? G.N * 3 : G.N;
   const pos: number[] = [];
   const uv: number[] = [];
   const nrm: number[] = [];
@@ -102,9 +106,10 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     for (let i = 0; i <= N; i++) {
       const x = plan.cx - R + (2 * R * i) / N;
       const z = plan.cz - R + (2 * R * j) / N;
-      pos.push(x, -0.005, z);
+      pos.push(x, -0.005 + groundY(terr, x, z), z);
       uv.push((x - x0) / size, 1 - (z - z0) / size);
-      nrm.push(0, 1, 0);
+      const [ax, ay, az] = terrainNormal(terr, x, z);
+      nrm.push(ax, ay, az);
     }
   }
   for (let j = 0; j < N; j++) {
@@ -133,8 +138,18 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
 function addGrassField(g: THREE.Group, track: Track, plan: EnvPlan, barrierR: number, tex: THREE.Texture, x0: number, z0: number, size: number): void {
   if (!FX.grassField) return;
   const mask = buildGrassMask(track, plan, x0, z0, size, barrierR);
-  const field = buildGrassField(track, mask, { tex, x0, z0, size });
+  const field = buildGrassField(track, mask, { tex, x0, z0, size }, terrainFor(track, plan));
   if (field) g.add(field);
+}
+
+/** normal do chão a partir do gradiente da altura do terreno */
+function terrainNormal(t: Terrain | null, x: number, z: number): [number, number, number] {
+  if (!t) return [0, 1, 0];
+  const e = 1;
+  const dx = (t.h(x + e, z) - t.h(x - e, z)) / (2 * e);
+  const dz = (t.h(x, z + e) - t.h(x, z - e)) / (2 * e);
+  const l = Math.hypot(dx, 1, dz);
+  return [-dx / l, 1 / l, -dz / l];
 }
 
 /**
@@ -144,6 +159,7 @@ function addGrassField(g: THREE.Group, track: Track, plan: EnvPlan, barrierR: nu
 function groundGrid(
   x0: number, z0: number, x1: number, z1: number, C: number,
   tx0: number, tz0: number, tsize: number, material: THREE.Material, hole: [number, number, number, number] | null,
+  terr: Terrain | null = null, sub = 1,
 ): THREE.Mesh {
   const pos: number[] = [];
   const uv: number[] = [];
@@ -154,10 +170,18 @@ function groundGrid(
     for (let i = 0; i < nx; i++) {
       const ax = x0 + i * C, az = z0 + j * C;
       if (hole && ax >= hole[0] - 1e-6 && ax + C <= hole[2] + 1e-6 && az >= hole[1] - 1e-6 && az + C <= hole[3] + 1e-6) continue;
-      for (const [x, z] of [[ax, az], [ax, az + C], [ax + C, az], [ax + C, az], [ax, az + C], [ax + C, az + C]]) {
-        pos.push(x, -0.005, z);
-        uv.push((x - tx0) / tsize, 1 - (z - tz0) / tsize);
-        nrm.push(0, 1, 0);
+      // cada quadrado em sub × sub (a seguir o terreno)
+      const c = C / sub;
+      for (let sj = 0; sj < sub; sj++) {
+        for (let si = 0; si < sub; si++) {
+          const bx = ax + si * c, bz = az + sj * c;
+          for (const [x, z] of [[bx, bz], [bx, bz + c], [bx + c, bz], [bx + c, bz], [bx, bz + c], [bx + c, bz + c]]) {
+            pos.push(x, -0.005 + groundY(terr, x, z), z);
+            uv.push((x - tx0) / tsize, 1 - (z - tz0) / tsize);
+            const [nx, ny, nz] = terrainNormal(terr, x, z);
+            nrm.push(nx, ny, nz);
+          }
+        }
       }
     }
   }
@@ -537,6 +561,7 @@ export function surfaceRuns(track: Track): { from: number; to: number; surface: 
 
 /** Tufos de relva (instanciados) nas bermas e espalhados pelo recinto. */
 function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.InstancedMesh {
+  const terr = terrainFor(track, plan);
   const rnd = mulberry32(21);
   const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
   const edge = track.halfWidth + barrierR;
@@ -612,7 +637,7 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
     const w = (0.12 + rnd() * 0.2) * big;
     const h = (0.05 + rnd() * rnd() * 0.12) * big;
     quat.setFromAxisAngle(up, rnd() * Math.PI);
-    m.compose(p.set(x, 0, z), quat, sc.set(w, h, w));
+    m.compose(p.set(x, groundY(terr, x, z), z), quat, sc.set(w, h, w));
     mesh.setMatrixAt(i, m);
     if (dry && big < 1) col.setHSL(0.12 + rnd() * 0.05, 0.3 + rnd() * 0.15, 0.42 + rnd() * 0.12);
     else col.setHSL(0.23 + rnd() * 0.06, 0.45 + rnd() * 0.2, 0.3 + rnd() * 0.14);

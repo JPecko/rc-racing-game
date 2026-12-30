@@ -5,6 +5,7 @@ import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import { FX } from './fx/settings';
 import { type EnvPlan, type RockSpot, TREE_MODELS } from './layout';
 import { mulberry32 } from './textures';
+import { type Terrain, cachedTerrain, groundY } from './terrain';
 import { addWindSway } from './wind';
 
 /**
@@ -145,6 +146,7 @@ function prepareMaterial(mat: THREE.Material): void {
 
 /** árvores digitalizadas, ou null se o modelo não carregou (fica o procedimental) */
 export function buildScannedTrees(plan: EnvPlan): THREE.Group | null {
+  const terr = cachedTerrain(plan);
   const gltf = getLoadedGLTF(ENV_ASSETS.trees);
   if (!gltf) return null;
   const models = TREE_MODELS.map((m) => lodParts(gltf, m.name));
@@ -170,8 +172,8 @@ export function buildScannedTrees(plan: EnvPlan): THREE.Group | null {
       const s = t.s * model.scale;
       // inclinação muito ligeira: nenhuma árvore cresce a prumo perfeito
       e.set((t.tint - 0.5) * 0.06, t.rot, (((t.tint * 7.3) % 1) - 0.5) * 0.06, 'YXZ');
-      base.compose(v.set(t.x, -0.06 * s, t.z), q.setFromEuler(e), sc.set(s, s * (0.92 + t.tint * 0.16), s));
-      positions.push(t.x, model.crown[1] * s, t.z);
+      base.compose(v.set(t.x, -0.06 * s + groundY(terr, t.x, t.z), t.z), q.setFromEuler(e), sc.set(s, s * (0.92 + t.tint * 0.16), s));
+      positions.push(t.x, model.crown[1] * s + groundY(terr, t.x, t.z), t.z);
       return base.clone();
     });
     const levels: LodLevel[] = [];
@@ -233,13 +235,14 @@ const SMALL = ['rock_07', 'moss_b', 'moss_d', 'moss_f', 'moss_e'];
 
 export function buildRocks(plan: EnvPlan): THREE.Object3D {
   const gltf = getLoadedGLTF(ENV_ASSETS.rocks);
-  return (gltf && buildScannedRocks(plan, gltf)) ?? buildProceduralRocks(plan.rocks);
+  return (gltf && buildScannedRocks(plan, gltf)) ?? buildProceduralRocks(plan.rocks, cachedTerrain(plan));
 }
 
 /** abaixo deste tamanho (m) as pedras usam a malha leve (_lod1): vêem-se sempre pequenas */
 const SMALL_ROCK = 0.45;
 
 function buildScannedRocks(plan: EnvPlan, gltf: GLTF): THREE.Group | null {
+  const terr = cachedTerrain(plan);
   const names = [...new Set([...BOULDERS, ...SMALL])];
   const models = new Map<string, { lods: ModelPart[][]; size: number; height: number }>();
   for (const name of names) {
@@ -279,7 +282,7 @@ function buildScannedRocks(plan: EnvPlan, gltf: GLTF): THREE.Group | null {
         const rnd = mulberry32(r.variant + 1);
         e.set((rnd() - 0.5) * 0.16, r.rot, (rnd() - 0.5) * 0.16, 'YXZ');
         // enterrada ~22% da altura: assenta no chão sem a base à vista
-        m4.compose(v.set(r.x, -0.22 * model.height * s, r.z), q.setFromEuler(e), sc.set(s, s * (0.85 + rnd() * 0.3), s));
+        m4.compose(v.set(r.x, -0.22 * model.height * s + groundY(terr, r.x, r.z), r.z), q.setFromEuler(e), sc.set(s, s * (0.85 + rnd() * 0.3), s));
         m4.multiply(part.matrix);
         mesh.setMatrixAt(i, m4);
         mesh.setColorAt(i, col.setScalar(0.85 + rnd() * 0.25));
@@ -294,7 +297,7 @@ function buildScannedRocks(plan: EnvPlan, gltf: GLTF): THREE.Group | null {
 }
 
 /** recurso sem ficheiros: pedras de icosaedro deformado, nos mesmos sítios */
-function buildProceduralRocks(rocks: RockSpot[]): THREE.Object3D {
+function buildProceduralRocks(rocks: RockSpot[], terr: Terrain | null): THREE.Object3D {
   if (rocks.length === 0) return new THREE.Group();
   const geo = new THREE.IcosahedronGeometry(0.5, 1);
   const p = geo.attributes.position;
@@ -315,7 +318,7 @@ function buildProceduralRocks(rocks: RockSpot[]): THREE.Object3D {
   const sc = new THREE.Vector3();
   const col = new THREE.Color();
   rocks.forEach((r, i) => {
-    m4.compose(v.set(r.x, 0, r.z), q.setFromAxisAngle(up, r.rot), sc.set(r.size, r.size * 0.6, r.size * 0.8));
+    m4.compose(v.set(r.x, groundY(terr, r.x, r.z), r.z), q.setFromAxisAngle(up, r.rot), sc.set(r.size, r.size * 0.6, r.size * 0.8));
     mesh.setMatrixAt(i, m4);
     mesh.setColorAt(i, col.setScalar(0.8 + ((r.variant * 0.37) % 0.4)));
   });
