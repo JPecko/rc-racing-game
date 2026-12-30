@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PROBE, probeAllowed } from './light/probe';
 
 /**
  * Reflexos dinâmicos do carro: uma câmara cúbica no centro do carro captura o que
@@ -17,6 +18,9 @@ import * as THREE from 'three';
  * o disco do sol é desligado (o brilho do sol já vem da luz direcional; no PMREM só
  * dava "fireflies") e os objetos na camada {@link NO_REFLECTION_LAYER} ficam de fora
  * (o próprio carro, o fantasma, o pó).
+ *
+ * Só no nível de gráficos Alto (light/probe.ts): no Médio e no Baixo fica
+ * desligada e o veículo usa o ambiente global, como o resto da cena.
  */
 
 export type ReflectionQuality = 'off' | 'low' | 'high';
@@ -63,8 +67,9 @@ export function reflectionQualityFromUrl(search = location.search): ReflectionQu
   return null;
 }
 
-/** qualidade por omissão: baixa em telemóveis/tablets, alta no resto */
+/** qualidade por omissão: desligada fora do nível Alto; baixa em telemóveis/tablets, alta no resto */
 export function defaultReflectionQuality(): ReflectionQuality {
+  if (!probeAllowed()) return 'off';
   const mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
   return mobile ? 'low' : 'high';
 }
@@ -114,6 +119,8 @@ export class CarReflections {
   private readonly halfFloat: boolean;
   private scale: ReflectionScale = RC_SCALE;
   private cycleCalls = 0;
+  /** frames de pausa que faltam antes do próximo ciclo (PROBE.idleFrames) */
+  private idle = 0;
   private cycleMs = 0;
   readonly stats: ReflectionStats = { quality: 'off', callsPerCycle: 0, cpuMsPerCycle: 0, framesPerCycle: 0 };
 
@@ -172,6 +179,11 @@ export class CarReflections {
   update(carX: number, carZ: number, vx = 0, vz = 0, dt = 0): boolean {
     const cam = this.cubeCamera;
     if (!cam || !this.cubeTarget || !this.pmrem) return false;
+    if (this.face === 0 && this.ready && this.idle > 0) {
+      this.idle--;
+      return false;
+    }
+    const facesPerFrame = PROBE.facesPerFrame.value > 0 ? Math.round(PROBE.facesPerFrame.value) : this.spec.facesPerFrame;
     const t0 = performance.now();
     const r = this.renderer;
     const calls0 = r.info.render.calls;
@@ -179,7 +191,7 @@ export class CarReflections {
     if (this.face === 0) {
       // ~1,5 ciclos de avanço, limitado a 0,6 m (não capturar do outro lado de uma barreira)
       const speed = Math.hypot(vx, vz);
-      let lead = 1.5 * Math.ceil(6 / this.spec.facesPerFrame) * Math.min(dt, 1 / 20);
+      let lead = 1.5 * Math.ceil(6 / facesPerFrame) * Math.min(dt, 1 / 20);
       const { maxLead, height } = this.scale;
       if (speed * lead > maxLead) lead = maxLead / speed;
       this.center.set(carX + vx * lead, height, carZ + vz * lead);
@@ -204,7 +216,7 @@ export class CarReflections {
       this.face = 6;
     } else {
       const cams = cam.children as THREE.PerspectiveCamera[];
-      const end = Math.min(6, this.face + this.spec.facesPerFrame);
+      const end = Math.min(6, this.face + facesPerFrame);
       for (; this.face < end; this.face++) {
         r.setRenderTarget(this.cubeTarget, this.face);
         r.render(this.scene, cams[this.face]);
@@ -223,6 +235,7 @@ export class CarReflections {
       this.face = 0;
       fresh = !this.ready;
       this.ready = true;
+      this.idle = Math.round(PROBE.idleFrames.value);
     }
 
     this.cycleCalls += r.info.render.calls - calls0;
@@ -230,7 +243,7 @@ export class CarReflections {
     if (cycleDone) {
       this.stats.callsPerCycle = this.cycleCalls;
       this.stats.cpuMsPerCycle = this.cycleMs;
-      this.stats.framesPerCycle = Math.ceil(6 / this.spec.facesPerFrame);
+      this.stats.framesPerCycle = Math.ceil(6 / facesPerFrame) + Math.round(PROBE.idleFrames.value);
     }
     return fresh;
   }

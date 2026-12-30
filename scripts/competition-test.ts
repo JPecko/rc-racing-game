@@ -26,6 +26,7 @@ import {
   heatMultiplier,
   recordRun,
   standings,
+  provisionalStandings,
   type Competition,
   type RunResult,
 } from '../src/game/competition';
@@ -261,6 +262,27 @@ check('modo desligado', ghostsForRun(make(2, 'off'), gs, 1).length === 0);
   check('pontos: manga a dobrar F1 50/36/30', JSON.stringify(byId(1)) === JSON.stringify({ 2: 50, 0: 36, 1: 30 }));
   const st = standings(f);
   check('pontos: geral 61 (Ana) / 50 (Carla) / 48 (Bruno)', st.map((x) => `${x.player.id}:${x.points}`).join() === '0:61,2:50,1:48');
+}
+
+// classificação provisória: a geral e o lugar na manga com o tempo projetado, sem mexer na competição
+{
+  console.log('\nclassificação provisória');
+  const pc = createCompetition({ trackId: 't', trackName: 'P', players: players.slice(0, 3), laps: 1, heats: 2, ghosts: 'off', startOrder: 'fixed', points: 'f1' });
+  for (const t of [60, 62, 64]) recordRun(pc, run(t)); // manga 1: Ana 25, Bruno 18, Carla 15
+  recordRun(pc, run(70)); // manga 2: Ana já correu (70)
+  const me = currentPlayer(pc)!;
+  const snapshot = JSON.stringify(pc);
+  const none = provisionalStandings(pc, null);
+  check('sem projeção: a geral atual, sem ganhos nem lugar na manga', none.heatPosition == null && none.rows.every((r) => r.gain === 0 && r.move === 0) && none.rows[0].standing.player.id === 0);
+  const fast = provisionalStandings(pc, 65);
+  const mine = fast.rows.find((r) => r.me)!;
+  check('projeção mais rápida: 1.º na manga (de 2), +25 pontos', fast.heatPosition === 1 && fast.heatOf === 2 && mine.gain === 25 && mine.standing.player.id === me.id, JSON.stringify({ hp: fast.heatPosition, of: fast.heatOf, gain: mine.gain }));
+  // Bruno 18 + 25 = 43 empata com a Ana (25 + 18): fica atrás pelo melhor tempo (62 contra 60)
+  const ana = fast.rows.find((r) => r.standing.player.id === 0)!;
+  check('projeção mais rápida: empata com a líder e desempata pelo melhor tempo', mine.standing.points === 43 && ana.standing.points === 43 && ana.standing.position === 1 && mine.standing.position === 2, `${mine.standing.points}/${ana.standing.points}`);
+  const slow = provisionalStandings(pc, 90).rows.find((r) => r.me)!;
+  check('projeção mais lenta: 2.º na manga, +18', slow.gain === 18);
+  check('a competição não muda', JSON.stringify(pc) === snapshot);
 }
 
 if (failures) {

@@ -361,6 +361,39 @@ export function standings(c: Competition): Standing[] {
   return table;
 }
 
+/**
+ * Classificação provisória durante a tentativa do piloto atual: a geral e o
+ * lugar na manga como se acabasse com `time` (null = desistência ainda não,
+ * só a geral atual). Não mexe na competição.
+ */
+export function provisionalStandings(c: Competition, time: number | null): { rows: { standing: Standing; gain: number; move: number; me: boolean }[]; heatPosition: number | null; heatOf: number } {
+  const p = currentPlayer(c);
+  const before = standings(c);
+  const heat = c.heat;
+  let after = before;
+  let heatPosition: number | null = null;
+  const ranHeat = c.results[heat]?.filter((r) => r != null).length ?? 0;
+  if (p && time != null && heat < c.config.heats) {
+    const results = c.results.map((r) => [...r]);
+    results[heat][p.id] = { time, laps: [], bestLap: null };
+    const hyp: Competition = { ...c, results };
+    after = standings(hyp);
+    heatPosition = heatClassification(hyp, heat).find((e) => e.player.id === p.id)?.position ?? null;
+  }
+  const beforePos = new Map(before.map((s) => [s.player.id, s.position]));
+  const beforePts = new Map(before.map((s) => [s.player.id, s.points]));
+  return {
+    rows: after.map((s) => ({
+      standing: s,
+      me: s.player.id === p?.id,
+      gain: s.points - (beforePts.get(s.player.id) ?? 0),
+      move: (beforePos.get(s.player.id) ?? s.position) - s.position,
+    })),
+    heatPosition,
+    heatOf: ranHeat + (p ? 1 : 0),
+  };
+}
+
 /* ---------- gravação (localStorage) ---------- */
 
 const KEY = 'rc.competition';

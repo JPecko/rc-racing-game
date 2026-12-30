@@ -15,8 +15,8 @@ import { listCustomTracks, onCustomTracksChanged } from './customTracks';
 export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
 
 /**
- * Pistas de kart (protótipo: só no contra-relógio, num grupo à parte; a
- * competição de kart entra com a fase 6 do docs/plano-kart.md).
+ * Pistas de kart: no contra-relógio e na competição, num grupo à parte
+ * ("Kart 125"); uma competição corre-se toda com o mesmo veículo.
  */
 export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA];
 

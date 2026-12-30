@@ -18,6 +18,33 @@ export interface RunSpec {
   reversed?: boolean;
   /** inverte o sentido ao fim desta volta (o piloto dá meia-volta); 0/em falta = nunca */
   flipAt?: number;
+  /**
+   * Classificação provisória: a geral e o lugar na manga se a tentativa acabar
+   * com `time` (tempo total projetado; null = ainda sem projeção). Em falta = sem tabela.
+   */
+  provisional?: (time: number | null) => Provisional;
+}
+
+/** uma linha da classificação geral provisória */
+export interface ProvisionalRow {
+  position: number;
+  name: string;
+  color: string;
+  /** o piloto desta tentativa */
+  me: boolean;
+  points: number;
+  /** pontos que ganha nesta manga (só o piloto atual, projetados) */
+  gain: number;
+  /** lugares ganhos (+) ou perdidos (−) em relação à geral antes da tentativa */
+  move: number;
+}
+
+export interface Provisional {
+  rows: ProvisionalRow[];
+  /** lugar na manga entre quem já a correu (com o tempo projetado); null = sem projeção */
+  heatPosition: number | null;
+  /** quantos já correram a manga, contando com o piloto atual */
+  heatOf: number;
 }
 
 export interface RunOutcome {

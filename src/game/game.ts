@@ -12,9 +12,13 @@ import { buildTrackScene } from '../render/trackMesh';
 import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
 import { Dust } from '../render/dust';
 import { SkySystem, SUN_DIR } from '../render/sky';
-import { ENV_INTENSITY, LightRig } from '../render/light/lightRig';
+import { LightRig } from '../render/light/lightRig';
 import { SkidMarks } from '../render/skidMarks';
 import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
+// luz fotorrealista (materiais e reflexos): intensidade da sonda, afinação dos materiais, ?matdebug
+import { probeIntensity } from '../render/light/probe';
+import { updateMaterialTuning } from '../render/light/materialPhys';
+import { applyMaterialDebug, materialDebugMode } from '../render/light/materialDebug';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
 import { clearEnvironmentLod, updateEnvironmentLod } from '../render/vegetation';
 import { Keyboard } from './input';
@@ -30,15 +34,13 @@ import { driverSignals } from '../render/onboardHead';
 import { Debris, type DebrisWheel } from '../render/fx/debris';
 import { CockpitSoundModel } from '../audio/cockpitSoundModel';
 import type { PlayerSettings } from './settings';
-import type { GameMode, RunOutcome, RunSpec } from './run';
+import type { GameMode, Provisional, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
 import { gridIndex, RaceSession, type RaceEvent } from './race';
 import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
-/** intensidade do mapa de reflexos dinâmicos nos materiais do carro (= scene.environmentIntensity: unidades físicas) */
-const CAR_ENV_INTENSITY = ENV_INTENSITY;
 /** frames mais lentos do que isto (s) contam para baixar a qualidade dos reflexos */
 const SLOW_FRAME = 1 / 40;
 
@@ -119,6 +121,9 @@ export class Game {
   /* ---- competição: tentativa de manga em curso (null = contra-relógio) ---- */
   private race: RaceSession | null = null;
   private runSpec: RunSpec | null = null;
+  /** última classificação provisória (atualizada 4×/s) */
+  private provisional: Provisional | null = null;
+  private provisionalAt = 0;
   private runDone: ((outcome: RunOutcome) => void) | null = null;
   private readonly raceRecorder = new GhostRecorder();
   /** trajetória da tentativa atual, fechada na meta */
@@ -320,7 +325,7 @@ export class Game {
     this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     hideFromReflections(this.vehicleHolder);
-    this.carMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
+    this.carMesh.setEnvMap(this.reflections.texture, probeIntensity(this.scene));
   }
 
   get bestTime(): number | null {
@@ -392,6 +397,8 @@ export class Game {
     this.clearRaceGhosts();
     this.race = new RaceSession(this.track, spec.laps, undefined, undefined, spec.reversed ?? false, spec.flipAt ?? 0);
     this.runSpec = spec;
+    this.provisional = null;
+    this.provisionalAt = 0;
     this.runDone = onDone;
     this.raceGhost = null;
     this.raceLaps.length = 0;
@@ -400,8 +407,8 @@ export class Game {
     // fantasmas dos adversários (escondidos até ao verde)
     for (const lap of spec.ghosts) {
       const mesh = createVehicleMesh(this.track.disc, lap.color, true);
+      // (os fantasmas ficam com o ambiente global: a sonda está no carro do jogador)
       hideFromReflections(mesh.root);
-      mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
       this.scene.add(mesh.root);
       this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt) });
@@ -512,7 +519,6 @@ export class Game {
     if (this.best) {
       this.ghostMesh = createVehicleMesh(this.track.disc, this.best.color, true);
       hideFromReflections(this.ghostMesh.root);
-      this.ghostMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       this.scene.add(this.ghostMesh.root);
       this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
     }
@@ -612,13 +618,18 @@ export class Game {
     console.info(`Reflexos: qualidade ${q} → ${next} (frames lentos)`);
   }
 
-  /** aplica o mapa de reflexos atual (ou nenhum: scene.environment) ao carro e ao fantasma */
+  /**
+   * aplica o mapa de reflexos atual (ou nenhum: scene.environment) ao carro do jogador;
+   * os fantasmas estão noutros sítios da pista e ficam sempre com o ambiente global
+   */
   private applyReflections(): void {
-    const tex = this.reflections.texture;
-    this.carMesh.setEnvMap(tex, CAR_ENV_INTENSITY);
-    this.ghostMesh?.setEnvMap(tex, CAR_ENV_INTENSITY);
-    for (const g of this.raceGhosts) g.mesh.setEnvMap(tex, CAR_ENV_INTENSITY);
+    this.envIntensity = probeIntensity(this.scene);
+    this.carMesh.setEnvMap(this.reflections.texture, this.envIntensity);
   }
+  /** intensidade aplicada à sonda (segue scene.environmentIntensity; ver light/probe.ts) */
+  private envIntensity = -1;
+  /** ?matdebug: os materiais novos (veículos, pista) trocam-se de 32 em 32 frames */
+  private matDebugFrame = 0;
 
   private readonly events: LapEvent[] = [];
   /** som: modelo do carro, contacto com a barreira e maior impacto desde o último frame */
@@ -934,6 +945,10 @@ export class Game {
 
     // nível de detalhe das árvores digitalizadas, pela distância à câmara
     updateEnvironmentLod(this.rig.camera, this.track.disc.fx.vegetationLod);
+    // luz fotorrealista: ?tune nos materiais, a sonda acompanha a intensidade do ambiente, ?matdebug
+    updateMaterialTuning();
+    if (this.reflections.texture && probeIntensity(this.scene) !== this.envIntensity) this.applyReflections();
+    if (materialDebugMode && (this.matDebugFrame++ & 31) === 0) applyMaterialDebug(this.scene);
     this.renderer.info.reset();
     // ?stats: espera pela GPU antes/depois de cada passagem para medir o tempo real (ms)
     const t0 = this.gpuSync();
@@ -1010,12 +1025,37 @@ export class Game {
 
     // torre de tempos: posição na manga pela distância de corrida no mesmo instante
     // (quem já acabou fica à frente de quem ainda corre, por tempo total)
+    const spec = this.runSpec!;
+    // tempo total projetado: o real no fim; senão pelo fantasma mais rápido; senão pelo ritmo (depois de 15 % da manga)
+    const total = this.track.length * race.laps;
+    let projected: number | null = myTime;
+    if (projected == null && race.phase === 'racing') {
+      const g = ref ? gapTo({ ref: ref.ref, lap: ref.ghost }) : null;
+      if (ref && g != null) projected = ref.ghost.time + g;
+      else if (myDist > total * 0.15 && race.time > 1) projected = (race.time * total) / myDist;
+    }
+    const lapSub = race.phase === 'finished' ? 'acabou' : race.currentLap === race.laps && race.phase === 'racing' ? 'última volta' : '';
+    // tabela provisória: 4 vezes por segundo chega (o DOM só muda quando a tabela muda)
+    let heatPos: number | null = null;
+    let heatOf = 0;
+    if (spec.provisional) {
+      const now = performance.now();
+      if (now - this.provisionalAt > 250 || race.phase === 'finished') {
+        this.provisionalAt = now;
+        this.provisional = spec.provisional(projected);
+        this.hud.setStandings(this.provisional.rows);
+      }
+      heatPos = this.provisional?.heatPosition ?? null;
+      heatOf = this.provisional?.heatOf ?? 0;
+    } else this.hud.setStandings(null);
+
     if (this.raceGhosts.length === 0) {
       this.hud.setTower(null);
       this.hud.setPosition(null);
+      // sem fantasmas: o lugar na manga entre quem já a correu, pelo tempo projetado
+      this.hud.setCorner(heatPos, heatOf, heatPos == null ? (spec.provisional ? 'a calcular pelo ritmo' : '') : myTime != null ? 'na manga' : 'na manga, pelo ritmo', race.currentLap, race.laps, lapSub);
       return;
     }
-    const spec = this.runSpec!;
     const entries = [
       { row: { name: spec.player.name, color: spec.player.color, me: true, gap: null, done: myTime != null } as TowerRow, time: myTime, dist: myDist },
       ...this.raceGhosts.map((g) => {
@@ -1029,7 +1069,9 @@ export class Game {
     ];
     entries.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.dist - a.dist));
     this.hud.setTower(entries.map((e) => e.row));
-    this.hud.setPosition(entries.findIndex((e) => e.row.me) + 1, entries.length);
+    const livePos = entries.findIndex((e) => e.row.me) + 1;
+    this.hud.setPosition(livePos, entries.length);
+    this.hud.setCorner(livePos, entries.length, 'em pista, com os fantasmas', race.currentLap, race.laps, lapSub);
   }
 
   private readonly frameInfo = {
