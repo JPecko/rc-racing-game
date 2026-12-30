@@ -9,7 +9,7 @@ import { createHeatHaze } from './heatHaze';
 import { createGodRays } from './godRays';
 import { createMotionBlur } from './motionBlur';
 import { createCockpitLight } from './cockpitLight';
-import { createAdaptiveOutputPass, EyeAdaptationPass } from './eyeAdaptation';
+import { createAdaptiveOutputPass, EyeAdaptationPass, LIGHT_DEBUG } from './eyeAdaptation';
 
 /**
  * Desenha a cena no alvo próprio (HDR, MSAA, profundidade fixa para os
@@ -67,8 +67,10 @@ export class PostPipeline {
     sunDir: THREE.Vector3,
     playerCar: THREE.Object3D,
   ) {
-    // ?post=on: usa o pipeline mesmo sem efeitos (para comparar com o render direto)
-    const force = new URLSearchParams(location.search).get('post') === 'on';
+    // ?post=on: usa o pipeline mesmo sem efeitos (para comparar com o render direto);
+    // ?lightdebug também (a falsa cor da luminância está no OutputPass)
+    const q = new URLSearchParams(location.search);
+    const force = q.get('post') === 'on' || q.has('lightdebug');
     const wanted = force || FX.heatHaze || FX.godRays || FX.motionBlur;
     if (!wanted) return;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -129,5 +131,27 @@ export class PostPipeline {
       this.adaptation.dt = frame.dt;
     }
     this.composer.render(frame.dt);
+    if (LIGHT_DEBUG && ++this.debugFrames % 20 === 3) this.showLightDebug();
+  }
+
+  private debugFrames = 0;
+  private debugBox: HTMLElement | null = null;
+
+  /** ?lightdebug: legenda da falsa cor e leitura da medição da luz (lê píxeis: só para depuração) */
+  private showLightDebug(): void {
+    if (!this.debugBox) {
+      this.debugBox = document.createElement('div');
+      this.debugBox.style.cssText =
+        'position:fixed;left:8px;bottom:8px;z-index:60;background:rgba(0,0,0,.75);color:#fff;font:12px/1.4 monospace;padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+      document.body.appendChild(this.debugBox);
+    }
+    const d = this.adaptation?.readDebug(this.renderer);
+    const base = this.renderer.toneMappingExposure;
+    // EV100 da cena pela luminância média medida (unidades da cena = cd/m² / (1,2·2^15); medidor K = 12,5)
+    const ev = d ? Math.log2((d.avgLum * 1.2 * 32768 * 100) / 12.5) : NaN;
+    this.debugBox.textContent =
+      'falsa cor (EV vs. cinzento 18%): azul ≤−4 · ciano −2 · verde 0 · amarelo +2 · vermelho +3 · magenta queimado\n' +
+      `exposição base ${base.toFixed(3)} (${Math.log2(base).toFixed(2)} EV)` +
+      (d ? ` · lum. média ${d.avgLum.toFixed(4)} (EV100 da cena ${ev.toFixed(2)}) · adaptação ×${d.exposure.toFixed(3)} (alvo ×${d.target.toFixed(3)})` : ' · adaptação desligada');
   }
 }

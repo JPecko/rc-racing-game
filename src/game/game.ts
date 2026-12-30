@@ -11,7 +11,8 @@ import { WheelSurfaceSampler } from '../track/surfaceSampler';
 import { buildTrackScene } from '../render/trackMesh';
 import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
 import { Dust } from '../render/dust';
-import { HAZE_COLOR, SkySystem, SUN_DIR } from '../render/sky';
+import { SkySystem, SUN_DIR } from '../render/sky';
+import { LightRig } from '../render/light/lightRig';
 import { SkidMarks } from '../render/skidMarks';
 import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
 // luz fotorrealista (materiais e reflexos): intensidade da sonda, afinação dos materiais, ?matdebug
@@ -64,6 +65,8 @@ export class Game {
   private readonly scene = new THREE.Scene();
   /** luz do sol e sombras em tempo real (fx/sunShadows.ts) */
   private readonly shadows: SunShadows;
+  /** sol, céu, IBL, neblina e exposição (render/light) */
+  private readonly light: LightRig;
   /** poças com ondulação (fx/puddles.ts) */
   private readonly puddles = new Puddles();
   private readonly puddleCar: PuddleCar = { x: 0, z: 0, y: 0, vx: 0, vz: 0, speed: 0, wheels: new Float32Array(8) };
@@ -161,18 +164,16 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.85;
+    // tone mapping (AgX fílmico), exposição (EV100) e espaço de cor de saída: LightRig (render/light)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // vários renders por frame (reflexos): o contador de chamadas é reposto à mão em render()
     this.renderer.info.autoReset = false;
 
-    // céu físico + mapa de ambiente (reflexos e luz ambiente), neblina da cor do horizonte
+    // céu físico + sol + mapa de ambiente (IBL com o ressalto do chão) + neblina física;
+    // sem HemisphereLight: a luz ambiente é só o IBL (as sombras ficam com o céu e o ressalto)
     this.scene.add(this.skySystem.sky);
-    this.skySystem.applyEnvironment(this.renderer, this.scene);
-    this.scene.fog = new THREE.Fog(HAZE_COLOR, 70, 480);
-    this.scene.add(new THREE.HemisphereLight('#d6e8ff', '#4d5a34', 0.45));
     this.shadows = new SunShadows(this.renderer, this.scene);
+    this.light = new LightRig(this.renderer, this.scene, this.skySystem, this.shadows.sun);
 
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
@@ -852,6 +853,7 @@ export class Game {
       this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
+    this.light.update();
     // câmara de bordo: o mapa de sombras do carro aperta-se à volta do cockpit (braços nas luvas e no painel)
     const fwdX = Math.cos(car.yaw);
     const fwdZ = -Math.sin(car.yaw);
