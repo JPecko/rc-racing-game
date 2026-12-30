@@ -21,6 +21,7 @@ import { updateMaterialTuning } from '../render/light/materialPhys';
 import { applyMaterialDebug, materialDebugMode } from '../render/light/materialDebug';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
 import { clearEnvironmentLod, updateEnvironmentLod } from '../render/vegetation';
+import { updateWind } from '../render/wind';
 import { Keyboard } from './input';
 import { LapTimer, type LapEvent, formatTime } from './timing';
 import { GhostRecorder, ghostPoseAt, loadGhost, saveGhost, clearGhost, type GhostLap, type GhostPose } from './ghost';
@@ -892,6 +893,7 @@ export class Game {
       this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
+    updateWind(dt);
     this.light.update();
     // câmara de bordo: o mapa de sombras do carro aperta-se à volta do cockpit (braços nas luvas e no painel)
     const fwdX = Math.cos(car.yaw);

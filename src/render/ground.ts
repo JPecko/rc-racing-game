@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
+import { addWindSway } from './wind';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS, onVenue } from './layout';
@@ -586,6 +587,7 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
     mat.onBeforeCompile = (shader) => applyLeafTranslucency(shader, 0.3);
     mat.customProgramCacheKey = () => leafCacheKey('grass-tuft');
   }
+  addWindSway(mat, 'grass');
   // recinto de chão seco: os tufos espalhados (longe da escapatória regada) são de restolho
   const dry = track.def.venue?.ground != null;
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length);

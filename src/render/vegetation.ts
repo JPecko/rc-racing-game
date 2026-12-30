@@ -5,6 +5,7 @@ import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import { FX } from './fx/settings';
 import { type EnvPlan, type RockSpot, TREE_MODELS } from './layout';
 import { mulberry32 } from './textures';
+import { addWindSway } from './wind';
 
 /**
  * Árvores e pedras digitalizadas (Poly Haven, CC0 — ver ASSETS.md), instanciadas.
@@ -135,6 +136,8 @@ function prepareMaterial(mat: THREE.Material): void {
     };
     m.customProgramCacheKey = () => leafCacheKey('foliage-card');
   }
+  // tronco e copa dobram juntos com o vento; as folhas tremem por cima
+  addWindSway(m, m.alphaTest > 0 ? 'leaves' : 'tree');
 }
 
 // ---------------------------------------------------------------------------

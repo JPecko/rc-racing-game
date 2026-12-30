@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../track/track';
 import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
+import { addWindSway } from './wind';
+import { buildFeatherFlags, buildFlagPoles, buildWindsock, type PoleSink } from './flags';
 import { FX } from './fx/settings';
 import { type EnvPlan, type Frame, toWorld } from './layout';
 import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
@@ -31,7 +33,12 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   if (plan.solarRows.length) g.add(buildSolar(plan));
   if (plan.container) g.add(buildContainer(plan.container));
   if (plan.tower) g.add(buildTower(b, plan.tower, track.def.name));
-  g.add(buildFlags(b, plan.flags, track.disc.id === 'kart' ? 'KARTING' : 'RC CLUBE'));
+  // tecidos ao vento (flags.ts); os mastros ficam no lote, fixos
+  const pole: PoleSink = (x, z, h, d) => b.add(CYL.clone().scale(d, h, d), '#cfcfcf', { x: 0, z: 0, rot: 0 }, x, h / 2, z, 'metal', 0, 0, 0, true);
+  const label = track.disc.id === 'kart' ? 'KARTING' : 'RC CLUBE';
+  g.add(buildFeatherFlags(plan.flags, label, pole));
+  g.add(buildFlagPoles(plan.flagPoles, track.def.name.toUpperCase(), pole));
+  g.add(buildWindsock(plan.windsock, pole));
   g.add(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
@@ -460,63 +467,6 @@ function buildTower(b: Batch, f: Frame, name: string): THREE.Mesh {
   return panel;
 }
 
-function buildFlags(b: Batch, flags: Frame[], label: string): THREE.Object3D {
-  if (flags.length === 0) return new THREE.Group();
-  const geos: THREE.BufferGeometry[] = [];
-  const W = 0.55;
-  const H = 1.9;
-  for (const f of flags) {
-    b.add(CYL.clone().scale(0.025, 2.6, 0.025), '#cfcfcf', f, 0, 1.3, 0, 'metal', 0, 0, 0, true);
-    // vela curvada pelo vento
-    const geo = new THREE.PlaneGeometry(W, H, 6, 1);
-    geo.translate(W / 2, 0, 0);
-    const p = geo.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const u = p.getX(i) / W;
-      p.setZ(i, Math.sin(u * Math.PI) * 0.12 * u);
-    }
-    geo.computeVertexNormals();
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(f.x, 0.62 + H / 2, f.z),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, f.rot, 0)),
-      new THREE.Vector3(1, 1, 1),
-    );
-    geo.applyMatrix4(m);
-    geos.push(geo);
-  }
-  // desenho da bandeira tipo "pena": topo curvo, cor viva e texto vertical
-  const c = makeCanvas(128, 512);
-  const ctx = c.getContext('2d')!;
-  ctx.beginPath();
-  ctx.moveTo(0, 512);
-  ctx.lineTo(0, 30);
-  ctx.quadraticCurveTo(10, 0, 70, 6);
-  ctx.quadraticCurveTo(128, 30, 128, 160);
-  ctx.lineTo(118, 512);
-  ctx.closePath();
-  ctx.fillStyle = '#d8342c';
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  ctx.fillStyle = '#f2b705';
-  ctx.fillRect(0, 430, 128, 82);
-  ctx.translate(70, 290);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 58px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, 0, 0, 330);
-  ctx.restore();
-  const tex = canvasTexture(c);
-  const mesh = new THREE.Mesh(
-    mergeGeometries(geos)!,
-    new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }),
-  );
-  mesh.castShadow = true;
-  return mesh;
-}
-
 /** vedação de rede à volta da pista, com faixas publicitárias (fictícias) */
 function buildFence(b: Batch, plan: EnvPlan, rnd: () => number, track: Track): THREE.Group {
   const g = new THREE.Group();
@@ -746,6 +696,8 @@ function buildTrees(plan: EnvPlan): THREE.Group {
     crownMat.onBeforeCompile = (shader) => applyLeafTranslucency(shader, 1);
     crownMat.customProgramCacheKey = () => leafCacheKey('crown');
   }
+  addWindSway(crownMat, 'leaves');
+  addWindSway(trunks.material as THREE.Material, 'tree');
   const pineMesh = new THREE.InstancedMesh(pineGeo, crownMat, pines.length);
   const leafyMesh = new THREE.InstancedMesh(leafyGeo, crownMat, leafy.length);
   const m = new THREE.Matrix4();

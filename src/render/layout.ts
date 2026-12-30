@@ -92,6 +92,10 @@ export interface EnvPlan {
   container: Frame | null;
   tower: Frame | null;
   flags: Frame[];
+  /** kart: mastros com bandeiras retangulares (junto à torre) */
+  flagPoles: Frame[];
+  /** kart: manga de vento */
+  windsock: Frame | null;
   tires: { x: number; z: number; h: number; rot: number }[];
   /** cantos do retângulo da vedação e aberturas (pontos onde não há rede) */
   fence: { minX: number; maxX: number; minZ: number; maxZ: number; gaps: { x: number; z: number; r: number }[] };
@@ -182,6 +186,8 @@ export function planEnvironment(track: Track): EnvPlan {
     container: null,
     tower: null,
     flags: [],
+    flagPoles: [],
+    windsock: null,
     tires: [],
     fence: { minX: minX - 4.5, maxX: maxX + 4.5, minZ: minZ - 4.5, maxZ: maxZ + 4.5, gaps: [] },
     trees: [],
@@ -399,6 +405,7 @@ function planRocks(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number)
     plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + r) ||
     plan.tires.some((t) => Math.hypot(x - t.x, z - t.z) < 0.6 + r) ||
     plan.flags.some((t) => Math.hypot(x - t.x, z - t.z) < 0.6 + r) ||
+    plan.flagPoles.some((t) => Math.hypot(x - t.x, z - t.z) < 0.8 + r) ||
     (plan.tower != null && Math.hypot(x - plan.tower.x, z - plan.tower.z) < 1.6 + r) ||
     rocks.some((o) => Math.hypot(x - o.x, z - o.z) < (o.size + r * 2) * 0.55);
   const inFence = (x: number, z: number, m: number) => x > f.minX - m && x < f.maxX + m && z > f.minZ - m && z < f.maxZ + m;
@@ -684,6 +691,41 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
         plan.blobs.push({ x: x + bx, z: z + bz, rx: 1.0, rz: 1.0, rot: 0, alpha: 0.5 });
         break;
       }
+    }
+  }
+
+  // --- mastros com bandeiras e manga de vento, em fila atrás da torre (por fora das
+  //     barreiras, longe de edifícios e tendas), alinhados com a reta da meta
+  if (plan.tower) {
+    const t = plan.tower;
+    const tx = track.tx[0];
+    const tz = track.tz[0];
+    // "para trás" da torre = para longe da pista
+    const bx = -Math.sin(t.rot);
+    const bz = -Math.cos(t.rot);
+    const free = (x: number, z: number) =>
+      edgeDist(x, z) > 3 && !onVenue(plan, x, z, 1.5) && !plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + 0.6);
+    for (const back of [3, 5, 7]) {
+      const spots = [-6, -8.5, -11].map((d) => [t.x + tx * d + bx * back, t.z + tz * d + bz * back] as const);
+      if (!spots.every(([x, z]) => free(x, z))) continue;
+      for (const [x, z] of spots) {
+        plan.flagPoles.push({ x, z, rot: 0 });
+        plan.keepOut.push({ x, z, r: 0.8 });
+      }
+      break;
+    }
+    for (const [d, back] of [
+      [7, 3],
+      [9, 5],
+      [-15, 4],
+      [12, 6],
+    ] as const) {
+      const x = t.x + tx * d + bx * back;
+      const z = t.z + tz * d + bz * back;
+      if (!free(x, z)) continue;
+      plan.windsock = { x, z, rot: 0 };
+      plan.keepOut.push({ x, z, r: 0.8 });
+      break;
     }
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND } from '../wind';
 import { SUN_DIR } from '../sky';
 
 /** nº máximo de nuvens de pó vivas (cada uma é um quadrado virado para a câmara) */
@@ -8,9 +9,8 @@ const MAX = 560;
  * partícula antiga, por isso bastam menos (menos sobreposição = menos overdraw).
  */
 const ACCEPT = 0.5;
-/** vento constante (m/s, mundo): o pó que fica no ar deriva devagar a sotavento */
-const WIND_X = 0.32;
-const WIND_Z = 0.14;
+/** fração do vento do recinto (wind.ts) que leva o pó junto ao chão (~0,3 m/s numa brisa de 4 m/s) */
+const GROUND_WIND = 0.14;
 
 /** floats por instância nos atributos dinâmicos */
 const P = 4; // centro xyz + raio
@@ -249,11 +249,11 @@ export class VolumetricDust {
       const v = i * 3;
       const seed = this.data[d + 1];
       // turbulência lenta (por nuvem) + vento que pega mais no pó já solto
-      const wind = 1 - Math.exp(-age * 1.5);
+      const wind = (1 - Math.exp(-age * 1.5)) * GROUND_WIND * WIND.speed * WIND.gust;
       const turb = 0.25 * Math.sin(t * 1.7 + seed * 40);
-      this.vel[v] = this.vel[v] * drag + (WIND_X * wind + turb * 0.4 - this.vel[v]) * (1 - drag) * 0.6;
+      this.vel[v] = this.vel[v] * drag + (WIND.dir.x * wind + turb * 0.4 - this.vel[v]) * (1 - drag) * 0.6;
       this.vel[v + 1] = this.vel[v + 1] * drag - 0.05 * dt;
-      this.vel[v + 2] = this.vel[v + 2] * drag + (WIND_Z * wind + turb * 0.3 - this.vel[v + 2]) * (1 - drag) * 0.6;
+      this.vel[v + 2] = this.vel[v + 2] * drag + (WIND.dir.y * wind + turb * 0.3 - this.vel[v + 2]) * (1 - drag) * 0.6;
       this.pos[p] += this.vel[v] * dt;
       this.pos[p + 2] += this.vel[v + 2] * dt;
       const r = this.r0[i] + this.grow[i] * (1 - Math.exp(-age * 1.1));

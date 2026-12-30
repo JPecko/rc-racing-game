@@ -366,3 +366,21 @@ As fases 1 e 2 são sequenciais e feitas diretamente: são o contrato. Depois de
 *Custo* (Chrome headless com a GPU, Apple M4 Pro, 1280×720, `?stats` mainMs = render principal com a GPU sincronizada): Baixo sem mudanças (RC 4,8 ms); Médio com a penumbra física +0,1 ms (RC 6,6 contra 6,5 ms sem ela; kart 8,2 contra 8,3, dentro do ruído); Alto com tudo +0,4 ms no RC (4,6 contra 4,2 ms sem sombras suaves/AO/contacto/SSR) e dentro do ruído no kart (8,3 contra 8,6 ms: a sonda dos reflexos, que renova 2 faces por frame, varia mais do que isto). Cada efeito sozinho fica abaixo de 0,3 ms nesta GPU; numa GPU integrada fraca conta-se ~3–5× (a pré-passagem e o GTAO são fixos à meia resolução). A pré-passagem acrescenta ~35 chamadas no RC e ~75 no kart (o opaco). Física intacta (`rc-golden-test` bit a bit).
 
 *Em aberto.* Sem TAA, o ruído das penumbras largas (copas) e do contacto fica preso ao ecrã quando a câmara anda (suave com 12 amostras + filtro bilinear); o SSR só vê o opaco (os transparentes e as folhas com alphaTest não se refletem) e usa a cor do frame anterior (um frame de atraso nos reflexos de objetos rápidos); a pré-passagem ignora deformações de vértice próprias de materiais (não há nenhuma no opaco hoje); o túnel tem 30 % de céu cozido no material e o GTAO soma-lhe a oclusão dos cantos (se escurecer demais, `LB_NO_AO` no material do túnel).
+
+## Ambiente realista (pista "usada", recinto vivo)
+
+Pedido de 2026-12-30: transformar o recinto num kartódromo real e muito usado. Karting primeiro, depois uma versão à escala nas pistas RC de asfalto.
+
+Decisões: corretores com um salto físico **muito ligeiro**; declives na própria pista só onde o traçado o indicar; terreno ondulado fora das barreiras só visual.
+
+| Fase | Conteúdo | Estado |
+|---|---|---|
+| A | Vento partilhado (`render/wind.ts`): rajadas que atravessam o recinto, balanço das árvores e da relva, pó levado pelo vento. Bandeiras em tecido animado (`render/flags.ts`): pena, mastros (kart) e manga de vento (kart) | feito |
+| A2 | Amostragem estocástica em hexágonos contra a repetição; variação macro em espaço do mundo | por fazer |
+| B | Desgaste do asfalto: fissuras em rede, fissuras seladas com betume, remendos, marcas de travagem históricas (SkidMarks pré-semeado), pó e terra nas saídas largas, rugosidade da trajetória | por fazer |
+| C | Corretores v2: perfil (dente de serra / meia-cana), lascas de tinta, borracha e sujidade; salto físico ligeiro | por fazer |
+| D | Relva densa perto da câmara, variação (trevo, seca, por cortar junto às vedações), contacto com a pista e as barreiras | por fazer |
+| E | Muros de pneus com tela, barreiras de plástico, rede, postos de comissários, placas de travagem, sinalética fictícia, detalhe dos edifícios | por fazer |
+| F | Terreno ondulado fora do corredor da pista; declives no traçado onde fizer sentido | por fazer |
+
+Vento: `?wind=0` desliga; `?wind=<m/s>` muda a velocidade média (4 m/s por omissão).
