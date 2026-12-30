@@ -12,6 +12,78 @@ import {
   type PomInputs,
 } from './fx/pomShader';
 import { NO_TILE_GLSL, textureMean } from './fx/noTile';
+import { FX } from './fx/settings';
+
+const WEAR_ON = FX.trackWear;
+
+/**
+ * Desgaste do asfalto no shader (FX.trackWear), nítido a qualquer distância:
+ *  - remendos: retângulos de asfalto de outra idade, alinhados com a pista (cortados à
+ *    serra), em coordenadas da pista (metros ao longo da volta e de través, das UV da
+ *    fita). Um em cada ~3 troços de 14 m: meia faixa ou um retângulo de 0,7–2,5 m. Os
+ *    novos são mais escuros e lisos; os velhos mais claros, oxidados e baços. A junta
+ *    à volta é selada com betume (1,2 cm, preto e um pouco brilhante)
+ *  - fissuras seladas ("tar snakes"): linhas de betume sinuosas, as curvas de nível de
+ *    um ruído deformado em espaço do mundo, só em manchas (~25 m) da pista
+ * As linhas são antisserrilhadas com fwidth e, quando ficam mais finas que um píxel,
+ *  esbatem-se para a cobertura média (sem cintilação ao longe).
+ */
+function wearCode(UV: string, XZ: string): string {
+  return /* glsl */ `
+          if (wAsph > 0.01) {
+            vec2 uvT = ${UV};
+            float sM = uvT.x * uTrackGeom.x;
+            float lat = uTrackGeom.y * (1.0 - 2.0 * uvT.y);
+            float hwT = uTrackGeom.z;
+            // remendos
+            const float CELL = 14.0;
+            float ci = floor(sM / CELL);
+            float hA = ntHash(vec2(ci, 3.7));
+            if (hA < 0.32) {
+              float hB = ntHash(vec2(ci, 9.1)), hC = ntHash(vec2(ci, 15.3)), hD = ntHash(vec2(ci, 21.9));
+              float len = 1.6 + hC * 3.9;
+              float s0 = ci * CELL + 0.5 + hB * (CELL - 1.0 - len);
+              float l0, l1;
+              if (hD < 0.45) {
+                // meia faixa (reparação de uma via inteira)
+                if (hD < 0.225) { l0 = -0.15; l1 = hwT - 0.25; } else { l0 = -hwT + 0.25; l1 = 0.15; }
+              } else {
+                float w = 0.7 + fract(hD * 13.1) * 1.8;
+                float c = (fract(hD * 7.3) - 0.5) * 2.0 * max(0.0, hwT - w * 0.5 - 0.3);
+                l0 = c - w * 0.5;
+                l1 = c + w * 0.5;
+              }
+              vec2 dd = vec2(abs(sM - (s0 + len * 0.5)) - len * 0.5, abs(lat - (l0 + l1) * 0.5) - (l1 - l0) * 0.5);
+              float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
+              float aa = fwidth(sd) + 1e-4;
+              float inside = 1.0 - smoothstep(-aa, aa, sd);
+              const float SEAM = 0.012;
+              float seam = (1.0 - smoothstep(SEAM - aa, SEAM + aa, abs(sd))) * min(1.0, SEAM * 2.0 / aa);
+              bool fresh = fract(hA * 31.7) < 0.5;
+              diffuseColor.rgb *= 1.0 + inside * wAsph * (fresh ? -0.28 : 0.14);
+              // o velho, oxidado, fica também mais cinzento (menos betume à vista)
+              if (!fresh) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.333))), inside * wAsph * 0.4);
+              wearRoughAdd += inside * wAsph * (fresh ? -0.08 : 0.06);
+              diffuseColor.rgb *= 1.0 - seam * wAsph * 0.6;
+              wearSeal = max(wearSeal, seam * wAsph);
+            }
+            // fissuras seladas: largura em metros (distância à curva de nível pelo gradiente)
+            vec2 xzS = ${XZ};
+            float dens = smoothstep(0.6, 0.78, ntNoise(xzS * 0.035 + 7.0));
+            if (dens > 0.0) {
+              float f0 = wearSnake(xzS);
+              const float E = 0.04;
+              vec2 gr = vec2(wearSnake(xzS + vec2(E, 0.0)) - f0, wearSnake(xzS + vec2(0.0, E)) - f0) / E;
+              float dm = abs(f0 - 0.5) / max(length(gr), 1e-3);
+              float hwS = 0.012 + 0.01 * ntNoise(xzS * 0.5);
+              float pw = length(fwidth(xzS)) + 1e-5;
+              float ln = (1.0 - smoothstep(hwS - pw, hwS + pw, dm)) * min(1.0, hwS * 2.0 / pw);
+              ln *= dens * wAsph;
+              diffuseColor.rgb *= 1.0 - ln * 0.55;
+              wearSeal = max(wearSeal, ln);
+            }
+          }`;
+}
 
 /**
  * Remendo ("onBeforeCompile") para materiais de chão planos (o relvado à volta da pista):
@@ -145,7 +217,17 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
  * parallax occlusion mapping: a cor, o detalhe e a normal passam a ler-se no ponto
  * onde o raio da câmara bate no relevo. Sem `pom` o shader fica como era.
  */
-export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs): void {
+/** geometria da fita do piso, para o desgaste em coordenadas da pista (remendos) */
+export interface TrackGeom {
+  /** comprimento da volta (m) */
+  length: number;
+  /** meia largura da fita (m, da linha do meio à borda da textura) */
+  edge: number;
+  /** meia largura da pista (m) */
+  halfWidth: number;
+}
+
+export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs, geom?: TrackGeom): void {
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
     uDetailMean: { value: textureMean(sharedDetailTexture()) },
@@ -153,6 +235,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
     uAsphMicro: tunedUniform(TRACK.asphaltMicro),
     uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
     uSurfRoughMin: tunedUniform(TRACK.roughMin),
+    uTrackGeom: { value: new THREE.Vector3(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1) },
     ...(pom ? pomUniforms(pom) : {}),
   };
   // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
@@ -187,7 +270,15 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         // variação da rugosidade em grande escala (asfalto mais oxidado = mais claro e baço)
         float surfMacroR = 0.0;
         float surfNi = 0.0;
-        ${NO_TILE_GLSL}${pom ? POM_FRAGMENT_DECL : ''}`,
+        // desgaste do asfalto (FX.trackWear): rugosidade dos remendos e betume das juntas e fissuras
+        uniform vec3 uTrackGeom;
+        float wearRoughAdd = 0.0;
+        float wearSeal = 0.0;
+        ${NO_TILE_GLSL}
+        float wearSnake(vec2 xz) {
+          vec2 wp = xz * 0.3 + (vec2(ntNoise(xz * 0.8), ntNoise(xz * 0.8 + 4.1)) - 0.5) * 0.3;
+          return ntNoise(wp) * 0.7 + ntNoise(wp * 2.3 + 1.7) * 0.3;
+        }${pom ? POM_FRAGMENT_DECL : ''}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -231,6 +322,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           k += mac * (wAsph * 0.07 + (wClay + wLoose) * 0.07 + wGrass * 0.07 + wCarp * 0.02);
           surfMacroR = mac * (wAsph * 0.05 + (wClay + wLoose) * 0.03);
           diffuseColor.rgb *= max(0.0, 1.0 + k);
+          ${WEAR_ON ? wearCode(UV, XZ) : ''}
           surfMicro = wAsph * dF;
           surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
         }`,
@@ -238,7 +330,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(surfRough + surfMicro * uAsphMicro + surfMacroR, uSurfRoughMin, 1.0);`,
+        roughnessFactor = mix(clamp(surfRough + surfMicro * uAsphMicro + surfMacroR + wearRoughAdd, uSurfRoughMin, 1.0), 0.32, wearSeal * 0.8);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -266,5 +358,5 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       );
     if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => (pom ? 'track-surface-v4-pom' : 'track-surface-v4');
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v5-pom' : 'track-surface-v5');
 }

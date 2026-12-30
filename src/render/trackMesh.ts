@@ -10,6 +10,7 @@ import { buildTrackFeatures } from './trackFeatures';
 import { buildCrossings } from './bridge';
 import { FX } from './fx/settings';
 import { POM_MACRO, POM_MACRO_MAX } from './fx/pomShader';
+import { buildHistoricMarks, wearProfile } from './trackWear';
 
 
 /** Constrói toda a cena estática da pista: chão, piso, barreiras, meta e recinto. */
@@ -19,6 +20,8 @@ export function buildTrackScene(track: Track): THREE.Group {
   const BARRIER_R = track.disc.track.barrierRadius;
   g.add(buildGround(track, plan, BARRIER_R));
   g.add(buildSurface(track));
+  const marks = buildHistoricMarks(track, racingLine(track), wearProfile(track, racingLine(track)));
+  if (marks) g.add(marks);
   g.add(buildTrackFeatures(track));
   g.add(buildBarrier(track, 1));
   g.add(buildBarrier(track, -1));
@@ -188,6 +191,8 @@ function surfaceMaps(
   const spacing = track.length / n;
   const hw = track.halfWidth;
   const line = racingLine(track);
+  // onde se trava, onde se curva e onde se sai largo (trackWear.ts)
+  const wear = wearProfile(track, line);
   const rnd = mulberry32(9);
   const grain = fbm(256, 32, 3, 4, 0.55);
   const mottle = fbm(256, 8, 3, 31, 0.5);
@@ -241,6 +246,9 @@ function surfaceMaps(
   const grass = rgb(SURFACES.grass.color);
   const soil = rgb('#8a7650');
   const paint = rgb('#e2e2dc');
+  // pó da pista (borracha moída e terra fina) e terra trazida pelas rodas
+  const dust = rgb('#8e897d');
+  const dirtOnAsph = rgb('#7d6a4a');
   // giz/cal das linhas: albedo ~0,72 (a cal fresca não passa de ~0,8)
   const chalk = rgb('#dcddd4');
 
@@ -266,6 +274,10 @@ function surfaceMaps(
     const s = f * track.length;
     const i = Math.min(n - 1, Math.floor(f * n));
     const lr = line[i] + (wob[x & 255] - 0.5) * 0.25;
+    const wBrake = wear.brake[i];
+    const wCorner = wear.corner[i];
+    const wExit = wear.exit[i];
+    const wExitSide = wear.exitSide[i];
     // riscas do corte da relva, de través (um corta-relva de ~1,5 m)
     const mow = Math.tanh(Math.sin((s / 1.5) * Math.PI) * 4);
     for (let y = 0; y < H; y++) {
@@ -319,13 +331,27 @@ function surfaceMaps(
           }
           case Look.Asphalt: {
             let v = 1.0 + gn * 0.08 + mt * 0.2;
-            // trajetória emborrachada
-            const rub = 0.3 * g2(o, 0.4 * ws) + 0.1 * g2(o, 0.95 * ws);
+            // trajetória emborrachada: muito mais nas travagens e nas curvas do que nas retas,
+            // e nas travagens espalhada mais para os lados (pilotos a travar em linhas diferentes)
+            const zone = 0.65 + 0.55 * Math.max(wBrake, wCorner * 0.8);
+            const rub = (0.3 * g2(o, 0.4 * ws) + 0.1 * g2(o, 0.95 * ws)) * zone + 0.07 * wBrake * g2(o, 1.5 * ws);
             v -= rub;
             // borracha e pó ("marbles") fora da trajetória, junto às barreiras
-            v += 0.14 * smoothstep(hw - 0.75 * ws, hw - 0.2, aL) * (0.5 + rnd());
+            const edgeBand = smoothstep(hw - 0.75 * ws, hw - 0.2, aL);
+            v += 0.14 * edgeBand * (0.5 + rnd());
             set(asphalt, v);
-            rough = 0.84 - rub * 0.7;
+            // pó assente onde ninguém passa: acinzentado e baço
+            const dusty = edgeBand * (1 - g2(o, 1.2 * ws)) * (0.6 + mt);
+            mix(dust, 1.0 + gn * 0.1, 0.22 * clamp01(dusty));
+            rough = 0.84 - rub * 0.7 + 0.06 * dusty;
+            // terra arrastada para o asfalto nas saídas largas (as rodas de fora saem da pista)
+            if (wExit > 0.02 && Math.sign(L) === wExitSide) {
+              const reach = 0.65 * ws;
+              const streak = tile(warpA, s * 0.12, L * 1.6, 8) * 0.7 + tile(grain, s * 0.5, L * 2, 8) * 0.6;
+              const dirt = clamp01(wExit * smoothstep(hw - reach, hw - 0.05 * ws, aL) * (streak - 0.1) * 1.6);
+              mix(dirtOnAsph, 0.95 + gn * 0.2, dirt * 0.7);
+              rough += (0.97 - rough) * dirt * 0.7;
+            }
             // trajetória ligeiramente cavada pelo uso
             if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45 * ws));
             // linha branca pintada
@@ -462,6 +488,7 @@ function buildSurface(track: Track): THREE.Mesh {
     mat,
     maps.classes,
     maps.relief ? { macro: maps.relief, length: track.length, width: hw * 2 } : undefined,
+    { length: track.length, edge: hw, halfWidth: track.halfWidth },
   );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

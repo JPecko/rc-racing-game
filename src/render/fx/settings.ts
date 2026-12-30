@@ -24,9 +24,10 @@ export type FxId =
   | 'heatHaze'
   | 'godRays'
   | 'motionBlur'
-  | 'noTile';
+  | 'noTile'
+  | 'trackWear';
 
-export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile'];
+export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile', 'trackWear'];
 
 export const FX_LABELS: Record<FxId, string> = {
   pom: 'Relevo do piso (parallax occlusion mapping)',
@@ -42,6 +43,7 @@ export const FX_LABELS: Record<FxId, string> = {
   godRays: 'Raios de sol no ar',
   motionBlur: 'Desfocagem de movimento',
   noTile: 'Texturas sem repetição e variação do chão em grande escala',
+  trackWear: 'Remendos e fissuras seladas no asfalto',
 };
 
 export type GraphicsLevel = 'high' | 'medium' | 'low';
@@ -56,7 +58,7 @@ export const GRAPHICS_LEVEL_LABELS: Record<GraphicsLevel, string> = {
 export const LEVEL_FX: Record<GraphicsLevel, FxId[]> = {
   high: [...FX_IDS],
   // Médio: só as sombras melhoram (penumbra física e mapas maiores); AO, contacto e SSR ficam no Alto
-  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile'],
+  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile', 'trackWear'],
   low: [],
 };
 
