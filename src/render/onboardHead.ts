@@ -157,12 +157,12 @@ export class OnboardHead {
 
 /**
  * Sinais da física do kart (o `DriverFrame` que a malha do kart monta para o
- * piloto), só leitura. A malha guarda-os num campo privado (`frame`): lê-se por
+ * piloto), só leitura. A malha expõe-nos em `KartMesh.signals`: lê-se por
  * aqui com verificação, para a câmara, o som e o pó usarem exatamente os mesmos
  * eventos da animação. Sem kart (RC) devolve null.
  */
 export function driverSignals(mesh: unknown): Readonly<DriverFrame> | null {
-  const f = (mesh as { frame?: Partial<DriverFrame> } | null)?.frame;
+  const f = (mesh as { signals?: Partial<DriverFrame> } | null)?.signals;
   if (!f || typeof f.impact !== 'number' || typeof f.accelLong !== 'number' || typeof f.surfaceRough !== 'number') return null;
   return f as DriverFrame;
 }

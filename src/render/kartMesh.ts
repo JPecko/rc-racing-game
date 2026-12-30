@@ -133,6 +133,11 @@ export class KartMesh {
   /** o piloto (montado no chassis) e os pontos onde se agarra */
   readonly driver: DriverRig;
   readonly anchors: KartAnchors;
+  /** sinais da física deste frame (só leitura fora daqui: câmara, som, pó) */
+  get signals(): Readonly<DriverFrame> {
+    return this.frame;
+  }
+
   private readonly frame: DriverFrame = {
     dt: 0, steer: 0, steeringAngle: 0, throttle: 0, brake: 0, speed: 0, accelLong: 0, accelLat: 0, yawRate: 0,
     bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: false,
