@@ -29,7 +29,7 @@ import { driverSignals } from '../render/onboardHead';
 import { Debris, type DebrisWheel } from '../render/fx/debris';
 import { CockpitSoundModel } from '../audio/cockpitSoundModel';
 import type { PlayerSettings } from './settings';
-import type { GameMode, RunOutcome, RunSpec } from './run';
+import type { GameMode, Provisional, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
 import { gridIndex, RaceSession, type RaceEvent } from './race';
 import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
@@ -116,6 +116,9 @@ export class Game {
   /* ---- competição: tentativa de manga em curso (null = contra-relógio) ---- */
   private race: RaceSession | null = null;
   private runSpec: RunSpec | null = null;
+  /** última classificação provisória (atualizada 4×/s) */
+  private provisional: Provisional | null = null;
+  private provisionalAt = 0;
   private runDone: ((outcome: RunOutcome) => void) | null = null;
   private readonly raceRecorder = new GhostRecorder();
   /** trajetória da tentativa atual, fechada na meta */
@@ -391,6 +394,8 @@ export class Game {
     this.clearRaceGhosts();
     this.race = new RaceSession(this.track, spec.laps, undefined, undefined, spec.reversed ?? false, spec.flipAt ?? 0);
     this.runSpec = spec;
+    this.provisional = null;
+    this.provisionalAt = 0;
     this.runDone = onDone;
     this.raceGhost = null;
     this.raceLaps.length = 0;
@@ -1008,12 +1013,37 @@ export class Game {
 
     // torre de tempos: posição na manga pela distância de corrida no mesmo instante
     // (quem já acabou fica à frente de quem ainda corre, por tempo total)
+    const spec = this.runSpec!;
+    // tempo total projetado: o real no fim; senão pelo fantasma mais rápido; senão pelo ritmo (depois de 15 % da manga)
+    const total = this.track.length * race.laps;
+    let projected: number | null = myTime;
+    if (projected == null && race.phase === 'racing') {
+      const g = ref ? gapTo({ ref: ref.ref, lap: ref.ghost }) : null;
+      if (ref && g != null) projected = ref.ghost.time + g;
+      else if (myDist > total * 0.15 && race.time > 1) projected = (race.time * total) / myDist;
+    }
+    const lapSub = race.phase === 'finished' ? 'acabou' : race.currentLap === race.laps && race.phase === 'racing' ? 'última volta' : '';
+    // tabela provisória: 4 vezes por segundo chega (o DOM só muda quando a tabela muda)
+    let heatPos: number | null = null;
+    let heatOf = 0;
+    if (spec.provisional) {
+      const now = performance.now();
+      if (now - this.provisionalAt > 250 || race.phase === 'finished') {
+        this.provisionalAt = now;
+        this.provisional = spec.provisional(projected);
+        this.hud.setStandings(this.provisional.rows);
+      }
+      heatPos = this.provisional?.heatPosition ?? null;
+      heatOf = this.provisional?.heatOf ?? 0;
+    } else this.hud.setStandings(null);
+
     if (this.raceGhosts.length === 0) {
       this.hud.setTower(null);
       this.hud.setPosition(null);
+      // sem fantasmas: o lugar na manga entre quem já a correu, pelo tempo projetado
+      this.hud.setCorner(heatPos, heatOf, heatPos == null ? (spec.provisional ? 'a calcular pelo ritmo' : '') : myTime != null ? 'na manga' : 'na manga, pelo ritmo', race.currentLap, race.laps, lapSub);
       return;
     }
-    const spec = this.runSpec!;
     const entries = [
       { row: { name: spec.player.name, color: spec.player.color, me: true, gap: null, done: myTime != null } as TowerRow, time: myTime, dist: myDist },
       ...this.raceGhosts.map((g) => {
@@ -1027,7 +1057,9 @@ export class Game {
     ];
     entries.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.dist - a.dist));
     this.hud.setTower(entries.map((e) => e.row));
-    this.hud.setPosition(entries.findIndex((e) => e.row.me) + 1, entries.length);
+    const livePos = entries.findIndex((e) => e.row.me) + 1;
+    this.hud.setPosition(livePos, entries.length);
+    this.hud.setCorner(livePos, entries.length, 'em pista, com os fantasmas', race.currentLap, race.laps, lapSub);
   }
 
   private readonly frameInfo = {

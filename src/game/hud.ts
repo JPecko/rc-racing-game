@@ -3,6 +3,7 @@ import { formatDelta, formatTime } from './timing';
 import { esc, safeColor } from '../ui/html';
 import { Kart } from '../physics/kart';
 import type { Vehicle } from '../physics/vehicle';
+import type { ProvisionalRow } from './run';
 
 /** uma linha da torre de tempos (competição) */
 export interface TowerRow {
@@ -62,7 +63,17 @@ export class Hud {
     bigDelta: $('hud-big-delta'),
     tower: $('hud-tower'),
     big: $('hud-big'),
+    right: $('hud-right'),
+    pos: $('hud-pos'),
+    posOf: $('hud-pos-of'),
+    posSub: $('hud-pos-sub'),
+    lapN: $('hud-lapn'),
+    lapOf: $('hud-lap-of'),
+    lapSub: $('hud-lap-sub'),
+    standings: $('hud-standings'),
   };
+  private cornerKey = '';
+  private standingsKey = '';
   /** a mesma telemetria, para o painel 3D do volante do kart */
   readonly dash: DashData = createDashData();
   private towerKey = '';
@@ -146,6 +157,43 @@ export class Hud {
     this.el.bigPos.textContent = pos == null ? '' : `P${pos}/${of}`;
   }
 
+  /**
+   * Canto da competição (em cima, à direita): posição na manga e volta em
+   * grande. `posSub` explica a posição (ex.: "em pista" contra os fantasmas,
+   * "projetada" pelo ritmo); `lapSub` ex.: "última volta".
+   */
+  setCorner(pos: number | null, posOf: number, posSub: string, lap: number, laps: number, lapSub: string): void {
+    const key = `${pos}|${posOf}|${posSub}|${lap}|${laps}|${lapSub}`;
+    if (key === this.cornerKey) return;
+    this.cornerKey = key;
+    this.el.pos.textContent = pos == null ? '–' : String(pos);
+    this.el.posOf.textContent = pos == null || posOf <= 0 ? '' : `/${posOf}`;
+    this.el.posSub.textContent = posSub;
+    this.el.right.classList.toggle('p1', pos === 1);
+    this.el.lapN.textContent = String(lap);
+    this.el.lapOf.textContent = `/${laps}`;
+    this.el.lapSub.textContent = lapSub;
+    this.el.right.classList.toggle('last-lap', lapSub !== '' && lap === laps);
+  }
+
+  /** classificação geral provisória (competição); null esconde */
+  setStandings(rows: ProvisionalRow[] | null): void {
+    const html =
+      rows == null
+        ? ''
+        : rows
+            .map((r) => {
+              const mv = r.move > 0 ? `<b class="up">▲${r.move}</b>` : r.move < 0 ? `<b class="down">▼${-r.move}</b>` : '<b></b>';
+              const gain = r.gain > 0 ? `<small class="gain">+${r.gain}</small>` : '';
+              return `<li class="${r.me ? 'me' : ''}"><span class="p">${r.position}</span>${mv}<i style="background:${safeColor(r.color)}"></i><span class="n">${esc(r.name)}</span>${gain}<span class="pts">${r.points}</span></li>`;
+            })
+            .join('');
+    if (html === this.standingsKey) return;
+    this.standingsKey = html;
+    this.el.standings.hidden = rows == null;
+    this.el.standings.querySelector('ol')!.innerHTML = html;
+  }
+
   /** torre de tempos da competição: pilotos por posição na manga; null esconde */
   setTower(rows: TowerRow[] | null): void {
     const html =
@@ -202,7 +250,10 @@ export class Hud {
     this.el.raceColor.style.background = color;
     this.el.bestLabel.textContent = on ? 'Melhor volta' : 'Melhor';
     document.getElementById('hud')?.classList.toggle('race', on);
+    this.el.right.hidden = !on;
     if (!on) {
+      this.setStandings(null);
+      this.cornerKey = '';
       this.setCountdown(null);
       this.setGhostLabels([]);
       this.setTower(null);

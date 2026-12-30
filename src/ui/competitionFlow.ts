@@ -12,6 +12,7 @@ import {
   isFinished,
   loadCompetition,
   loadRaceGhosts,
+  provisionalStandings,
   recordRun,
   saveCompetition,
   saveRaceGhosts,
@@ -258,6 +259,14 @@ export class CompetitionFlow {
           label: `Manga ${c.heat + 1}/${c.config.heats}${heatFlips(c, c.heat) ? (heatReversed(c, c.heat) ? ' ←⇄→' : ' →⇄←') : heatReversed(c, c.heat) ? ' ←' : ''}`,
           reversed: heatReversed(c, c.heat),
           flipAt: heatFlipAt(c, c.heat),
+          provisional: c.config.players.length > 1 ? (time) => {
+            const pr = provisionalStandings(c, time);
+            return {
+              rows: pr.rows.map((r) => ({ position: r.standing.position, name: r.standing.player.name, color: r.standing.player.color, me: r.me, points: r.standing.points, gain: r.gain, move: r.move })),
+              heatPosition: pr.heatPosition,
+              heatOf: pr.heatOf,
+            };
+          } : undefined,
         },
         (outcome) => {
           if (token === this.runToken && this.running) this.finishRun(outcome);
