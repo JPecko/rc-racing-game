@@ -11,22 +11,33 @@ import { tune } from '../kart/tuning';
  *     com peso ao centro (o olhar vai para a pista à frente, não para o céu
  *     nas bordas nem para o fundo do cockpit);
  *  2. média por reduções 64 → 16 → 4 → 1;
- *  3. exposição relativa = chave / média, limitada a uma janela estreita à
- *     volta de 1 (≈ −0,4 a +0,6 EV), seguida devagar: abre em ~1,8 s ao entrar
- *     na sombra das árvores e fecha em ~0,8 s ao sair para o sol (o olho adapta
- *     mais depressa à luz);
- *  4. o OutputPass (ACES, o mesmo tone mapping de sempre) multiplica pela
- *     exposição de 1×1 antes da curva.
+ *  3. a exposição base é física (EV100 fixo da câmara, light/lightRig.ts: as
+ *     unidades da cena já estão em EV100 = 15); a adaptação só a corrige em
+ *     parte — fator = (referência / média)^força, com a referência = a
+ *     luminância média de uma cena típica ao sol (aí o fator é 1) e força < 1
+ *     (o olho e as câmaras não compensam tudo: a sombra continua mais escura) —
+ *     limitado a uma janela estreita (≈ −0,4 a +0,6 EV) e seguido devagar: abre
+ *     em ~1,8 s ao entrar na sombra das árvores e fecha em ~0,8 s ao sair para
+ *     o sol (o olho adapta mais depressa à luz);
+ *  4. o OutputPass (tone mapping fílmico + sRGB) multiplica pela exposição de
+ *     1×1 antes da curva.
  *
- * Desligada (RC), o OutputPass multiplica por 1 exatamente: a imagem fica igual.
+ * Desligada, o OutputPass multiplica por 1 exatamente. `?lightdebug` mostra a
+ * luminância em falsa cor (EV acima/abaixo do cinzento médio, já com a
+ * exposição): azul ≤ −4, ciano −2, verde 0 (cinzento médio), amarelo +2,
+ * vermelho ≥ +3 (perto do branco), magenta = queimado.
  */
 const P = {
-  key: tune('exposição', 'chave (lum. média alvo)', 0.37, 0.05, 1.5, 0.01),
-  minEV: tune('exposição', 'mín. (EV)', -0.4, -2, 0, 0.05),
-  maxEV: tune('exposição', 'máx. (EV)', 0.6, 0, 2, 0.05),
-  tauOpen: tune('exposição', 'abrir na sombra (s)', 1.8, 0.1, 6, 0.05),
-  tauClose: tune('exposição', 'fechar ao sol (s)', 0.8, 0.1, 6, 0.05),
+  key: tune('luz · exposição', 'adaptação: lum. de referência', 0.095, 0.02, 1.5, 0.005),
+  strength: tune('luz · exposição', 'adaptação: força (0–1)', 0.6, 0, 1, 0.01),
+  minEV: tune('luz · exposição', 'adaptação: mín. (EV)', -0.4, -2, 0, 0.05),
+  maxEV: tune('luz · exposição', 'adaptação: máx. (EV)', 0.6, 0, 2, 0.05),
+  tauOpen: tune('luz · exposição', 'adaptação: abrir na sombra (s)', 1.8, 0.1, 6, 0.05),
+  tauClose: tune('luz · exposição', 'adaptação: fechar ao sol (s)', 0.8, 0.1, 6, 0.05),
 };
+
+/** ?lightdebug: luminância em falsa cor */
+export const LIGHT_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('lightdebug');
 
 /** ?exposure=fixed desliga a adaptação (comparar) */
 const FIXED = typeof location !== 'undefined' && new URLSearchParams(location.search).get('exposure') === 'fixed';
@@ -74,6 +85,7 @@ const ADAPT_FRAG = /* glsl */ `
   uniform sampler2D tAvg;
   uniform sampler2D tPrev;
   uniform float key;
+  uniform float strength;
   uniform float minE;
   uniform float maxE;
   uniform float kOpen;
@@ -83,7 +95,7 @@ const ADAPT_FRAG = /* glsl */ `
   void main() {
     vec2 a = texture2D(tAvg, vec2(0.5)).rg;
     float avg = exp(a.r / max(a.g, 1e-4));
-    float target = clamp(key / max(avg, 1e-4), minE, maxE);
+    float target = clamp(pow(key / max(avg, 1e-4), strength), minE, maxE);
     float prev = texture2D(tPrev, vec2(0.5)).r;
     if (reset > 0.5 || !(prev > 0.0) || prev > 100.0) prev = target;
     float k = target > prev ? kOpen : kClose;
@@ -119,7 +131,7 @@ export class EyeAdaptationPass extends Pass {
     this.lumMat = new THREE.ShaderMaterial({ uniforms: { tDiffuse: { value: null } }, vertexShader: VERT, fragmentShader: LUM_FRAG, depthTest: false, depthWrite: false });
     this.reduceMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, srcSize: { value: 64 } }, vertexShader: VERT, fragmentShader: REDUCE_FRAG, depthTest: false, depthWrite: false });
     this.adaptMat = new THREE.ShaderMaterial({
-      uniforms: { tAvg: { value: null }, tPrev: { value: null }, key: { value: 0.3 }, minE: { value: 1 }, maxE: { value: 1 }, kOpen: { value: 0 }, kClose: { value: 0 }, reset: { value: 1 } },
+      uniforms: { tAvg: { value: null }, tPrev: { value: null }, key: { value: 0.3 }, strength: { value: 1 }, minE: { value: 1 }, maxE: { value: 1 }, kOpen: { value: 0 }, kClose: { value: 0 }, reset: { value: 1 } },
       vertexShader: VERT,
       fragmentShader: ADAPT_FRAG,
       depthTest: false,
@@ -160,6 +172,7 @@ export class EyeAdaptationPass extends Pass {
     a.tAvg.value = src.texture;
     a.tPrev.value = this.adaptRT[this.cur].texture;
     a.key.value = P.key.value;
+    a.strength.value = P.strength.value;
     a.minE.value = Math.pow(2, P.minEV.value);
     a.maxE.value = Math.pow(2, P.maxEV.value);
     a.kOpen.value = 1 - Math.exp(-dt / P.tauOpen.value);
@@ -203,7 +216,7 @@ export class EyeAdaptationPass extends Pass {
 /**
  * OutputPass (tone mapping + sRGB) que multiplica a cor pela exposição da
  * adaptação (textura 1×1) antes da curva. Com a textura branca é exatamente o
- * OutputPass de sempre.
+ * OutputPass de sempre. Com `?lightdebug` desenha a luminância em falsa cor.
  */
 export function createAdaptiveOutputPass(exposure: { value: THREE.Texture }): OutputPass {
   const pass = new OutputPass();
@@ -216,7 +229,27 @@ export function createAdaptiveOutputPass(exposure: { value: THREE.Texture }): Ou
   if (mat.fragmentShader === before || !mat.fragmentShader.includes('texture2D( tExposure')) {
     console.warn('[exposição] OutputPass do three inesperado: adaptação desligada');
     mat.fragmentShader = before;
+  } else if (LIGHT_DEBUG) {
+    mat.fragmentShader = mat.fragmentShader
+      .replace('uniform sampler2D tExposure;', `uniform sampler2D tExposure;\n${FALSE_COLOUR}`)
+      .replace('#ifdef SRGB_TRANSFER', 'gl_FragColor.rgb = pfFalseColour( dbgLum );\n\t\t\t#ifdef SRGB_TRANSFER')
+      .replace('gl_FragColor.rgb *= texture2D( tExposure, vec2( 0.5 ) ).r;', 'gl_FragColor.rgb *= texture2D( tExposure, vec2( 0.5 ) ).r;\n\t\t\tfloat dbgLum = dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * toneMappingExposure;');
   }
   mat.needsUpdate = true;
   return pass;
 }
+
+/** falsa cor por EV relativo ao cinzento médio (0,18), já com a exposição */
+const FALSE_COLOUR = /* glsl */ `
+		vec3 pfFalseColour( float lum ) {
+			float ev = log2( max( lum, 1e-6 ) / 0.18 );
+			if ( ev > 4.5 ) return vec3( 1.0, 0.0, 1.0 );
+			vec3 c = ev < -4.0 ? vec3( 0.0, 0.0, 0.25 )
+				: ev < -2.0 ? mix( vec3( 0.0, 0.0, 1.0 ), vec3( 0.0, 1.0, 1.0 ), ( ev + 4.0 ) / 2.0 )
+				: ev < 0.0 ? mix( vec3( 0.0, 1.0, 1.0 ), vec3( 0.0, 0.8, 0.0 ), ( ev + 2.0 ) / 2.0 )
+				: ev < 2.0 ? mix( vec3( 0.0, 0.8, 0.0 ), vec3( 1.0, 1.0, 0.0 ), ev / 2.0 )
+				: mix( vec3( 1.0, 1.0, 0.0 ), vec3( 1.0, 0.0, 0.0 ), clamp( ev - 2.0, 0.0, 1.0 ) );
+			// riscas finas em cada EV inteiro (ler os degraus)
+			float edge = abs( fract( ev ) - 0.5 );
+			return c * ( edge > 0.46 ? 0.55 : 1.0 );
+		}`;
