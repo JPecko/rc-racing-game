@@ -934,6 +934,118 @@ button:focus-visible {
   border-color: var(--accent);
 }
 
+/* câmara de bordo (kart): painel recolhível no rodapé, com deslizadores */
+.onboard-opts {
+  grid-column: 1 / -1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+}
+.onboard-opts > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.onboard-opts > summary::-webkit-details-marker {
+  display: none;
+}
+.onboard-opts > summary::after {
+  content: '';
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--mute);
+  border-bottom: 2px solid var(--mute);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+.onboard-opts[open] > summary::after {
+  transform: rotate(-135deg) translateY(-2px);
+}
+.onboard-opts > summary small {
+  color: var(--mute);
+  font-weight: 500;
+  font-size: 12px;
+}
+.onboard-opts > summary:focus-visible {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.onboard-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 16px;
+  padding: 4px 12px 12px;
+}
+.card label.field.range-field {
+  gap: 4px;
+}
+.card label.field.range-field > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.range-field output {
+  color: var(--fg);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.card input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.card input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-hover);
+}
+.card input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-hover);
+}
+.card input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--on-accent);
+}
+.card input[type='range']::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--on-accent);
+}
+.card input[type='range']:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.onboard-reset {
+  grid-column: 1 / -1;
+  justify-self: end;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
 /* aviso enquanto os modelos do cenário carregam */
 .card .loading {
   margin: 0;

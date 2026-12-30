@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FX } from '../fx/settings';
 import type { Track } from '../../track/track';
 import type { PostContext, PostEffect, PostFrame } from './types';
 import { createHeatHaze } from './heatHaze';
 import { createGodRays } from './godRays';
 import { createMotionBlur } from './motionBlur';
+import { createCockpitLight } from './cockpitLight';
+import { createAdaptiveOutputPass, EyeAdaptationPass } from './eyeAdaptation';
 
 /**
  * Desenha a cena no alvo próprio (HDR, MSAA, profundidade fixa para os
@@ -46,14 +47,18 @@ class ScenePass extends Pass {
 
 /**
  * Pós-processamento: a cena desenha-se num alvo HDR com MSAA e profundidade,
- * passa pelos efeitos de ecrã ligados (ar quente → raios de sol → desfocagem
- * de movimento) e acaba no OutputPass (tone mapping + sRGB). Sem nenhum efeito
- * ligado, desenha-se direto no ecrã, exatamente como antes.
+ * passa pelos efeitos de ecrã ligados (luz do cockpit, só na câmara de bordo →
+ * ar quente → raios de sol → desfocagem de movimento), mede a luz para a
+ * adaptação do olho (kart) e acaba no OutputPass (tone mapping + sRGB, com a
+ * exposição da adaptação). Sem nenhum efeito ligado, desenha-se direto no
+ * ecrã, exatamente como antes (sem luz do cockpit nem adaptação).
  */
 export class PostPipeline {
   private readonly composer: EffectComposer | null = null;
   private readonly effects: PostEffect[] = [];
   private readonly target: THREE.WebGLRenderTarget | null = null;
+  /** adaptação do olho (null sem pipeline) */
+  readonly adaptation: EyeAdaptationPass | null = null;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -75,9 +80,12 @@ export class PostPipeline {
       depthTexture,
     });
     const ctx: PostContext = { renderer, scene, camera, depthTexture, sunDir, playerCar };
-    const made = [FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
+    const made = [createCockpitLight(ctx), FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
     for (const e of made) if (e) this.effects.push(e);
-    if (this.effects.length === 0 && !force) {
+    // a luz do cockpit sozinha não justifica o pipeline (só se liga com outro efeito)
+    if (this.effects.length === 1 && !force) {
+      for (const e of this.effects) e.dispose();
+      this.effects.length = 0;
       this.target.dispose();
       this.target = null;
       return;
@@ -85,7 +93,9 @@ export class PostPipeline {
     this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
     this.composer.addPass(new ScenePass(scene, camera, this.target));
     for (const e of this.effects) this.composer.addPass(e.pass);
-    this.composer.addPass(new OutputPass());
+    this.adaptation = new EyeAdaptationPass();
+    this.composer.addPass(this.adaptation);
+    this.composer.addPass(createAdaptiveOutputPass(this.adaptation.exposure));
   }
 
   /** há efeitos de ecrã ativos? */
@@ -114,6 +124,10 @@ export class PostPipeline {
       return;
     }
     for (const e of this.effects) e.update(frame);
+    if (this.adaptation) {
+      this.adaptation.active = frame.adapt;
+      this.adaptation.dt = frame.dt;
+    }
     this.composer.render(frame.dt);
   }
 }

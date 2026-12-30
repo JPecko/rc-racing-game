@@ -25,6 +25,9 @@ import { Minimap, type MapDot } from './minimap';
 import { SunShadows } from '../render/fx/sunShadows';
 import { Puddles, type PuddleCar } from '../render/fx/puddles';
 import { PostPipeline } from '../render/post/pipeline';
+import { driverSignals } from '../render/onboardHead';
+import { Debris, type DebrisWheel } from '../render/fx/debris';
+import { CockpitSoundModel } from '../audio/cockpitSoundModel';
 import type { PlayerSettings } from './settings';
 import type { GameMode, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
@@ -76,6 +79,14 @@ export class Game {
   private readonly vehicleHolder = new THREE.Group();
   private ghostMesh: VehicleMesh | null = null;
   private readonly dust = new Dust();
+  /** detritos dos pneus (kart: borracha, relva, terra) e pó acumulado no cockpit */
+  private readonly debris = new Debris();
+  private readonly debrisWheels: DebrisWheel[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, slip: 0, surface: null as unknown as DebrisWheel['surface'] }));
+  /** fantasmas: última posição (velocidade para os detritos) */
+  private readonly ghostLast = new Map<VehicleMesh, { x: number; z: number }>();
+  /** som de quem vai sentado no kart (câmara de bordo) */
+  private readonly cockpitSound = new CockpitSoundModel();
+  private readonly cockpitPoint = new THREE.Vector3();
   private readonly skySystem = new SkySystem();
   private readonly skidMarks = new SkidMarks();
   private readonly shadowFocus = new THREE.Vector3();
@@ -168,12 +179,14 @@ export class Game {
     this.vehicleHolder.add(this.carMesh.root);
     this.scene.add(this.vehicleHolder);
     this.scene.add(this.dust.points);
+    this.scene.add(this.debris.points);
     this.scene.add(this.skidMarks.mesh);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
 
     // reflexos: o carro e o pó não entram na captura (a câmara principal continua a vê-los)
     hideFromReflections(this.vehicleHolder);
     hideFromReflections(this.dust.points);
+    hideFromReflections(this.debris.points);
     excludeClutterFromReflections(this.scene);
     const forced = reflectionQualityFromUrl();
     this.reflectionsForced = forced != null;
@@ -404,6 +417,7 @@ export class Game {
 
     this.placeOnGrid();
     this.sound.reset();
+    this.debris.clear();
     audio.cue('count');
     this.paused = false;
     this.accumulator = 0;
@@ -542,6 +556,8 @@ export class Game {
     this.reflections.setScale({ height: disc.fx.reflectionHeight, near: disc.fx.reflectionNear, far: disc.fx.reflectionFar, maxLead: disc.fx.reflectionMaxLead });
     audio.scale = disc.audio;
     this.sound = createSoundModel(disc.audio);
+    this.cockpitSound.reset();
+    this.debris.clear();
     this.shadows.onTrackScene(this.trackScene, this.track);
     this.puddles.setTrack(this.track);
     this.post.setTrack(this.track);
@@ -554,6 +570,7 @@ export class Game {
     this.rig.camera.aspect = w / h;
     this.rig.camera.updateProjectionMatrix();
     this.dust.setViewportHeight(h * Math.min(window.devicePixelRatio, 2));
+    this.debris.setViewportHeight(h * Math.min(window.devicePixelRatio, 2));
     this.post.setSize(w, h);
   }
 
@@ -576,6 +593,7 @@ export class Game {
       this.emitDust(dt);
     }
     this.dust.update(dt);
+    this.debris.update(this.paused ? 0 : dt);
     this.adaptReflections(dt);
     this.render(dt);
   };
@@ -818,14 +836,22 @@ export class Game {
 
     this.rig.head = this.carMesh.head ?? null;
     this.rig.eyeSource = this.carMesh.eyeWorld ? this.carMesh : null;
+    const signals = driverSignals(this.carMesh);
+    this.rig.signals = signals;
     this.rig.update(dt, car, this.carY, this.carIndex);
+    const onboard = this.rig.mode === 'onboard' && !this.debugView;
     if (this.debugView) {
       const [x, y, z, lx, ly, lz] = this.debugView;
       this.rig.camera.position.set(car.x + x, this.carY + y, car.z + z);
       this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
-    this.shadows.update(this.rig.camera, this.shadowFocus.set(car.x, this.carY, car.z));
+    // câmara de bordo: o mapa de sombras do carro aperta-se à volta do cockpit (braços nas luvas e no painel)
+    const fwdX = Math.cos(car.yaw);
+    const fwdZ = -Math.sin(car.yaw);
+    const cockpit = onboard ? this.cockpitPoint.set(car.x + fwdX * 0.15, this.carY + 0.45, car.z + fwdZ * 0.15) : null;
+    this.shadows.update(this.rig.camera, this.shadowFocus.set(car.x, this.carY, car.z), cockpit);
+    if (this.track.disc.id === 'kart') this.emitDebris(dt);
     // poças: o carro e as rodas (ondas e salpicos)
     const pc = this.puddleCar;
     pc.x = car.x;
@@ -850,6 +876,27 @@ export class Game {
     const st = this.sound.update(dt, car, this.surfaces.wheels, this.touching);
     const camDist = this.rig.camera.position.distanceTo(this.shadowFocus);
     audio.update(dt, st, camDist, !this.paused);
+    if (signals && this.track.disc.audio.voice === 'twoStroke') {
+      // som de bordo: os mesmos sinais da física que animam o piloto e a câmara
+      const ws = this.surfaces.wheels;
+      let off = 0;
+      for (let i = 0; i < 4; i++) if (ws[i] && (ws[i].id === 'grass' || ws[i].id === 'looseDirt' || ws[i].id === 'clay')) off += 0.25;
+      audio.cockpit(
+        this.cockpitSound.update(dt, {
+          onboard,
+          speed: car.speed,
+          rpm: signals.rpm,
+          throttle: car.throttle,
+          impact: signals.impact,
+          surfaceRough: signals.surfaceRough,
+          vibration: signals.vibration,
+          frontSlip: signals.frontSlip,
+          rearSlip: signals.rearSlip,
+          steeringTorque: signals.steeringTorque,
+          offTrack: off,
+        }),
+      );
+    }
     if (this.frameImpact > 0 && !this.paused) audio.impact(impactGain(this.frameImpact, this.track.disc.audio));
     this.frameImpact = 0;
     this.touching = false;
@@ -983,7 +1030,14 @@ export class Game {
     this.hud.setPosition(entries.findIndex((e) => e.row.me) + 1, entries.length);
   }
 
-  private readonly frameInfo = { dt: 0, track: null as unknown as Track, car: { x: 0, y: 0, z: 0, vx: 0, vz: 0, speed: 0 } };
+  private readonly frameInfo = {
+    dt: 0,
+    track: null as unknown as Track,
+    car: { x: 0, y: 0, z: 0, vx: 0, vz: 0, speed: 0 },
+    onboard: false,
+    adapt: false,
+    exhaust: { x: 0, y: 0, z: 0, dx: 0, dy: 1, dz: 0, strength: 0 },
+  };
 
   /** estado do frame para os efeitos de ecrã */
   private postFrame(dt: number) {
@@ -997,7 +1051,79 @@ export class Game {
     f.car.vx = c.vx;
     f.car.vz = c.vz;
     f.car.speed = c.speed;
+    f.onboard = this.rig.mode === 'onboard' && !this.debugView;
+    f.adapt = this.track.disc.fx.eyeAdaptation;
+    // escape quente (kart): saída da ponteira e pluma para trás e para cima, pela carga
+    const ex = this.track.disc.fx.exhaust;
+    const e = f.exhaust;
+    e.strength = 0;
+    if (ex && !this.paused) {
+      const cos = Math.cos(c.yaw);
+      const sin = Math.sin(c.yaw);
+      e.x = c.x + ex[0] * cos + ex[2] * sin;
+      e.y = this.carY + ex[1];
+      e.z = c.z - ex[0] * sin + ex[2] * cos;
+      const rise = 0.6 / (1 + c.speed * 0.25);
+      const n = Math.hypot(1, rise);
+      e.dx = -cos / n;
+      e.dy = rise / n;
+      e.dz = sin / n;
+      const rpm = (c as Vehicle & { rpm?: number }).rpm ?? 0;
+      e.strength = Math.min(1, 0.45 + 0.55 * c.throttle * Math.min(1, rpm / 12000));
+    }
     return f;
+  }
+
+  /**
+   * Detritos dos pneus (kart): as quatro rodas do jogador (deslize e piso de
+   * cada uma) e as dos fantasmas à vista (sem física: pela velocidade e pelo piso
+   * por baixo). O pó acumulado no cockpit vai para a malha do kart, se a souber usar.
+   */
+  private emitDebris(dt: number): void {
+    if (this.paused) return;
+    const car = this.car;
+    const cos = Math.cos(car.yaw);
+    const sin = Math.sin(car.yaw);
+    for (let i = 0; i < 4; i++) {
+      const w = this.debrisWheels[i];
+      const lx = car.wheelX[i];
+      const ly = car.wheelY[i];
+      w.x = car.x + lx * cos - ly * sin;
+      w.z = car.z - lx * sin - ly * cos;
+      w.y = this.carY;
+      w.slip = car.wheels[i].load > 0 ? car.wheels[i].slip : 0;
+      w.surface = this.surfaces.wheels[i];
+    }
+    this.debris.emit(dt, this.debrisWheels, car.vx, car.vz, car.yaw, true);
+    (this.carMesh as VehicleMesh & { setDirt?(v: number): void }).setDirt?.(this.debris.dirt);
+    // fantasmas (competição e contra-relógio) que andem por fora levantam relva/terra também
+    const ghosts: { mesh: VehicleMesh; hint: { index: number } }[] = this.raceGhosts.map((g) => ({ mesh: g.mesh, hint: g.hint }));
+    if (this.ghostMesh) ghosts.push({ mesh: this.ghostMesh, hint: this.ghostHint });
+    for (const g of ghosts) {
+      const root = g.mesh.root;
+      const last = this.ghostLast.get(g.mesh);
+      const x = root.position.x;
+      const z = root.position.z;
+      this.ghostLast.set(g.mesh, { x, z });
+      if (!root.visible || !last || dt <= 0) continue;
+      const vx = (x - last.x) / dt;
+      const vz = (z - last.z) / dt;
+      if (Math.hypot(vx, vz) > 60) continue; // salto (volta nova)
+      const yaw = root.rotation.y;
+      const gc = Math.cos(yaw);
+      const gs = Math.sin(yaw);
+      for (let i = 0; i < 4; i++) {
+        const w = this.debrisWheels[i];
+        const lx = car.wheelX[i];
+        const ly = car.wheelY[i];
+        w.x = x + lx * gc - ly * gs;
+        w.z = z - lx * gs - ly * gc;
+        w.y = root.position.y;
+        w.slip = 0;
+        w.surface = this.track.surfaceAtPoint(w.x, w.z, g.hint.index);
+      }
+      this.debris.emit(dt, this.debrisWheels, vx, vz, yaw, false);
+    }
   }
 
   private msMain = 0;

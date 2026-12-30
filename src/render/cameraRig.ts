@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { Vehicle } from '../physics/vehicle';
 import type { Track, TrackQuery } from '../track/track';
+import type { OnboardCamera } from '../discipline/types';
+import { onboardSettings } from '../game/settings';
+import { HEAD, OnboardHead, type HeadSignals } from './onboardHead';
+import { cameraDebugSample, type OnboardDebug } from './cameraDebug';
 
 export type CameraMode = 'chase' | 'onboard' | 'stand' | 'top';
 export const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -17,8 +21,12 @@ const KART_ORDER: CameraMode[] = ['chase', 'onboard'];
  * Câmaras:
  *  - chase: atrás e acima do carro, suavizada; num túnel desce e aproxima-se
  *           do carro (não atravessa o teto nem as paredes)
- *  - onboard: no capacete do piloto (só kart): presa ao kart, olha um pouco
- *           para dentro da curva e inclina com a cabeça
+ *  - onboard: no capacete do piloto (só kart): os olhos do piloto (a pose do
+ *           rig do piloto quando a há, senão a posição de série no kart),
+ *           com a cabeça a olhar para o vértice, a inércia da cabeça, as
+ *           pancadas do piso e o olhar estabilizado (onboardHead.ts); campo
+ *           de visão, posição no banco e intensidade do movimento da cabeça
+ *           vêm das definições do jogador (game/settings.ts)
  *  - stand: fixa no palanque dos pilotos, como num RC real (só roda e faz zoom)
  *  - top:   vista de cima, norte fixo, segue o carro
  */
@@ -28,7 +36,6 @@ export class CameraRig {
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();
-  private readonly up = new THREE.Vector3();
   /** pista atual (muda com Game.loadTrack) */
   track: Track;
   private snap = true;
@@ -64,6 +71,25 @@ export class CameraRig {
   head: { readonly headYaw: number; readonly headRoll: number } | null = null;
   /** olho do piloto no mundo (kart v3): a câmara de bordo pode usá-lo em vez da posição fixa */
   eyeSource: { eyeWorld?(out: THREE.Matrix4): boolean } | null = null;
+  /** sinais da física do kart (os da animação do piloto); null = sem eles (a cabeça fica quieta) */
+  signals: HeadSignals | null = null;
+  /** estado da câmara de bordo do último frame (depuração, testes por CDP) */
+  readonly onboardDebug: OnboardDebug = {
+    t: 0, source: 'kart', x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, horizonRoll: 0, horizonPitch: 0, basePitch: 0,
+    dx: 0, dy: 0, dz: 0, impact: 0, rough: 0, chassisPitch: 0, chassisRoll: 0, fov: 0,
+  };
+  private readonly headModel = new OnboardHead();
+  private readonly eyeM = new THREE.Matrix4();
+  private readonly eyeP = new THREE.Vector3();
+  private readonly eyeF = new THREE.Vector3();
+  private readonly eyeU = new THREE.Vector3();
+  private readonly eyeR = new THREE.Vector3();
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  /** filtros da pose do olho do rig do piloto: x, y, z (locais), guinada, picada, rolamento */
+  private readonly eyeBands = [0, 1, 2, 3, 4, 5].map(() => new Band());
+  private onboardTime = 0;
+  private headYawS = 0;
+  private headRollS = 0;
 
   /** a pista mudou: planos de recorte da disciplina (o resto lê-se de `track.disc` a cada frame) */
   setTrack(track: Track): void {
@@ -115,23 +141,8 @@ export class CameraRig {
       this.look.set(car.x + dx * ahead, groundY + lerp(ch.lookY, 0.13, c), car.z + dz * ahead);
       cam.fov = ch.fov;
     } else if (this.mode === 'onboard' && this.track.disc.camera.onboard) {
-      // presa ao kart: o olho no capacete, a cabeça olha para dentro da curva
-      const ob = this.track.disc.camera.onboard;
-      const cos = Math.cos(car.yaw);
-      const sin = Math.sin(car.yaw);
-      this.pos.set(car.x + ob.x * cos + ob.z * sin, groundY + ob.y, car.z - ob.x * sin + ob.z * cos);
-      const yaw = car.yaw + (this.head ? this.head.headYaw : car.steer * ob.headYaw);
-      this.look.set(this.pos.x + Math.cos(yaw) * ob.ahead, groundY + ob.lookY, this.pos.z - Math.sin(yaw) * ob.ahead);
-      cam.fov = ob.fov;
-      // a cabeça inclina para dentro da curva (o mesmo ângulo da malha do piloto)
-      const lean = this.head ? this.head.headRoll : headLean(car.bodyRoll);
-      this.up.set(Math.sin(yaw) * Math.sin(lean), Math.cos(lean), Math.cos(yaw) * Math.sin(lean));
+      this.updateOnboard(dt, car, groundY, this.track.disc.camera.onboard);
       this.snap = false;
-      cam.up.copy(this.up);
-      cam.position.copy(this.pos);
-      cam.lookAt(this.look);
-      cam.updateProjectionMatrix();
-      cam.up.set(0, 1, 0);
       return;
     } else if (this.mode === 'stand') {
       const st = this.track.disc.camera.stand;
@@ -155,6 +166,146 @@ export class CameraRig {
     cam.position.copy(this.pos);
     cam.lookAt(this.look);
     cam.updateProjectionMatrix();
+  }
+
+  /**
+   * Câmara de bordo. A base é o olho do rig do piloto (`eyeSource.eyeWorld`,
+   * já com o movimento da cabeça e o olhar estabilizado pelo próprio rig) ou,
+   * sem ele, a posição de série no kart mais o modelo de cabeça daqui
+   * (onboardHead.ts). Por cima, nos dois casos: a posição no banco e o campo de
+   * visão do jogador e a intensidade do movimento da cabeça (0 = quieta). No
+   * olho do rig (já filtrado a 3,2 Hz e com 12 % da vibração) não se junta
+   * nenhum filtro: só se tira mais uma parte da atitude do chassis ao horizonte;
+   * o kart e o volante tremem mais do que o horizonte. Sem zoom com a
+   * velocidade nem inclinações artificiais.
+   */
+  private updateOnboard(dt: number, car: Vehicle, groundY: number, ob: OnboardCamera): void {
+    const cam = this.camera;
+    const set = onboardSettings;
+    const k = Math.max(0, set.headMotion / 100);
+    const cos = Math.cos(car.yaw);
+    const sin = Math.sin(car.yaw);
+    const fwd = set.eyeForward / 100;
+    const up = set.eyeHeight / 100;
+    if (this.snap) {
+      this.headModel.reset();
+      this.onboardTime = 0;
+    }
+    this.onboardTime += dt;
+    // picada de série: olhar para o ponto `ahead` à altura `lookY` (vê o volante e o nariz)
+    const basePitch = Math.atan2(ob.lookY - ob.y, ob.ahead);
+
+    let lx: number, ly: number, lz: number, yaw: number, pitch: number, roll: number;
+    let source: OnboardDebug['source'] = 'kart';
+    const sig = this.signals;
+    if (sig) this.headModel.update(dt, sig, k);
+    const eye = this.eyeSource?.eyeWorld?.(this.eyeM) ? this.readEye(car, groundY) : null;
+    if (eye) {
+      // olho do rig: já filtrado e estabilizado pelo próprio rig — sem mais atraso aqui.
+      // A intensidade escala o movimento à volta da pose média (1 = o do rig, 0 = quieto)
+      // e tira-se mais uma parte da atitude do chassis ao horizonte (instantâneo).
+      source = 'piloto';
+      const b = this.eyeBands;
+      const ePitch = eye[4] + HEAD.eyeStabPitch.value * car.bodyPitch;
+      const eRoll = eye[5] + HEAD.eyeStabRoll.value * (sig?.chassisTwist ?? 0);
+
+      // roda no ar: o olho sobe ~0,55 m/rad e anda de lado ~0,7 m/rad da torção do chassis
+      const tw = sig?.chassisTwist ?? 0;
+      const absorb = HEAD.eyeLiftAbsorb.value;
+      lx = b[0].step(eye[0], dt, k, this.snap);
+      ly = b[1].step(eye[1] - absorb * 0.55 * Math.abs(tw), dt, k, this.snap);
+      lz = b[2].step(eye[2] + absorb * 0.7 * tw, dt, k, this.snap);
+      yaw = b[3].step(eye[3], dt, k, this.snap);
+      pitch = b[4].step(ePitch, dt, k, this.snap);
+      roll = b[5].step(eRoll, dt, k, this.snap);
+    } else {
+      // posição de série no kart + cabeça (inércia, pancadas, estabilização)
+      const h = this.headModel;
+      lx = ob.x + h.dx;
+      ly = ob.y + h.dy;
+      lz = ob.z + h.dz;
+      // guinada e inclinação da cabeça (as do rig do piloto) com um alisamento curto: o
+      // pescoço não segue os solavancos da força lateral nos corretores
+      const ks = this.snap ? 1 : 1 - Math.exp(-dt / HEAD.headSmooth.value);
+      this.headYawS += ((this.head ? this.head.headYaw : car.steer * ob.headYaw) - this.headYawS) * ks;
+      this.headRollS += ((this.head ? this.head.headRoll : headLean(car.bodyRoll)) - this.headRollS) * ks;
+      yaw = this.headYawS * k;
+      pitch = basePitch + h.pitch;
+      // a cabeça inclina para dentro da curva (o mesmo ângulo da malha do piloto)
+      roll = this.headRollS * k + h.roll;
+    }
+    pitch -= HEAD.lookDown.value;
+    lx += fwd;
+    ly += up;
+    this.pos.set(car.x + lx * cos + lz * sin, groundY + ly, car.z - lx * sin + lz * cos);
+    cam.position.copy(this.pos);
+    // guinada do mundo: o kart olha para (cos ψ, −sin ψ); a câmara olha para −Z → ψ − π/2
+    this.euler.set(pitch, car.yaw + yaw - Math.PI / 2, -roll, 'YXZ');
+    cam.quaternion.setFromEuler(this.euler);
+    cam.fov = set.fov;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+
+    const d = this.onboardDebug;
+    d.t = this.onboardTime;
+    d.source = source;
+    d.x = this.pos.x;
+    d.y = this.pos.y;
+    d.z = this.pos.z;
+    d.yaw = yaw;
+    d.pitch = pitch;
+    d.roll = roll;
+    // horizonte medido na câmara final (o que se vê): rolamento e picada no mundo
+    this.eyeF.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    this.eyeU.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    this.eyeR.crossVectors(this.eyeF, THREE.Object3D.DEFAULT_UP).normalize();
+    d.horizonRoll = Math.asin(THREE.MathUtils.clamp(this.eyeU.dot(this.eyeR), -1, 1));
+    d.horizonPitch = Math.asin(THREE.MathUtils.clamp(this.eyeF.y, -1, 1));
+    d.basePitch = basePitch;
+    d.dx = lx - ob.x - fwd;
+    d.dy = ly - ob.y - up;
+    d.dz = lz - ob.z;
+    d.impact = sig?.impact ?? 0;
+    d.rough = sig?.surfaceRough ?? 0;
+    d.chassisPitch = car.bodyPitch;
+    d.chassisRoll = car.bodyRoll;
+    d.fov = set.fov;
+    cameraDebugSample(d);
+  }
+
+  /**
+   * Lê a matriz do olho do rig (mundo) e devolve-a no referencial do kart sem
+   * inclinação: [x, y, z, guinada, picada, rolamento]. A convenção dos eixos da
+   * matriz (câmara: −Z para a frente; ou kart: +X para a frente; +Y para cima
+   * nas duas) descobre-se pelo eixo que aponta mais para a frente do kart.
+   * null se a pose não fizer sentido (a câmara usa a posição de série).
+   */
+  private readEye(car: Vehicle, groundY: number): number[] | null {
+    const m = this.eyeM;
+    const cos = Math.cos(car.yaw);
+    const sin = Math.sin(car.yaw);
+    this.eyeP.setFromMatrixPosition(m);
+    const ox = this.eyeP.x - car.x;
+    const oz = this.eyeP.z - car.z;
+    const lx = ox * cos - oz * sin;
+    const lz = ox * sin + oz * cos;
+    const ly = this.eyeP.y - groundY;
+    if (!Number.isFinite(lx + ly + lz) || Math.abs(lx) > 2 || ly < 0.2 || ly > 2 || Math.abs(lz) > 1) return null;
+    const camF = this.eyeR.setFromMatrixColumn(m, 2).normalize().negate();
+    const kartF = this.eyeF.setFromMatrixColumn(m, 0).normalize();
+    const along = (v: THREE.Vector3) => v.x * cos - v.z * sin;
+    const f = along(camF) >= along(kartF) ? camF : kartF;
+    if (along(f) < 0.3) return null;
+    const u = this.eyeU.setFromMatrixColumn(m, 1).normalize();
+    if (u.y < 0.5) return null;
+    const flx = along(f);
+    const flz = f.x * sin + f.z * cos;
+    const yaw = Math.atan2(-flz, flx);
+    const pitch = Math.asin(THREE.MathUtils.clamp(f.y, -1, 1));
+    // rolamento: quanto o "cima" do olho pende para a direita horizontal do olhar
+    const r = this.eyeP.crossVectors(f, THREE.Object3D.DEFAULT_UP).normalize();
+    const roll = Math.asin(THREE.MathUtils.clamp(u.dot(r), -1, 1));
+    return [lx, ly, lz, yaw, pitch, roll];
   }
 
   /**
@@ -207,6 +358,22 @@ export class CameraRig {
  */
 export function headLean(bodyRoll: number): number {
   return -bodyRoll * 2.4;
+}
+
+/**
+ * Filtro de um sinal da pose do olho: banda lenta (passa) + banda rápida
+ * (atenuada e limitada: o tremor que o olhar compensa), e a intensidade do
+ * movimento da cabeça aplicada à volta de uma média muito lenta (a posição de
+ * repouso do olho).
+ */
+/** intensidade do movimento à volta da média lenta (3 s): com 1 devolve a entrada tal e qual (sem atraso) */
+class Band {
+  private mean = 0;
+  step(x: number, dt: number, intensity: number, snap: boolean): number {
+    if (snap || !Number.isFinite(this.mean)) this.mean = x;
+    this.mean += (x - this.mean) * (1 - Math.exp(-dt / 3));
+    return intensity === 1 ? x : this.mean + (x - this.mean) * intensity;
+  }
 }
 
 function lerp(a: number, b: number, t: number): number {
