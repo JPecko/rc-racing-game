@@ -7,6 +7,7 @@ import { impactGain, SoundModel } from '../audio/soundModel';
 import { createSoundModel, type CarSoundModel } from '../audio/carSound';
 import { applySlope } from '../physics/slope';
 import { Track, type TrackDef, type TrackQuery } from '../track/track';
+import { KART_KERB_RIDE, KerbRide, RC_KERB_RIDE } from '../physics/kerbRide';
 import { WheelSurfaceSampler } from '../track/surfaceSampler';
 import { buildTrackScene } from '../render/trackMesh';
 import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
@@ -523,6 +524,7 @@ export class Game {
     const rev = this.race?.reversed ?? false;
     const i = gridIndex(this.track, rev);
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
+    this.kerbRide.reset();
     this.carIndex = i;
     this.carY = this.track.py[i];
     this.hopY = this.hopV = 0;
@@ -568,6 +570,7 @@ export class Game {
     // ?at=<m>: noutro ponto da volta (distância no sentido normal da pista)
     if (this.debugAt != null) i = ((Math.round(this.debugAt / spacing) % this.track.count) + this.track.count) % this.track.count;
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.taReversed));
+    this.kerbRide.reset();
     this.carIndex = i;
     this.carY = this.track.py[i];
     this.timer.reset();
@@ -581,6 +584,7 @@ export class Game {
     // a meio da meia-volta (inversão na manga) fica virado para onde vinha: repor não dá a volta ao carro
     const rev = this.race?.turning ? !this.race.reversed : this.reversed;
     this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
+    this.kerbRide.reset();
     this.carIndex = i;
     this.carY = this.track.py[i];
     if (manual) {
@@ -592,6 +596,7 @@ export class Game {
   /** a pista mudou (ou o jogo começou): avisa os efeitos que dependem dela */
   private onTrackChanged(): void {
     const disc = this.track.disc;
+    this.kerbRide = new KerbRide(disc.id === 'kart' ? KART_KERB_RIDE : RC_KERB_RIDE);
     this.skidMarks.feel = disc.feel;
     this.skidMarks.fx = disc.fx;
     this.dust.scale = disc.fx.dustSize;
@@ -675,6 +680,8 @@ export class Game {
   /** salto visual depois de um toque na barreira (só gráfico, a física é plana) */
   private hopY = 0;
   private hopV = 0;
+  /** atitude do chassis nos corretores (physics/kerbRide.ts) */
+  private kerbRide = new KerbRide(RC_KERB_RIDE);
 
   private updateHop(dt: number): void {
     if (this.hopV === 0 && this.hopY === 0) return;
@@ -710,13 +717,15 @@ export class Game {
 
   private physicsStep(): void {
     const car = this.car;
-    const surface = this.surfaces.update(car, this.carIndex);
+    const surface = this.surfaces.update(car, this.carIndex, this.kerbRide.gripScale);
     const input = Object.assign(this.stepInput, this.input);
     // competição: carro preso na contagem e sem comandos depois da meta
     this.race?.applyInput(input);
     car.step(PHYSICS_DT, input, surface);
     // rampas: componente do peso ao longo do declive (nada numa pista plana)
     applySlope(car, this.track, this.carIndex, PHYSICS_DT);
+    // corretores: pequeno salto do chassis, choque na aresta e roda descarregada
+    this.kerbRide.step(PHYSICS_DT, car, this.surfaces.heights);
     const impact = collideWithBarriers(car, this.track, this.carIndex, this.contact);
     if (impact > this.frameImpact) this.frameImpact = impact;
     if ((this.contact.contacts ?? 0) > 0) this.touching = true;
@@ -858,12 +867,19 @@ export class Game {
     this.carMesh.setOnboard?.(this.rig.mode === 'onboard' && !this.debugView);
     this.carMesh.update(car.x, car.z, car.yaw, car.steer, car.wheels.map((w) => w.spin), car.bodyPitch, car.bodyRoll, car.bodyHeave);
     this.updateHop(dt);
+    const kr = this.kerbRide;
     if (this.track.hasElevation) {
       this.track.query(car.x, car.z, this.carIndex, this.gq);
-      this.placeOnGround(this.carMesh, this.carY + this.hopY, this.gq.distance, car.yaw);
+      this.placeOnGround(this.carMesh, this.carY + this.hopY + kr.heave, this.gq.distance, car.yaw);
     } else {
-      this.carMesh.root.position.y = this.hopY;
+      this.carMesh.root.position.y = this.hopY + kr.heave;
+      this.carMesh.root.rotation.z = 0;
     }
+    // inclinação nos corretores: à volta dos eixos do próprio carro (picar antes de rolar, depois o rumo)
+    const root = this.carMesh.root;
+    root.rotation.order = 'YXZ';
+    root.rotation.x = kr.roll;
+    root.rotation.z += kr.pitch;
 
     this.dots.length = 0;
     if (this.ghostMesh && this.best) {

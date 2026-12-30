@@ -356,7 +356,8 @@ function surfaceMaps(
             if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45 * ws));
             // linha branca pintada
             const ln = smoothstep(0.034 * ws, 0.018 * ws, Math.abs(aL - (hw - 0.2 * ws))) * (0.85 + gn * 0.3);
-            if (ln > 0) {
+            // com FX.trackWear a linha é desenhada (e gasta) no shader
+            if (ln > 0 && !FX.trackWear) {
               mix(paint, 0.92 + gn * 0.15, ln);
               // tinta de estrada: mais lisa do que o asfalto à volta (e um pouco brilhante)
               rough += (0.5 - rough) * ln;
@@ -488,7 +489,7 @@ function buildSurface(track: Track): THREE.Mesh {
     mat,
     maps.classes,
     maps.relief ? { macro: maps.relief, length: track.length, width: hw * 2 } : undefined,
-    { length: track.length, edge: hw, halfWidth: track.halfWidth },
+    { length: track.length, edge: hw, halfWidth: track.halfWidth, ws: track.disc.track.curvatureWindow > 1 ? 2.5 : 1 },
   );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

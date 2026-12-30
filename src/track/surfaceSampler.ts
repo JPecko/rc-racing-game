@@ -1,6 +1,7 @@
 import type { Vehicle } from '../physics/vehicle';
 import type { Surface } from '../physics/surfaces';
 import type { Track, TrackQuery } from './track';
+import { kerbHeightAt } from './kerbProfile';
 
 /**
  * Piso debaixo de cada roda. Enquanto `Car.step` aceita um só piso, a
@@ -13,6 +14,8 @@ export class WheelSurfaceSampler {
   readonly wheels: Surface[];
   /** piso combinado (objeto reutilizado, não guardar referências) */
   readonly blended: Surface;
+  /** altura do chão debaixo de cada roda acima do asfalto (corretores; m) */
+  readonly heights = [0, 0, 0, 0];
   private readonly q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
 
   constructor(private readonly track: Track) {
@@ -21,8 +24,12 @@ export class WheelSurfaceSampler {
     this.blended = { ...s0 };
   }
 
-  /** atualiza o piso de cada roda; `hint` = índice atual do carro na pista */
-  update(car: Vehicle, hint: number): Surface {
+  /**
+   * Atualiza o piso de cada roda; `hint` = índice atual do carro na pista.
+   * `gripScale` (opcional): aderência relativa de cada roda (roda descarregada num
+   * corretor, physics/kerbRide.ts).
+   */
+  update(car: Vehicle, hint: number, gripScale?: readonly number[]): Surface {
     const cos = Math.cos(car.yaw);
     const sin = Math.sin(car.yaw);
     let wsum = 0;
@@ -34,10 +41,11 @@ export class WheelSurfaceSampler {
       const z = car.z - lx * sin - ly * cos;
       const s = this.track.surfaceAtPoint(x, z, hint, this.q);
       this.wheels[i] = s;
+      this.heights[i] = s.id === 'kerb' ? kerbHeightAt(this.track, this.q.index, this.q.lateral) : 0;
       // carga da roda do passo anterior (0 no primeiro passo → peso igual)
       const w = car.wheels[i].load > 0 ? car.wheels[i].load : 1;
       wsum += w;
-      grip += s.grip * w;
+      grip += s.grip * w * (gripScale ? gripScale[i] : 1);
       stiff += s.stiffness * w;
       slide += s.slideRatio * w;
       roll += s.rolling * w;

@@ -20,6 +20,8 @@ export interface TrackScale {
   curvatureWindow: number;
   /** m de largura dos corretores, da borda para dentro */
   kerbWidth: number;
+  /** m de altura do topo dos corretores (perfil em kerbProfile.ts) */
+  kerbHeight: number;
   /** raio (m) abaixo do qual a geração automática põe corretor no interior */
   kerbAutoRadius: number;
   /** m que o corretor automático se estende antes e depois da curva */

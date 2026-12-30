@@ -16,6 +16,8 @@ export const RC: Discipline = {
     sampleSpacing: 0.2,
     curvatureWindow: 1,
     kerbWidth: 0.32,
+    // corretor de plástico de pista RC: poucos milímetros
+    kerbHeight: 0.004,
     kerbAutoRadius: 6.5,
     kerbExtend: 0.6,
     queryWindow: 60, // ±12 m

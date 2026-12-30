@@ -33,6 +33,7 @@ jobs:
       - run: npm run keyboard-lap
       - run: npm run barrier-touch-test
       - run: npm run kart-test
+      - run: npm run kerb-test
       - run: npm run competition-test
       - run: npm run race-test
       - run: npm run surface-test

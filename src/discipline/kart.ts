@@ -50,6 +50,8 @@ export const KART: Discipline = {
     sampleSpacing: 0.25,
     curvatureWindow: 4,
     kerbWidth: 1,
+    // corretor de kartódromo: rampa curta e topo quase plano, ~2 cm acima do asfalto
+    kerbHeight: 0.022,
     kerbAutoRadius: 25,
     kerbExtend: 3,
     queryWindow: 64, // ±16 m

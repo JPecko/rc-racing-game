@@ -67,6 +67,26 @@ function wearCode(UV: string, XZ: string): string {
               diffuseColor.rgb *= 1.0 - seam * wAsph * 0.6;
               wearSeal = max(wearSeal, seam * wAsph);
             }
+            // linha branca junto às barreiras (no mapa só sem este efeito): tinta gasta, com
+            // falhas onde se vê o asfalto e borracha por cima
+            {
+              float ws = uTrackGeom.w;
+              float dl = abs(abs(lat) - (hwT - 0.2 * ws));
+              float lhw = 0.026 * ws;
+              float la = fwidth(dl) + 1e-4;
+              float paint = (1.0 - smoothstep(lhw - la, lhw + la, dl)) * min(1.0, lhw * 2.0 / la) * wAsph;
+              if (paint > 0.001) {
+                vec2 xzL = ${XZ};
+                float pn = ntNoise(xzL * 9.0) * 0.6 + ntNoise(xzL * 31.0) * 0.4;
+                float pa = fwidth(pn) + 1e-4;
+                float gone = 0.28 + 0.25 * ntNoise(xzL * 0.3 + 5.0);
+                paint *= smoothstep(gone - pa, gone + pa, pn);
+                float grime = 0.15 + 0.25 * ntNoise(xzL * 0.8 + 2.0);
+                vec3 paintCol = vec3(0.74, 0.74, 0.70) * (1.0 - grime);
+                diffuseColor.rgb = mix(diffuseColor.rgb, paintCol, paint);
+                wearRoughAdd += paint * (0.5 - 0.84);
+              }
+            }
             // fissuras seladas: largura em metros (distância à curva de nível pelo gradiente)
             vec2 xzS = ${XZ};
             float dens = smoothstep(0.6, 0.78, ntNoise(xzS * 0.035 + 7.0));
@@ -225,6 +245,8 @@ export interface TrackGeom {
   edge: number;
   /** meia largura da pista (m) */
   halfWidth: number;
+  /** escala do veículo nas medidas pintadas (RC 1, kart 2,5; como em trackMesh.ts) */
+  ws: number;
 }
 
 export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs, geom?: TrackGeom): void {
@@ -235,7 +257,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
     uAsphMicro: tunedUniform(TRACK.asphaltMicro),
     uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
     uSurfRoughMin: tunedUniform(TRACK.roughMin),
-    uTrackGeom: { value: new THREE.Vector3(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1) },
+    uTrackGeom: { value: new THREE.Vector4(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1, geom?.ws ?? 1) },
     ...(pom ? pomUniforms(pom) : {}),
   };
   // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
@@ -271,7 +293,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         float surfMacroR = 0.0;
         float surfNi = 0.0;
         // desgaste do asfalto (FX.trackWear): rugosidade dos remendos e betume das juntas e fissuras
-        uniform vec3 uTrackGeom;
+        uniform vec4 uTrackGeom;
         float wearRoughAdd = 0.0;
         float wearSeal = 0.0;
         ${NO_TILE_GLSL}

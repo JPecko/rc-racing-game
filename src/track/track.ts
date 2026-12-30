@@ -200,7 +200,8 @@ export class Track {
   readonly kerbs: KerbSpan[];
   private readonly surfaceIdx: Surface[];
   /** lado do corretor por amostra: 0 = nenhum, 1 = esquerda, -1 = direita */
-  private readonly kerbSide: Int8Array;
+  /** lado do corretor em cada amostra (+1 esquerda, -1 direita, 0 nenhum) */
+  readonly kerbSide: Int8Array;
   /** zonas com faixa lateral, em índices de amostra (tratadas por ponto em surfaceAtPoint; o renderer desenha-as) */
   readonly lateralZones: LateralZone[] = [];
   /** altura do piso no eixo, por amostra (tudo 0 numa pista plana) */
