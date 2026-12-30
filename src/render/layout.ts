@@ -1,3 +1,4 @@
+import { raceSpeed } from './trackWear';
 import { type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
@@ -96,6 +97,10 @@ export interface EnvPlan {
   flagPoles: Frame[];
   /** kart: manga de vento */
   windsock: Frame | null;
+  /** kart: postos de comissários (o +Z local aponta para a pista) e número do posto */
+  marshals: (Frame & { num: number })[];
+  /** kart: placas de distância antes das travagens (o +Z local aponta para quem chega) */
+  brakeBoards: (Frame & { label: string })[];
   tires: { x: number; z: number; h: number; rot: number }[];
   /** cantos do retângulo da vedação e aberturas (pontos onde não há rede) */
   fence: { minX: number; maxX: number; minZ: number; maxZ: number; gaps: { x: number; z: number; r: number }[] };
@@ -188,6 +193,8 @@ export function planEnvironment(track: Track): EnvPlan {
     flags: [],
     flagPoles: [],
     windsock: null,
+    marshals: [],
+    brakeBoards: [],
     tires: [],
     fence: { minX: minX - 4.5, maxX: maxX + 4.5, minZ: minZ - 4.5, maxZ: maxZ + 4.5, gaps: [] },
     trees: [],
@@ -744,6 +751,8 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
     plan.flags.push({ x, z, rot: track.headingAt(i) + (side > 0 ? 0 : Math.PI) });
   }
 
+  planTrackside(track, plan, edgeDist);
+
   // --- pilhas de pneus de reserva por fora das barreiras
   for (let i = 0; i < track.count; i += 97) {
     const side = rnd() > 0.5 ? 1 : -1;
@@ -876,6 +885,123 @@ function planSurroundings(track: Track, plan: EnvPlan): void {
         const u = (cuts[k] + cuts[k + 1]) / 2;
         plan.vineRows.push({ x: u * dx - v * dz, z: u * dz + v * dx, len, rot: Math.atan2(-dz, dx) });
       }
+    }
+  }
+}
+
+/**
+ * Kart: postos de comissários e placas de travagem, por fora das paredes de pneus.
+ * - postos: nas curvas mais fechadas (pico de curvatura da trajetória), uns metros depois
+ *   do vértice, do lado de fora (de onde se vê a saída e onde os karts despistados vão
+ *   parar), afastados ≥ 90 m uns dos outros
+ * - placas 75 / 50 / 25 m antes do fim das travagens fortes (perda > 25% a partir de > 60%
+ *   da velocidade máxima), do lado de fora da curva que se segue
+ */
+function planTrackside(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number) => number): void {
+  const n = track.count;
+  const ds = track.length / n;
+  const R2 = 2 * track.disc.track.barrierRadius;
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  // por fora da parede de qualquer troço da pista (também de outro troço que passe perto)
+  const clear = (x: number, z: number, m: number) => {
+    track.query(x, z, -1, q);
+    const side = q.lateral >= 0 ? 1 : -1;
+    return Math.abs(q.lateral) > track.barrierAt(q.index, side) + R2 + m && edgeDist(x, z) > 1;
+  };
+  const free = (x: number, z: number, r: number) =>
+    clear(x, z, r) && !onVenue(plan, x, z, r) && !plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + r);
+  const { line, v } = raceSpeed(track);
+  const at = (i: number, side: number, off: number): [number, number] => [track.px[i] + track.leftX(i) * off * side, track.pz[i] + track.leftZ(i) * off * side];
+
+  // --- postos de comissários
+  const w = Math.max(1, Math.round(5 / ds));
+  const curv = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let c = 0;
+    for (let j = -w; j <= w; j++) c += line.curvature[(i + j + n) % n];
+    curv[i] = c / (2 * w + 1);
+  }
+  const peaks: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(curv[i]);
+    if (a < 1 / 30) continue;
+    let top = true;
+    for (let j = -3 * w; j <= 3 * w && top; j++) if (Math.abs(curv[(i + j + n) % n]) > a) top = false;
+    if (top) peaks.push(i);
+  }
+  peaks.sort((a, b) => Math.abs(curv[b]) - Math.abs(curv[a]));
+  const chosen: number[] = [];
+  for (const p of peaks) {
+    if (chosen.length >= 7) break;
+    if (chosen.some((c) => Math.abs(track.signedAlong(c, p)) < 90)) continue;
+    const outside = curv[p] > 0 ? -1 : 1;
+    const i = (p + Math.round(8 / ds)) % n;
+    let placed = false;
+    for (const side of [outside, -outside]) {
+      for (const gap of [2.2, 3.5, 5]) {
+        const off = track.barrierAt(i, side) + R2 + gap;
+        const [x, z] = at(i, side, off);
+        if (!free(x, z, 1.6)) continue;
+        // +Z local para a pista
+        const rot = Math.atan2(-track.leftX(i) * side, -track.leftZ(i) * side);
+        plan.marshals.push({ x, z, rot, num: 0 });
+        plan.keepOut.push({ x, z, r: 2 });
+        placed = true;
+        break;
+      }
+      if (placed) break;
+    }
+    if (placed) chosen.push(p);
+  }
+  // numerados pela ordem em que se passam na volta
+  const order = plan.marshals.map((m, k) => ({ m, s: track.dist[chosen[k]] })).sort((a, b) => a.s - b.s);
+  order.forEach((o, k) => (o.m.num = k + 1));
+
+  // --- placas de travagem
+  let vmax = 0;
+  for (let i = 0; i < n; i++) vmax = Math.max(vmax, v[i]);
+  const zones: { e: number; drop: number }[] = [];
+  for (let e = 0; e < n; e++) {
+    // fim da travagem: mínimo local da velocidade
+    const prev = v[(e - 1 + n) % n];
+    const next = v[(e + 1) % n];
+    if (!(v[e] <= prev && v[e] < next)) continue;
+    // velocidade antes da travagem: máximo a subir para trás
+    let k = e;
+    let steps = 0;
+    while (v[(k - 1 + n) % n] >= v[k] && steps < n / 2) {
+      k = (k - 1 + n) % n;
+      steps++;
+    }
+    const vTop = v[k];
+    if (vTop < 0.6 * vmax || v[e] > 0.75 * vTop) continue;
+    zones.push({ e, drop: vTop - v[e] });
+  }
+  // só as travagens mais fortes (num kartódromo há placas em duas ou três), cada uma com as três placas
+  zones.sort((a, b) => b.drop - a.drop);
+  const used: number[] = [];
+  for (const { e } of zones) {
+    if (used.length >= 3) break;
+    if (used.some((u) => Math.abs(track.signedAlong(u, e)) < 120)) continue;
+    const side = curv[e] > 0 ? -1 : 1;
+    const set: (Frame & { label: string })[] = [];
+    for (const [d, label] of [
+      [75, '75'],
+      [50, '50'],
+      [25, '25'],
+    ] as const) {
+      const i = (e - Math.round(d / ds) + n) % n;
+      const off = track.barrierAt(i, side) + R2 + 0.9;
+      const [x, z] = at(i, side, off);
+      if (!free(x, z, 0.5)) break;
+      // de frente para quem chega
+      set.push({ x, z, rot: Math.atan2(-track.tx[i], -track.tz[i]), label });
+    }
+    if (set.length < 3) continue;
+    used.push(e);
+    for (const f of set) {
+      plan.brakeBoards.push(f);
+      plan.keepOut.push({ x: f.x, z: f.z, r: 0.7 });
     }
   }
 }

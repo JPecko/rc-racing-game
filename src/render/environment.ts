@@ -39,6 +39,7 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   g.add(buildFeatherFlags(plan.flags, label, pole));
   g.add(buildFlagPoles(plan.flagPoles, track.def.name.toUpperCase(), pole));
   g.add(buildWindsock(plan.windsock, pole));
+  if (plan.marshals.length || plan.brakeBoards.length) g.add(buildTrackside(b, plan, rnd));
   g.add(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
@@ -182,6 +183,86 @@ function buildDriver(b: Batch, f: Frame, x: number, y: number, z: number, shirt:
   b.add(SPHERE.clone().scale(0.24, 0.12, 0.25), shirt, f, hx, y + 1.69, hz, 'matte');
   const [cx, cz] = at(0, 0.13);
   b.box(0.2, 0.03, 0.14, shirt, f, cx, y + 1.67, cz, 'matte', turn);
+}
+
+/** placa com texto (números dos postos e das travagens): tinta preta sobre branco, com orla */
+function labelTexture(text: string, w: number, h: number, bg: string, fg: string): THREE.Texture {
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = h * 0.06;
+  ctx.strokeRect(h * 0.06, h * 0.06, w - h * 0.12, h - h * 0.12);
+  ctx.fillStyle = fg;
+  ctx.font = `800 ${Math.round(h * 0.62)}px 'Archivo Variable', Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, h * 0.54);
+  // sujidade e sol: um véu amarelado e pó em baixo
+  const gr = ctx.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, 'rgba(160,140,90,0.06)');
+  gr.addColorStop(1, 'rgba(110,90,60,0.22)');
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, w, h);
+  return canvasTexture(c);
+}
+
+/**
+ * Kart: postos de comissários (laje, abrigo com telhado de chapa, parapeito branco com a
+ * faixa laranja e o número, caixa das bandeiras, extintor e um comissário de colete
+ * laranja com rádio) e placas de distância antes das travagens.
+ */
+function buildTrackside(b: Batch, plan: EnvPlan, rnd: () => number): THREE.Group {
+  const g = new THREE.Group();
+  const steel = '#8d9196';
+  const concrete = '#9c9990';
+  const sheet = '#cfd0cc';
+  const labels = new Map<string, THREE.MeshStandardMaterial>();
+  const labelMat = (text: string, w: number, h: number, bg: string, fg: string) => {
+    const key = `${text}|${bg}`;
+    if (!labels.has(key)) labels.set(key, new THREE.MeshStandardMaterial({ map: labelTexture(text, w, h, bg, fg), roughness: 0.6 }));
+    return labels.get(key)!;
+  };
+  const panel = (f: Frame, w: number, h: number, lx: number, y: number, lz: number, mat: THREE.Material) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    const [x, z] = toWorld(f, lx, lz);
+    m.position.set(x, y, z);
+    m.rotation.y = f.rot;
+    m.castShadow = false;
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  for (const f of plan.marshals) {
+    b.box(2.4, 0.12, 1.8, concrete, f, 0, 0.06, 0, 'matte', 0, true);
+    // abrigo: postes (mais altos à frente) e telhado de chapa a escorrer para trás
+    for (const [x, z, h] of [
+      [-1.08, 0.78, 2.35],
+      [1.08, 0.78, 2.35],
+      [-1.08, -0.78, 2.1],
+      [1.08, -0.78, 2.1],
+    ] as const) {
+      b.box(0.06, h, 0.06, steel, f, x, 0.12 + h / 2, z, 'metal', 0, true);
+    }
+    b.add(BOX.clone().scale(2.5, 0.035, 1.95), sheet, f, 0, 2.36, 0, 'metal', -0.135, 0, 0, true);
+    // parapeito da frente com a faixa laranja; o número numa placa por cima da faixa
+    b.box(2.2, 0.95, 0.04, '#e4e3de', f, 0, 0.12 + 0.475, 0.8, 'plastic', 0, true);
+    b.box(2.2, 0.13, 0.045, '#e46b12', f, 0, 0.9, 0.802, 'plastic');
+    panel(f, 0.62, 0.34, 0, 0.5, 0.825, labelMat(String(f.num), 128, 70, '#f2f1ec', '#151515'));
+    // caixa das bandeiras (amarela) presa ao parapeito, extintor à esquerda
+    b.box(0.46, 0.32, 0.22, '#e0b21c', f, 0.72, 1.18, 0.7, 'plastic');
+    b.add(CYL.clone().scale(0.15, 0.48, 0.15), '#b8221b', f, -1.42, 0.36, 0.55, 'plastic');
+    b.add(CYL.clone().scale(0.06, 0.08, 0.06), '#222', f, -1.42, 0.64, 0.55, 'plastic');
+    // comissário de colete laranja, a olhar para a pista
+    buildDriver(b, f, -0.25, 0.12, 0.15, '#ee7417', rnd);
+  }
+  for (const f of plan.brakeBoards) {
+    // dois prumos galvanizados e a placa (as duas faces: atrás fica branca lisa)
+    for (const x of [-0.28, 0.28]) b.box(0.05, 1.25, 0.05, '#a3a7ab', f, x, 0.625, -0.03, 'metal', 0, true);
+    b.box(0.76, 0.56, 0.025, '#d9d8d2', f, 0, 0.98, -0.005, 'plastic', 0, true);
+    panel(f, 0.72, 0.52, 0, 0.98, 0.0095, labelMat(f.label, 144, 104, '#f0efe9', '#141414'));
+  }
+  return g;
 }
 
 function buildPit(b: Batch, f: Frame, color: string, rnd: () => number): void {

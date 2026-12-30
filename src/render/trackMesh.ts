@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildTyreWall } from './tyreBarrier';
 import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
 import type { Track } from '../track/track';
 import { buildEnvironment } from './environment';
@@ -497,7 +498,7 @@ function buildSurface(track: Track): THREE.Mesh {
 }
 
 /** Tubos de borracha que delimitam a pista, às riscas */
-function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
+function buildBarrier(track: Track, sign: 1 | -1): THREE.Object3D {
   const pts: THREE.Vector3[] = [];
   const BARRIER_R = track.disc.track.barrierRadius;
   for (let i = 0; i < track.count; i += 3) {
@@ -509,7 +510,11 @@ function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   }
   const curve = new THREE.CatmullRomCurve3(pts, true);
   const geo = new THREE.TubeGeometry(curve, pts.length * 2, BARRIER_R, 8, true);
-  if (track.disc.id === 'kart') return tyreWall(track, geo, sign);
+  if (track.disc.id === 'kart') {
+    // pneu a pneu (tyreBarrier.ts); sem o efeito, o tubo com a textura de pneus
+    if (FX.tyreWall) return buildTyreWall(track, sign, geo);
+    return tyreWall(track, geo, sign);
+  }
   const c = makeCanvas(64, 16);
   const ctx = c.getContext('2d')!;
   // PVC: branco ~0,75 de albedo, acetinado

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { computeRacingLine, speedProfile } from '../track/racingLine';
+import { type RacingLine, computeRacingLine, speedProfile } from '../track/racingLine';
 import type { Track } from '../track/track';
 import { mulberry32 } from './textures';
 
@@ -56,6 +56,19 @@ const profiles = new WeakMap<Track, WearProfile>();
  * (racingLine em trackMesh.ts, desvio lateral por amostra), para as saídas largas
  * baterem certo com a borracha pintada.
  */
+const speeds = new WeakMap<Track, { line: RacingLine; v: Float64Array }>();
+
+/** trajetória de corrida e velocidade (m/s) em cada amostra, uma vez por pista (desgaste, tela, placas) */
+export function raceSpeed(track: Track): { line: RacingLine; v: Float64Array } {
+  let r = speeds.get(track);
+  if (!r) {
+    const line = computeRacingLine(track, 0.4, 300);
+    r = { line, v: speedProfile(line, track.disc.rules.speedLimits()) };
+    speeds.set(track, r);
+  }
+  return r;
+}
+
 export function wearProfile(track: Track, bakeLine: Float32Array): WearProfile {
   const cached = profiles.get(track);
   if (cached) return cached;
@@ -63,8 +76,7 @@ export function wearProfile(track: Track, bakeLine: Float32Array): WearProfile {
   const ds = track.length / n;
   const { ws } = vehicleScale(track);
   const lim = track.disc.rules.speedLimits();
-  const line = computeRacingLine(track, 0.4, 300);
-  const v = speedProfile(line, lim);
+  const { line, v } = raceSpeed(track);
   const brake = new Float32Array(n);
   const corner = new Float32Array(n);
   const acc = new Float32Array(n);
