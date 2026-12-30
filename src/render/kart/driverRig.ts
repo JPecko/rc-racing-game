@@ -158,7 +158,7 @@ export class KartDriverRig implements DriverRig {
 
     const tri = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.attributes.position.count) / 3;
     this.stats = { triangles: this.geometries.reduce((s, g) => s + tri(g), 0), drawCalls: 5 };
-    this.update({ dt: 0, steer: 0, steeringAngle: 0, throttle: 0, brake: 0, speed: 0, accelLong: 0, accelLat: 0, yawRate: 0, bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: o.ghost }, o.anchors);
+    this.update({ dt: 0, steer: 0, steeringAngle: 0, throttle: 0, brake: 0, speed: 0, accelLong: 0, accelLat: 0, yawRate: 0, bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: o.ghost, rpm: 0, steeringRate: 0, steeringTorque: 0, frontSlip: 0, rearSlip: 0, surfaceRough: 0, impact: 0, chassisTwist: 0 }, o.anchors);
   }
 
   setOnboard(on: boolean): void {

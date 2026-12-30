@@ -4,6 +4,7 @@ import { KART_125 } from '../physics/kart';
 import type { Surface } from '../physics/surfaces';
 import type { Vehicle } from '../physics/vehicle';
 import type { Track } from '../track/track';
+import type { DashData } from '../game/dashData';
 import type { Discipline } from '../discipline/types';
 import { CarMesh } from './carMesh';
 import { KartMesh } from './kartMesh';
@@ -27,6 +28,10 @@ export interface VehicleMesh {
   follow?(v: Vehicle, ctx?: FollowContext): void;
   /** câmara de bordo ligada: esconde o que fica à frente da câmara (o capacete do piloto) */
   setOnboard?(on: boolean): void;
+  /** telemetria para o painel do volante (kart); o objeto é preenchido pelo HUD e lido a cada frame */
+  setDash?(d: DashData): void;
+  /** olho do piloto no mundo (câmara de bordo); false = não há */
+  eyeWorld?(out: THREE.Matrix4): boolean;
   /** cabeça do piloto (a câmara de bordo segue-a) */
   readonly head?: { readonly headYaw: number; readonly headRoll: number };
   dispose(): void;

@@ -261,6 +261,11 @@ export class Kart implements Vehicle {
   }
 
   /** a roda traseira de dentro (ou outra qualquer) está no ar */
+  /** N, soma das forças laterais dos pneus da frente (só leitura: binário na direção, malha) */
+  get frontLateralForce(): number {
+    return this.fyw[0] + this.fyw[1];
+  }
+
   get lifted(): boolean[] {
     return this.wheels.map((w) => w.load <= 0);
   }

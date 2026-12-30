@@ -164,6 +164,7 @@ export class Game {
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
     this.carMesh = createVehicleMesh(this.track.disc, settings.color);
+    this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     this.scene.add(this.vehicleHolder);
     this.scene.add(this.dust.points);
@@ -302,6 +303,7 @@ export class Game {
     this.carMesh.root.removeFromParent();
     this.carMesh.dispose();
     this.carMesh = createVehicleMesh(this.track.disc, this.settings.color);
+    this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     hideFromReflections(this.vehicleHolder);
     this.carMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
@@ -815,6 +817,7 @@ export class Game {
     this.skidMarks.update(car, this.surfaces.wheels, this.carY);
 
     this.rig.head = this.carMesh.head ?? null;
+    this.rig.eyeSource = this.carMesh.eyeWorld ? this.carMesh : null;
     this.rig.update(dt, car, this.carY, this.carIndex);
     if (this.debugView) {
       const [x, y, z, lx, ly, lz] = this.debugView;

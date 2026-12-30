@@ -1,3 +1,4 @@
+import { createDashData, type DashData } from './dashData';
 import { formatDelta, formatTime } from './timing';
 import { esc, safeColor } from '../ui/html';
 import { Kart } from '../physics/kart';
@@ -62,6 +63,8 @@ export class Hud {
     tower: $('hud-tower'),
     big: $('hud-big'),
   };
+  /** a mesma telemetria, para o painel 3D do volante do kart */
+  readonly dash: DashData = createDashData();
   private towerKey = '';
   private labels: HTMLElement[] = [];
   private countdownText = '';
@@ -129,6 +132,9 @@ export class Hud {
   }
 
   setCurrent(t: number, running: boolean, valid: boolean): void {
+    this.dash.lapTime = t;
+    this.dash.running = running;
+    this.dash.valid = valid;
     this.el.current.textContent = running ? formatTime(t) : 'Volta lançada';
     this.el.current.classList.toggle('invalid', running && !valid);
     this.el.bigTime.textContent = formatTime(running ? t : 0);
@@ -181,6 +187,8 @@ export class Hud {
 
   /** competição: volta em curso, ex.: "2/5" */
   setLapOf(n: number, total: number): void {
+    this.dash.lap = n;
+    this.dash.laps = total;
     this.el.lap.textContent = `${n}/${total}`;
   }
 
@@ -239,6 +247,7 @@ export class Hud {
   }
 
   setDelta(d: number | null): void {
+    this.dash.delta = d;
     if (d == null) {
       this.el.delta.textContent = '';
       this.el.bigDelta.textContent = '';
@@ -251,18 +260,22 @@ export class Hud {
   }
 
   setLast(t: number | null): void {
+    this.dash.lastLap = t;
     this.el.last.textContent = formatTime(t);
   }
 
   setBest(t: number | null, who?: string): void {
+    this.dash.bestLap = t;
     this.el.best.textContent = formatTime(t) + (who ? ` · ${who}` : '');
   }
 
   setLap(n: number): void {
+    this.dash.lap = n;
     this.el.lap.textContent = String(n);
   }
 
   setSpeed(ms: number): void {
+    this.dash.speed = ms;
     // velocidade real do carro RC, em km/h
     this.el.speed.textContent = String(Math.round(ms * 3.6));
   }

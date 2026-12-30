@@ -57,6 +57,23 @@ export interface DriverFrame {
   lookAhead: number;
   /** fantasma: sem estado da física (acelerações 0), só a pose */
   ghost: boolean;
+
+  // --- sinais da física (base do cockpit; a física é a única fonte de verdade) ---
+  /** rpm do motor (vibração do motor: o 2 tempos dispara uma vez por volta, f = rpm/60) */
+  rpm: number;
+  /** rad/s, velocidade de rotação do volante */
+  steeringRate: number;
+  /** 0..1 (com sinal: + puxa o volante para a esquerda), binário de autoalinhamento na direção, pela força lateral da frente */
+  steeringTorque: number;
+  /** deslize normalizado dos pneus (1 = no pico, > 1 a escorregar): média da frente e da traseira */
+  frontSlip: number;
+  rearSlip: number;
+  /** 0..1, rugosidade do piso por baixo das rodas (asfalto 0, relva/terra 0,6, corretor 1), sem a velocidade */
+  surfaceRough: number;
+  /** 0..1, pancada neste frame (uma roda a entrar num corretor ou a sair do asfalto, pela velocidade); decai sozinha */
+  impact: number;
+  /** rad, torção do chassis (a da malha do kart; + = roda de trás esquerda no ar) */
+  chassisTwist: number;
 }
 
 export interface DriverRigOptions {
@@ -76,6 +93,12 @@ export interface DriverRig {
   update(f: DriverFrame, anchors: KartAnchors): void;
   /** câmara de bordo: esconde o que fica à frente da câmara */
   setOnboard(on: boolean): void;
+  /**
+   * Olho do piloto para a câmara de bordo, no referencial do chassis do kart (já
+   * com o movimento da cabeça e a estabilização do olhar). Devolve false se o rig
+   * não o souber (a câmara usa então headYaw/headRoll e a posição fixa).
+   */
+  eyePose?(out: THREE.Matrix4): boolean;
   /** orientação atual da cabeça (rad): a câmara de bordo segue-a */
   readonly headYaw: number;
   readonly headRoll: number;

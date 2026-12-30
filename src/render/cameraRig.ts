@@ -62,6 +62,8 @@ export class CameraRig {
 
   /** cabeça do piloto (kart): a câmara de bordo segue a orientação dela; null = pela direção */
   head: { readonly headYaw: number; readonly headRoll: number } | null = null;
+  /** olho do piloto no mundo (kart v3): a câmara de bordo pode usá-lo em vez da posição fixa */
+  eyeSource: { eyeWorld?(out: THREE.Matrix4): boolean } | null = null;
 
   /** a pista mudou: planos de recorte da disciplina (o resto lê-se de `track.disc` a cada frame) */
   setTrack(track: Track): void {

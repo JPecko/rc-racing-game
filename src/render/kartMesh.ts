@@ -10,6 +10,7 @@ import { createBodyworkMaterial, createMechMaterial, createTwistDepthMaterial, c
 import { KINGPIN_Z, RIM_R, TYRE_GROW, buildKart, kingpinAxis, type ChainPath } from './kart/kartModel';
 import type { DriverFrame, DriverRig, KartAnchors } from './kart/rig';
 import type { FollowContext } from './vehicleMesh';
+import type { DashData } from '../game/dashData';
 
 /** o volante roda este múltiplo do ângulo das rodas (≈ 75° a fundo) */
 const STEER_RATIO = 3;
@@ -56,7 +57,10 @@ const LIFT_DEBUG = ((): number | null => {
 /** estado do motor que só o kart tem (lido por "duck typing" do Vehicle) */
 interface KartState {
   rpm?: number;
+  frontLateralForce?: number;
 }
+/** N de força lateral da frente que correspondem a binário 1 na direção */
+const STEER_TORQUE_FULL = 1800;
 
 /**
  * Kart 125 cc com piloto (modelo procedimental em src/render/kart/, kart v2).
@@ -117,7 +121,12 @@ export class KartMesh {
   private readonly frame: DriverFrame = {
     dt: 0, steer: 0, steeringAngle: 0, throttle: 0, brake: 0, speed: 0, accelLong: 0, accelLat: 0, yawRate: 0,
     bodyPitch: 0, bodyRoll: 0, vibration: 0, lookAhead: 0, ghost: false,
+    rpm: 0, steeringRate: 0, steeringTorque: 0, frontSlip: 0, rearSlip: 0, surfaceRough: 0, impact: 0, chassisTwist: 0,
   };
+  /** telemetria do painel (preenchida pelo HUD) */
+  dash: DashData | null = null;
+  private lastSteerAngle = NaN;
+  private readonly lastRough = [0, 0, 0, 0];
   private lastTime = NaN;
   private lastUpdate = NaN;
   private lastVx = NaN;
@@ -337,6 +346,18 @@ export class KartMesh {
     return this.driver;
   }
 
+  setDash(d: DashData): void {
+    this.dash = d;
+  }
+
+  /** olho do piloto no mundo (câmara de bordo): pose do rig no chassis × chassis × kart */
+  eyeWorld(out: THREE.Matrix4): boolean {
+    if (!this.driver.eyePose?.(out)) return false;
+    this.root.updateMatrixWorld();
+    out.premultiply(this.body.matrixWorld);
+    return true;
+  }
+
   setOnboard(on: boolean): void {
     this.driver.setOnboard(on);
   }
@@ -386,9 +407,23 @@ export class KartMesh {
     f.yawRate = v.yawRate;
     f.vibration = 0;
     f.lookAhead = 0;
+    f.rpm = this.rpm;
+    f.frontSlip = (v.wheels[0].slip + v.wheels[1].slip) / 2;
+    f.rearSlip = (v.wheels[2].slip + v.wheels[3].slip) / 2;
+    f.steeringTorque = typeof ks.frontLateralForce === 'number' ? Math.max(-1, Math.min(1, ks.frontLateralForce / STEER_TORQUE_FULL)) : 0;
+    // a pancada decai (~0,15 s) e sobe quando uma roda passa para um piso mais rugoso
+    f.impact *= dt > 0 ? Math.exp(-dt / 0.15) : 1;
+    f.surfaceRough = 0;
     if (ctx) {
       let rough = 0;
-      for (const s of ctx.wheelSurfaces) rough = Math.max(rough, s.id === 'asphalt' || s.id === 'carpet' ? 0 : s.id === 'kerb' ? 1 : 0.6);
+      for (let i = 0; i < ctx.wheelSurfaces.length && i < 4; i++) {
+        const id = ctx.wheelSurfaces[i].id;
+        const r = id === 'asphalt' || id === 'carpet' ? 0 : id === 'kerb' ? 1 : 0.6;
+        if (r > this.lastRough[i] && !this.lifted[i]) f.impact = Math.max(f.impact, Math.min(1, (r - this.lastRough[i]) * v.speed / 15));
+        this.lastRough[i] = r;
+        rough = Math.max(rough, r);
+      }
+      f.surfaceRough = rough;
       f.vibration = Math.min(1, rough * Math.min(1, v.speed / 15) + v.speed * 0.004);
       f.lookAhead = lookAhead(ctx, v);
     }
@@ -531,6 +566,9 @@ export class KartMesh {
     const f = this.frame;
     f.steer = steer;
     f.steeringAngle = this.steerRot.rotation.x;
+    f.steeringRate = dt > 0 && Number.isFinite(this.lastSteerAngle) ? (f.steeringAngle - this.lastSteerAngle) / dt : 0;
+    this.lastSteerAngle = f.steeringAngle;
+    f.chassisTwist = tw.x;
     f.bodyPitch = bodyPitch;
     f.bodyRoll = bodyRoll;
     if (this.frame.ghost) f.dt = 1 / 60;
