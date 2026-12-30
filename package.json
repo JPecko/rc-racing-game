@@ -28,7 +28,8 @@
     "kart-audio-test": "tsx scripts/kart-audio-test.ts",
     "rc-golden-test": "tsx scripts/rc-golden-test.ts",
     "kart-test": "tsx scripts/kart-test.ts",
-    "kerb-test": "tsx scripts/kerb-test.ts"
+    "kerb-test": "tsx scripts/kerb-test.ts",
+    "ground-damage-test": "tsx scripts/ground-damage-test.ts"
   },
   "repository": {
     "type": "git",

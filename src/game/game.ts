@@ -94,6 +94,12 @@ export class Game {
   private readonly debrisWheels: DebrisWheel[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0, z: 0, slip: 0, surface: null as unknown as DebrisWheel['surface'] }));
   /** fantasmas: última posição (velocidade para os detritos) */
   private readonly ghostLast = new Map<VehicleMesh, { x: number; z: number }>();
+  /** chave das rodas de cada fantasma nos estragos do chão */
+  private readonly ghostKeys = new Map<VehicleMesh, number>();
+  private readonly ghostDamage: DamageWheel = {
+    x: 0, y: 0, z: 0, contact: true, load: 0, loadNorm: 1, vx: 0, vz: 0, yaw: 0, slip: 0, width: 0.2,
+    surface: null as unknown as DamageWheel['surface'], player: false,
+  };
   /** som de quem vai sentado no kart (câmara de bordo) */
   private readonly cockpitSound = new CockpitSoundModel();
   private readonly cockpitPoint = new THREE.Vector3();
@@ -622,12 +628,15 @@ export class Game {
     this.skidMarks.feel = disc.feel;
     this.skidMarks.fx = disc.fx;
     this.dust.scale = disc.fx.dustSize;
+    // detritos à escala do pneu (kart = 1; o RC é ~1/3)
+    this.debris.scale = disc.id === 'kart' ? 1 : 0.33;
     this.reflections.setScale({ height: disc.fx.reflectionHeight, near: disc.fx.reflectionNear, far: disc.fx.reflectionFar, maxLead: disc.fx.reflectionMaxLead });
     audio.scale = disc.audio;
     this.sound = createSoundModel(disc.audio);
     this.cockpitSound.reset();
     this.debris.clear();
     this.groundDamage.setTrack(this.track);
+    this.ghostKeys.clear();
     this.shadows.onTrackScene(this.trackScene, this.track);
     this.puddles.setTrack(this.track);
     this.post.setTrack(this.track);
@@ -940,7 +949,7 @@ export class Game {
     const fwdZ = -Math.sin(car.yaw);
     const cockpit = onboard ? this.cockpitPoint.set(car.x + fwdX * 0.15, this.carY + 0.45, car.z + fwdZ * 0.15) : null;
     this.shadows.update(this.rig.camera, this.shadowFocus.set(car.x, this.carY, car.z), cockpit);
-    if (this.track.disc.id === 'kart') this.emitDebris(dt);
+    this.emitDebris(dt);
     // poças: o carro e as rodas (ondas e salpicos)
     const pc = this.puddleCar;
     pc.x = car.x;
@@ -1226,9 +1235,11 @@ export class Game {
   }
 
   /**
-   * Detritos dos pneus (kart): as quatro rodas do jogador (deslize e piso de
-   * cada uma) e as dos fantasmas à vista (sem física: pela velocidade e pelo piso
-   * por baixo). O pó acumulado no cockpit vai para a malha do kart, se a souber usar.
+   * Detritos dos pneus: as quatro rodas do jogador (deslize, carga e piso de cada
+   * uma, mais o que os estragos dizem que arrancaram do chão) e as dos fantasmas à
+   * vista (sem física: pela velocidade e pelo piso por baixo; também calcam a relva
+   * nos estragos do chão). O pó acumulado no cockpit vai para a malha do kart, se a
+   * souber usar.
    */
   private emitDebris(dt: number): void {
     if (this.paused) return;
@@ -1244,6 +1255,11 @@ export class Game {
       w.y = this.carY;
       w.slip = car.wheels[i].load > 0 ? car.wheels[i].slip : 0;
       w.surface = this.surfaces.wheels[i];
+      const dw = this.damageWheels[i];
+      w.load = dw.loadNorm;
+      w.width = dw.width;
+      w.grass = this.groundDamage.ejecta[i].grass;
+      w.soil = this.groundDamage.ejecta[i].soil;
     }
     this.debris.emit(dt, this.debrisWheels, car.vx, car.vz, car.yaw, true);
     (this.carMesh as VehicleMesh & { setDirt?(v: number): void }).setDirt?.(this.debris.dirt);
@@ -1257,6 +1273,8 @@ export class Game {
       const z = root.position.z;
       this.ghostLast.set(g.mesh, { x, z });
       if (!root.visible || !last || dt <= 0) continue;
+      let gk = this.ghostKeys.get(g.mesh);
+      if (gk === undefined) this.ghostKeys.set(g.mesh, (gk = 100 + this.ghostKeys.size * 4));
       const vx = (x - last.x) / dt;
       const vz = (z - last.z) / dt;
       if (Math.hypot(vx, vz) > 60) continue; // salto (volta nova)
@@ -1272,6 +1290,20 @@ export class Game {
         w.y = root.position.y;
         w.slip = 0;
         w.surface = this.track.surfaceAtPoint(w.x, w.z, g.hint.index);
+        w.load = 1;
+        w.width = this.damageWheels[i].width;
+        w.grass = w.soil = 0;
+        // estragos: a passagem do fantasma calca a relva (sem física: carga estática, sem deslize)
+        const dw = this.ghostDamage;
+        dw.x = w.x;
+        dw.z = w.z;
+        dw.y = w.y;
+        dw.vx = vx;
+        dw.vz = vz;
+        dw.yaw = yaw;
+        dw.width = w.width;
+        dw.surface = w.surface;
+        this.groundDamage.stampGhost(gk + i, dw, dt);
       }
       this.debris.emit(dt, this.debrisWheels, vx, vz, yaw, false);
     }
