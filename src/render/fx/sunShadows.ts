@@ -1,10 +1,23 @@
 import * as THREE from 'three';
 import type { Track } from '../../track/track';
 import { SUN_DIR } from '../sky';
-import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SUN_RIGHT, SUN_UP } from './csmCascades';
-import { installCsmShaderChunks } from './csmShader';
+import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SHADOW_TUNE, shadowMapSizes, SUN_RIGHT, SUN_UP, writeCsmInfo } from './csmCascades';
+import { CSM_SUN, installCsmShaderChunks } from './csmShader';
 import { FX, loadGraphicsLevel } from './settings';
 import { tune } from '../kart/tuning';
+
+/**
+ * Penumbra física (só com cascatas e `FX.softShadows`): diâmetro angular do sol
+ * (0,53° visto da Terra) e até que distância do recetor se procuram obstáculos.
+ */
+const SOFT = {
+  on: tune('luz · sombras', 'penumbra física (0/1)', 1, 0, 1, 1),
+  sunDeg: tune('luz · sombras', 'diâmetro do sol (°)', 0.53, 0, 3, 0.01),
+  searchM: tune('luz · sombras', 'obstáculo mais longe (m)', 20, 2, 60, 0.5),
+};
+
+/** ?lightbuf=shadow|cascades: só a visibilidade do sol / as cascatas a cores (csmShader.ts) */
+const LIGHTBUF = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lightbuf');
 
 /**
  * Câmara de bordo: meia largura (m) do mapa do carro apertado à volta do
@@ -59,6 +72,7 @@ export class SunShadows {
     private readonly scene: THREE.Scene,
   ) {
     void this.renderer;
+    const level = loadGraphicsLevel();
     this.sun = new THREE.DirectionalLight('#fff1dc', 2.6);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -74,7 +88,10 @@ export class SunShadows {
     // o sol tem de ficar antes das cascatas na lista de luzes (índice 0 no shader)
     this.scene.add(this.sun, this.sun.target);
 
-    if (FX.csm && installCsmShaderChunks()) {
+    if (FX.csm && installCsmShaderChunks(level === 'high' ? { search: 8, filter: 12 } : { search: 6, filter: 8 })) {
+      // mapa do carro maior no Alto (shadowMapSizes)
+      const carSize = shadowMapSizes(level)[0];
+      this.sun.shadow.mapSize.set(carSize, carSize);
       // copas até ~20 m dentro dos 22 m à volta do carro: o mapa sobe até 50 m na
       // direção do sol; o desvio em profundidade mantém os mesmos ~2,4 cm de antes
       this.lift = 50;
@@ -83,7 +100,7 @@ export class SunShadows {
       sc.updateProjectionMatrix();
       // um mapa novo por frame mesmo que haja vários renders (pós-processamento)
       this.sun.shadow.autoUpdate = false;
-      this.cascades.push(...cameraCascades(loadGraphicsLevel() === 'high'));
+      this.cascades.push(...cameraCascades(level));
       for (const c of this.cascades) this.scene.add(c.light, c.light.target);
     }
     this.baseBias = this.sun.shadow.bias;
@@ -124,6 +141,11 @@ export class SunShadows {
       shadow.bias = (-COCKPIT_BIAS.value * texel) / (sc.far - sc.near);
       shadow.normalBias = COCKPIT_NORMAL_BIAS.value * texel;
       shadow.radius = COCKPIT_RADIUS.value;
+    } else if (this.cascades.length) {
+      // cascatas: desvios proporcionais ao texel, como nas cascatas da câmara
+      shadow.bias = (-SHADOW_TUNE.bias.value * texel) / (sc.far - sc.near);
+      shadow.normalBias = SHADOW_TUNE.normalBias.value * texel;
+      shadow.radius = this.baseRadius;
     } else {
       shadow.bias = this.baseBias;
       shadow.normalBias = this.baseNormalBias;
@@ -137,6 +159,11 @@ export class SunShadows {
     this.sun.target.position.copy(c);
     this.sun.position.copy(c).addScaledVector(SUN_DIR, this.lift);
     if (this.cascades.length) {
+      writeCsmInfo(0, texel, sc.far - sc.near, tight ? COCKPIT_RADIUS.value * 0.6 : SHADOW_TUNE.minRadius.value);
+      CSM_SUN[0] = THREE.MathUtils.degToRad(SOFT.sunDeg.value);
+      CSM_SUN[1] = SOFT.searchM.value;
+      CSM_SUN[2] = FX.softShadows && SOFT.on.value > 0.5 ? 1 : 0;
+      CSM_SUN[3] = LIGHTBUF === 'shadow' ? 1 : LIGHTBUF === 'cascades' ? 2 : 0;
       this.sun.shadow.needsUpdate = true;
       for (const cc of this.cascades) cc.update(camera, this.frame);
       this.frame++;

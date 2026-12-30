@@ -11,14 +11,30 @@
  *
  * No nível Baixo o jogo fica como era antes destes efeitos.
  */
-export type FxId = 'pom' | 'leafTranslucency' | 'csm' | 'puddles' | 'volumetricDust' | 'heatHaze' | 'godRays' | 'motionBlur';
+export type FxId =
+  | 'pom'
+  | 'leafTranslucency'
+  | 'csm'
+  | 'softShadows'
+  | 'ssao'
+  | 'contactShadows'
+  | 'ssr'
+  | 'puddles'
+  | 'volumetricDust'
+  | 'heatHaze'
+  | 'godRays'
+  | 'motionBlur';
 
-export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur'];
+export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur'];
 
 export const FX_LABELS: Record<FxId, string> = {
   pom: 'Relevo do piso (parallax occlusion mapping)',
   leafTranslucency: 'Luz através das folhas',
   csm: 'Sombras do sol perto e longe (cascaded shadow maps)',
+  softShadows: 'Penumbra física das sombras (mais larga com a distância ao obstáculo)',
+  ssao: 'Oclusão ambiente em toda a cena (GTAO)',
+  contactShadows: 'Sombras de contacto (pneus no chão, mãos no volante)',
+  ssr: 'Reflexos no ecrã (carroçaria, viseira, metal)',
   puddles: 'Poças com ondulação e salpicos',
   volumetricDust: 'Pó volumétrico',
   heatHaze: 'Ar quente a tremer sobre o asfalto',
@@ -37,7 +53,8 @@ export const GRAPHICS_LEVEL_LABELS: Record<GraphicsLevel, string> = {
 /** efeitos ligados em cada nível */
 export const LEVEL_FX: Record<GraphicsLevel, FxId[]> = {
   high: [...FX_IDS],
-  medium: ['pom', 'leafTranslucency', 'csm', 'puddles', 'volumetricDust'],
+  // Médio: só as sombras melhoram (penumbra física e mapas maiores); AO, contacto e SSR ficam no Alto
+  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust'],
   low: [],
 };
 

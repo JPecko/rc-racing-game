@@ -10,6 +10,7 @@ import { createGodRays } from './godRays';
 import { createMotionBlur } from './motionBlur';
 import { createCockpitLight } from './cockpitLight';
 import { createAdaptiveOutputPass, EyeAdaptationPass, LIGHT_DEBUG } from './eyeAdaptation';
+import { LightBuffers } from '../light/aoPass';
 
 /**
  * Desenha a cena no alvo próprio (HDR, MSAA, profundidade fixa para os
@@ -23,6 +24,8 @@ class ScenePass extends Pass {
     private readonly scene: THREE.Scene,
     private readonly camera: THREE.Camera,
     private readonly target: THREE.WebGLRenderTarget,
+    /** luz no ecrã (AO/contacto/SSR): o gancho dos materiais só fica ligado neste render */
+    private readonly lights: LightBuffers | null = null,
   ) {
     super();
     this.needsSwap = false;
@@ -34,7 +37,9 @@ class ScenePass extends Pass {
   render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget): void {
     renderer.setRenderTarget(this.target);
     renderer.clear();
+    this.lights?.beginMain();
     renderer.render(this.scene, this.camera);
+    this.lights?.endMain();
     renderer.setRenderTarget(read);
     this.quad.render(renderer);
   }
@@ -59,6 +64,8 @@ export class PostPipeline {
   private readonly target: THREE.WebGLRenderTarget | null = null;
   /** adaptação do olho (null sem pipeline) */
   readonly adaptation: EyeAdaptationPass | null = null;
+  /** luz no ecrã do nível Alto: AO, contacto e SSR (light/aoPass.ts; null sem eles) */
+  private readonly lights: LightBuffers | null = null;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -71,7 +78,8 @@ export class PostPipeline {
     // ?lightdebug também (a falsa cor da luminância está no OutputPass)
     const q = new URLSearchParams(location.search);
     const force = q.get('post') === 'on' || q.has('lightdebug');
-    const wanted = force || FX.heatHaze || FX.godRays || FX.motionBlur;
+    const screenLight = FX.ssao || FX.contactShadows || FX.ssr;
+    const wanted = force || FX.heatHaze || FX.godRays || FX.motionBlur || screenLight;
     if (!wanted) return;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     const depthTexture = new THREE.DepthTexture(size.x, size.y);
@@ -85,7 +93,7 @@ export class PostPipeline {
     const made = [createCockpitLight(ctx), FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
     for (const e of made) if (e) this.effects.push(e);
     // a luz do cockpit sozinha não justifica o pipeline (só se liga com outro efeito)
-    if (this.effects.length === 1 && !force) {
+    if (this.effects.length === 1 && !force && !screenLight) {
       for (const e of this.effects) e.dispose();
       this.effects.length = 0;
       this.target.dispose();
@@ -93,7 +101,12 @@ export class PostPipeline {
       return;
     }
     this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
-    this.composer.addPass(new ScenePass(scene, camera, this.target));
+    if (screenLight) {
+      this.lights = new LightBuffers(renderer, scene, camera, sunDir, { ao: FX.ssao, contact: FX.contactShadows, ssr: FX.ssr });
+      this.composer.addPass(this.lights.prePass);
+    }
+    this.composer.addPass(new ScenePass(scene, camera, this.target, this.lights));
+    if (this.lights) this.composer.addPass(this.lights.colorPass);
     for (const e of this.effects) this.composer.addPass(e.pass);
     this.adaptation = new EyeAdaptationPass();
     this.composer.addPass(this.adaptation);
@@ -106,6 +119,7 @@ export class PostPipeline {
   }
 
   setTrack(track: Track): void {
+    this.lights?.setTrack(track);
     for (const e of this.effects) e.setTrack?.(track);
   }
 
@@ -117,6 +131,7 @@ export class PostPipeline {
     const w = Math.round(width * this.renderer.getPixelRatio());
     const h = Math.round(height * this.renderer.getPixelRatio());
     this.target?.setSize(w, h);
+    this.lights?.setSize(w, h);
     for (const e of this.effects) e.setSize(w, h);
   }
 
