@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import { addWindSway } from './wind';
+import { buildGrassField, buildGrassMask } from './grassField';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS, onVenue } from './layout';
@@ -74,6 +75,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     const gz0 = Math.round((plan.cz - R) / C) * C;
     g.add(groundGrid(gx0, gz0, gx0 + 2 * R, gz0 + 2 * R, C, fx0, fz0, FAR, mat(farTex), [nx0, nz0, nx0 + size, nz0 + size]));
     g.add(buildGrassTufts(track, plan, barrierR));
+    addGrassField(g, track, plan, barrierR, nearTex, nx0, nz0, size);
     return g;
   }
 
@@ -123,7 +125,16 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   mesh.receiveShadow = true;
   g.add(mesh);
   g.add(buildGrassTufts(track, plan, barrierR));
+  addGrassField(g, track, plan, barrierR, tex, x0, z0, size);
   return g;
+}
+
+/** relva densa perto da câmara (grassField.ts), com o mapa do recinto e a cor do chão cozido */
+function addGrassField(g: THREE.Group, track: Track, plan: EnvPlan, barrierR: number, tex: THREE.Texture, x0: number, z0: number, size: number): void {
+  if (!FX.grassField) return;
+  const mask = buildGrassMask(track, plan, x0, z0, size, barrierR);
+  const field = buildGrassField(track, mask, { tex, x0, z0, size });
+  if (field) g.add(field);
 }
 
 /**

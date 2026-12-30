@@ -65,7 +65,11 @@ export function buildTrackFeatures(track: Track): THREE.Group {
       for (let c = 0; c < cols - 1; c++) {
         const a = base + r * cols + c;
         const b = a + cols;
-        ind.push(a, b, a + 1, a + 1, b, b + 1);
+        // a frente dos triângulos para cima (as colunas vão para a esquerda no lado +1 e
+        // para a direita no -1); com DoubleSide, a face de trás inverte a normal e o
+        // corretor ficava escuro
+        if (k.side > 0) ind.push(a, b, a + 1, a + 1, b, b + 1);
+        else ind.push(a, a + 1, b, a + 1, b + 1, b);
       }
     }
   }
@@ -75,9 +79,6 @@ export function buildTrackFeatures(track: Track): THREE.Group {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(ind);
   geo.computeVertexNormals();
-  // as normais saem para baixo se o lado tiver o sentido trocado: vira-as para cima
-  const nrm = geo.attributes.normal as THREE.BufferAttribute;
-  for (let i = 0; i < nrm.count; i++) if (nrm.getY(i) < 0) nrm.setXYZ(i, -nrm.getX(i), -nrm.getY(i), -nrm.getZ(i));
 
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.42, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   bindTuning(mat, (m) => (m.roughness = TRACK.kerbRough.value));
