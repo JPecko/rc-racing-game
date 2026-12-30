@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { tune } from '../kart/tuning';
+import { FX } from '../fx/settings';
 import type { PostContext, PostEffect, PostFrame } from './types';
 
 /** amostras da oclusão e passos das sombras de contacto (fixos no shader) */
@@ -15,7 +16,12 @@ const P = {
   csThickness: tune('luz do cockpit', 'contacto: espessura (m)', 0.035, 0.005, 0.15, 0.001),
   nearFade: tune('luz do cockpit', 'só até (m)', 2.2, 0.8, 5, 0.05),
   visorGlare: tune('luz do cockpit', 'viseira: brilho do sol', 0.05, 0, 0.3, 0.005),
+  /** com o AO/contacto da cena toda (Alto, light/aoPass.ts) o cockpit já tem os dele: este fica só como detalhe fino */
+  withScreenLight: tune('luz do cockpit', 'AO/contacto com AO geral (×)', 0.4, 0, 1, 0.01),
 };
+
+/** intensidade do sol para a qual o brilho da viseira foi afinado (a luz antiga, antes das unidades físicas) */
+const GLARE_SUN_REF = 2.6;
 
 /** ?cockpitlight=ao|cs|off: só a oclusão / só as sombras de contacto (a branco) ou desligado (comparar) */
 const MODE = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('cockpitlight');
@@ -185,6 +191,13 @@ export function createCockpitLight(ctx: PostContext): PostEffect {
   const size = ctx.renderer.getDrawingBufferSize(new THREE.Vector2());
   u.resolution.value.copy(size);
   pass.enabled = false;
+  // o sol da cena (cor e intensidade físicas, da LightRig): a primeira direcional que ilumina
+  let sun: THREE.DirectionalLight | null = null;
+  ctx.scene.traverse((o) => {
+    const l = o as THREE.DirectionalLight;
+    if (!sun && l.isDirectionalLight && l.intensity > 0) sun = l;
+  });
+  const general = FX.ssao || FX.contactShadows;
   return {
     pass,
     update(frame: PostFrame) {
@@ -192,9 +205,12 @@ export function createCockpitLight(ctx: PostContext): PostEffect {
       if (!pass.enabled) return;
       ctx.camera.updateMatrixWorld();
       u.sunView.value.copy(ctx.sunDir).transformDirection(ctx.camera.matrixWorldInverse);
-      u.aoStrength.value = P.aoStrength.value;
+      const sl = sun as THREE.DirectionalLight | null;
+      if (sl) u.sunColor.value.copy(sl.color).multiplyScalar(sl.intensity / GLARE_SUN_REF);
+      const k = general ? P.withScreenLight.value : 1;
+      u.aoStrength.value = P.aoStrength.value * k;
       u.aoRadius.value = P.aoRadius.value;
-      u.csStrength.value = P.csStrength.value;
+      u.csStrength.value = P.csStrength.value * k;
       u.csLength.value = P.csLength.value;
       u.csThickness.value = P.csThickness.value;
       u.nearFade.value = P.nearFade.value;
