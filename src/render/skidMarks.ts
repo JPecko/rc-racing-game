@@ -3,6 +3,10 @@ import type { Vehicle } from '../physics/vehicle';
 import { RC } from '../discipline/rc';
 import type { FeelScale, FxScale } from '../discipline/types';
 import type { Surface } from '../physics/surfaces';
+import { FX } from './fx/settings';
+
+/** com os estragos do chão ligados, relva e terra marcam-se lá (relevo e material), não com tiras */
+const SOFT = new Set(['grass', 'clay', 'looseDirt']);
 
 const MAX_SEGMENTS = 6000;
 /** comprimento mínimo de cada troço da marca (m) */
@@ -138,9 +142,10 @@ export class SkidMarks {
       const z = car.z - lx * sin - ly * cos;
       const w = car.wheels[i];
       const t = this.trails[i];
-      const style = markStyle(Array.isArray(surfaces) ? surfaces[i] : (surfaces as Surface));
+      const surf = Array.isArray(surfaces) ? surfaces[i] : (surfaces as Surface);
+      const style = markStyle(surf);
       const slide = THREE.MathUtils.clamp((w.slip - 0.7) * 1.6, 0, 1);
-      const alpha = car.speed > 0.4 ? slide * style.strength : 0;
+      const alpha = car.speed > 0.4 && !(FX.groundDamage && SOFT.has(surf.id)) ? slide * style.strength : 0;
       const d = Math.hypot(x - t.x, z - t.z);
       if (d > this.fx.skidBreak || alpha < 0.03) {
         // salto (carro reposto) ou roda sem deslizar: termina a tira
