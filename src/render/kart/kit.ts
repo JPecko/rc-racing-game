@@ -33,6 +33,7 @@ export const L = {
   CRINKLE: 13, // tinta enrugada / fundição escura (cilindro, cabeça)
   BRUSHED: 14, // inox escovado (silenciador, coluna)
   GRIME: 15, // (só amostrada: manchas grandes de sujidade e borracha)
+  SUEDE: 16, // camurça sintética dos punhos do volante (pelo, costura ao meio da camada em v = 0,5)
 } as const;
 export type Layer = (typeof L)[keyof typeof L];
 

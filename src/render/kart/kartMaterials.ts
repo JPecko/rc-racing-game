@@ -50,14 +50,52 @@ vec4 mvPosition = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
   mvPosition = instanceMatrix * mvPosition;
 #endif
-mvPosition.xyz = kTwist( mvPosition.xyz );
+mvPosition.xyz = kTwist( kShake( mvPosition.xyz ) );
 mvPosition = modelViewMatrix * mvPosition;
 gl_Position = projectionMatrix * mvPosition;
 `;
 
-function addTwist(shader: THREE.WebGLProgramParametersWithUniforms, twist: TwistUniform): void {
+/**
+ * Vibração da frente do kart (cockpit v3, dash/cockpitShake.ts): deslocamentos
+ * (m, referencial do kart) dos tubos da frente do chassis, do nariz e do painel
+ * frontal, aplicados no shader de vértices com pesos pela posição (antes da
+ * torção). Só a malha mexe; a sombra não (são milímetros).
+ */
+export interface FrontShake {
+  uShakeFrame: { value: THREE.Vector3 };
+  uShakeNose: { value: THREE.Vector3 };
+  uShakePanel: { value: THREE.Vector3 };
+}
+
+export function newFrontShake(): FrontShake {
+  return { uShakeFrame: { value: new THREE.Vector3() }, uShakeNose: { value: new THREE.Vector3() }, uShakePanel: { value: new THREE.Vector3() } };
+}
+
+const SHAKE_NONE = /* glsl */ `vec3 kShake( vec3 p ) { return p; }`;
+/** chassis: os tubos da frente (do banco para a frente) */
+const SHAKE_CHASSIS = /* glsl */ `
+uniform vec3 uShakeFrame;
+vec3 kShake( vec3 p ) { return p + uShakeFrame * smoothstep( 0.15, 0.6, p.x ); }
+`;
+/** carenagem: nariz (à frente das rodas) e painel frontal (à frente das canelas) */
+const SHAKE_BODY = /* glsl */ `
+uniform vec3 uShakeNose;
+uniform vec3 uShakePanel;
+vec3 kShake( vec3 p ) {
+  float nose = smoothstep( 0.7, 0.98, p.x );
+  float panel = smoothstep( 0.36, 0.44, p.x ) * ( 1.0 - smoothstep( 0.56, 0.64, p.x ) ) * smoothstep( 0.1, 0.18, p.y ) * ( 1.0 - smoothstep( 0.26, 0.34, abs( p.z ) ) );
+  return p + uShakeNose * nose + uShakePanel * panel;
+}
+`;
+
+function addTwist(shader: THREE.WebGLProgramParametersWithUniforms, twist: TwistUniform, shake: FrontShake | null = null, body = false): void {
   shader.uniforms.uTwist = twist;
-  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${TWIST_VERTEX}`).replace('#include <project_vertex>', PROJECT_TWIST);
+  let code = SHAKE_NONE;
+  if (shake) {
+    Object.assign(shader.uniforms, shake);
+    code = body ? SHAKE_BODY : SHAKE_CHASSIS;
+  }
+  shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${TWIST_VERTEX}\n${code}`).replace('#include <project_vertex>', PROJECT_TWIST);
 }
 
 /** material de profundidade (sombras) com a torção do chassis */
@@ -74,6 +112,9 @@ export function newTwist(): TwistUniform {
 
 // ---------------------------------------------------------------------------
 // mecânica
+
+/** camurça dos punhos: ciclos da textura por metro (o volante põe uma volta do tubo = um ciclo em v) */
+export const SUEDE_CYCLES = 25;
 
 /** por camada: (ciclos da textura por metro, força da normal, máscara: 0 = destapa o metal / 1 = esbranquiça, -) */
 const LAYER_PARAMS: [number, number, number][] = [];
@@ -93,6 +134,7 @@ LAYER_PARAMS[L.WELD] = [24, 1, 0];
 LAYER_PARAMS[L.CRINKLE] = [12, 1, 0];
 LAYER_PARAMS[L.BRUSHED] = [8, 1, 0];
 LAYER_PARAMS[L.GRIME] = [2.2, 0, 0];
+LAYER_PARAMS[L.SUEDE] = [SUEDE_CYCLES, 1, 1];
 
 const KART_VERTEX_PARS = /* glsl */ `
 attribute vec4 kpbr;
@@ -106,7 +148,7 @@ const MECH_FRAGMENT_PARS = /* glsl */ `
 precision highp sampler2DArray;
 uniform sampler2DArray uMechA;
 uniform sampler2DArray uMechB;
-uniform vec4 uLayer[ 16 ];
+uniform vec4 uLayer[ 17 ];
 uniform vec3 uDirt;
 varying vec4 vKpbr;
 varying vec3 vKfx;
@@ -178,11 +220,11 @@ const MECH_FRAGMENT = /* glsl */ `
 `;
 
 /** `twist`: peças presas ao chassis (null = peças noutros grupos: rodas, motor, direção) */
-export function createMechMaterial(twist: TwistUniform | null): THREE.MeshStandardMaterial {
+export function createMechMaterial(twist: TwistUniform | null, shake: FrontShake | null = null): THREE.MeshStandardMaterial {
   const tex = mechTextures();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, normalMap: dummyNormal() });
   const layers = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 17; i++) {
     const p = LAYER_PARAMS[i] ?? [10, 1, 0];
     layers.push(new THREE.Vector4(p[0], p[1], p[2], 0));
   }
@@ -194,7 +236,7 @@ export function createMechMaterial(twist: TwistUniform | null): THREE.MeshStanda
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    if (twist) addTwist(shader, twist);
+    if (twist) addTwist(shader, twist, shake);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${KART_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKpbr = kpbr; vKfx = kfx; vKuv = uv;');
@@ -205,7 +247,7 @@ export function createMechMaterial(twist: TwistUniform | null): THREE.MeshStanda
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kMetal;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => (twist ? 'kart-mech-twist' : 'kart-mech');
+  mat.customProgramCacheKey = () => (twist ? (shake ? 'kart-mech-twist-shake' : 'kart-mech-twist') : 'kart-mech');
   return mat;
 }
 
@@ -283,7 +325,7 @@ export interface DecalAtlas {
   rects: THREE.Vector4[];
 }
 
-export function createBodyworkMaterial(color: string, twist: TwistUniform, decals: DecalAtlas): THREE.MeshStandardMaterial {
+export function createBodyworkMaterial(color: string, twist: TwistUniform, decals: DecalAtlas, shake: FrontShake | null = null): THREE.MeshStandardMaterial {
   const tex = mechTextures();
   const pl = plasticTextures();
   const mat = new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 1, metalness: 0, normalMap: dummyNormal() });
@@ -299,7 +341,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    addTwist(shader, twist);
+    addTwist(shader, twist, shake, true);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${BODY_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKfx = kfx; vKuv = uv; vDA = dA; vDB = dB;');
@@ -310,7 +352,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => 'kart-bodywork';
+  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake' : 'kart-bodywork');
   return mat;
 }
 
