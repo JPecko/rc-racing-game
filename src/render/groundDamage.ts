@@ -130,6 +130,7 @@ vec2 damageDir(vec2 xz) {
   vec2 uv = damageAtlasUV(xz);
   return uv.x < 0.0 ? vec2(0.0) : textureLod(uDamageDir, uv, 0.0).rg * 2.0 - 1.0;
 }
+#define GROUND_DAMAGE_HEIGHT
 float damageHeight(vec4 d) { return (d.a * 0.3 - d.b) * uDamageDepth; }
 float damageTexel() { return uDamageTr.z / uDamageGrid.z; }
 float dmgHash(vec2 p) {
