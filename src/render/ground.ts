@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { applyLeafTranslucency, leafCacheKey } from './fx/leafTranslucency';
 import { addWindSway } from './wind';
-import { buildGrassField, buildGrassMask } from './grassField';
+import { type GrassMask, buildGrassField, buildGrassMask } from './grassField';
 import { type Terrain, groundY, terrainFor } from './terrain';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
@@ -36,7 +36,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   const G = kart ? GROUND.kart : GROUND.rc;
   // terreno ondulado (terrain.ts): a grelha fica mais fina para o seguir
   const terr = terrainFor(track, plan);
-  const mat = (tex: THREE.Texture) => {
+  const mat = (tex: THREE.Texture, mask: GrassMask | null) => {
     const m = new THREE.MeshStandardMaterial({
       map: tex,
       roughness: 0.92,
@@ -53,6 +53,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
       fineScale: 2.2,
       bump: 1.2,
       stripes: { dirX: plan.mainDirX, dirZ: plan.mainDirZ, width: 2.5, amount: 0.07 },
+      detail: mask ? { mask: mask.tex, tr: new THREE.Vector3(mask.x0, mask.z0, mask.size), kart } : undefined,
     });
     return m;
   };
@@ -68,7 +69,8 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     const nz0 = Math.floor((nr.minZ - 30) / C) * C;
     const size = Math.ceil(Math.max(nr.maxX + 30 - nx0, nr.maxZ + 30 - nz0) / C) * C;
     const nearTex = bakeGround(track, plan, nx0, nz0, size, barrierR, G.bakePx, false);
-    g.add(groundGrid(nx0, nz0, nx0 + size, nz0 + size, C, nx0, nz0, size, mat(nearTex), null, terr, terr ? 5 : 1));
+    const mask = needMask() ? buildGrassMask(track, plan, nx0, nz0, size, barrierR) : null;
+    g.add(groundGrid(nx0, nz0, nx0 + size, nz0 + size, C, nx0, nz0, size, mat(nearTex, mask), null, terr, terr ? 5 : 1));
     const FAR = 1800;
     const fx0 = Math.round((plan.cx - FAR / 2) / C) * C;
     const fz0 = Math.round((plan.cz - FAR / 2) / C) * C;
@@ -76,9 +78,9 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
     const R = Math.ceil(G.R / C) * C;
     const gx0 = Math.round((plan.cx - R) / C) * C;
     const gz0 = Math.round((plan.cz - R) / C) * C;
-    g.add(groundGrid(gx0, gz0, gx0 + 2 * R, gz0 + 2 * R, C, fx0, fz0, FAR, mat(farTex), [nx0, nz0, nx0 + size, nz0 + size], terr, terr ? 2 : 1));
+    g.add(groundGrid(gx0, gz0, gx0 + 2 * R, gz0 + 2 * R, C, fx0, fz0, FAR, mat(farTex, mask), [nx0, nz0, nx0 + size, nz0 + size], terr, terr ? 2 : 1));
     g.add(buildGrassTufts(track, plan, barrierR));
-    addGrassField(g, track, plan, barrierR, nearTex, nx0, nz0, size);
+    addGrassField(g, track, plan, mask, nearTex, nx0, nz0, size);
     return g;
   }
 
@@ -90,6 +92,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   const x0 = plan.cx - size / 2;
   const z0 = plan.cz - size / 2;
   const tex = bakeGround(track, plan, x0, z0, size, barrierR, G.bakePx, true);
+  const mask = needMask() ? buildGrassMask(track, plan, x0, z0, size, barrierR) : null;
 
   // plano enorme; fora da zona pintada a textura repete o píxel da borda (relva lisa).
   // Em grelha de quadrados de ~20 m e com desvio de profundidade: com dois triângulos de
@@ -126,18 +129,20 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   geo.setIndex(idx);
-  const mesh = new THREE.Mesh(geo, mat(tex));
+  const mesh = new THREE.Mesh(geo, mat(tex, mask));
   mesh.receiveShadow = true;
   g.add(mesh);
   g.add(buildGrassTufts(track, plan, barrierR));
-  addGrassField(g, track, plan, barrierR, tex, x0, z0, size);
+  addGrassField(g, track, plan, mask, tex, x0, z0, size);
   return g;
 }
 
+/** o mapa do recinto serve a relva densa e o chão em PBR */
+const needMask = () => FX.grassField || FX.groundDetail;
+
 /** relva densa perto da câmara (grassField.ts), com o mapa do recinto e a cor do chão cozido */
-function addGrassField(g: THREE.Group, track: Track, plan: EnvPlan, barrierR: number, tex: THREE.Texture, x0: number, z0: number, size: number): void {
-  if (!FX.grassField) return;
-  const mask = buildGrassMask(track, plan, x0, z0, size, barrierR);
+function addGrassField(g: THREE.Group, track: Track, plan: EnvPlan, mask: GrassMask | null, tex: THREE.Texture, x0: number, z0: number, size: number): void {
+  if (!FX.grassField || !mask) return;
   const field = buildGrassField(track, mask, { tex, x0, z0, size }, terrainFor(track, plan));
   if (field) g.add(field);
 }

@@ -14,8 +14,124 @@ import {
 import { NO_TILE_GLSL, textureMean } from './fx/noTile';
 import { FX } from './fx/settings';
 import { GROUND_DAMAGE_GLSL, damageUniforms } from './groundDamage';
+import { GD_COMMON_GLSL, GD_ON, GD_SOIL_GLSL, gdUniforms } from './ground/groundGlsl';
 
 const WEAR_ON = FX.trackWear;
+
+/**
+ * Chão em PBR (`FX.groundDetail`) no material do relvado: declarações e a mistura de
+ * materiais. O mapa do recinto (lido com a borda deformada por ruído: transições
+ * orgânicas) diz onde há terra à vista (B) e pavimento (A); as clareiras da relva
+ * (`gdCover`) também mostram terra. A passagem relva → terra faz-se pela altura do
+ * solo (as pedras e os torrões aparecem primeiro, a relva fica nas covas). A terra tem
+ * pedras acinzentadas, torrões, gravilha e, onde está seco, gretas; a relva perde o
+ * verde artificial (o mesmo acerto que as lâminas de grassField.ts) e ganha palha nas
+ * zonas secas. Perto da câmara a terra tem parallax (dois passos).
+ */
+const GROUND_GD_DECL = /* glsl */ `
+${GD_COMMON_GLSL}
+${GD_SOIL_GLSL}
+uniform sampler2D uGdMask;
+uniform vec3 uGdMaskTr;
+GdSoil gdS;
+float gdSoilW = 0.0;
+float gdPaved = 0.0;
+float gdDryV = 0.0;
+float gdNear = 0.0;`;
+
+/**
+ * Piso da pista com o chão em PBR (`FX.groundDetail`):
+ *  - terra batida e solta com os mapas do solo: pedras acinzentadas (mais na solta),
+ *    torrões, gravilha e, na batida seca e fora da trajetória, gretas
+ *  - relva sem o verde artificial (o mesmo acerto do relvado e das lâminas)
+ *  - borda da fita do kart recortada aos bocados (o chão por baixo aparece nas falhas:
+ *    relva e terra a entrar na berma) e uma faixa de pó e terra no asfalto junto à borda
+ */
+const TRACK_GD_DECL = /* glsl */ `
+${GD_COMMON_GLSL}
+${GD_SOIL_GLSL}
+uniform float uEdgeRag;
+GdSoil gdS;
+float gdDryV = 0.0;
+float gdNear = 1.0;
+float gdLine = 0.0;
+float gdEdgeDirt = 0.0;`;
+
+const TRACK_GD_ALBEDO = /* glsl */ `
+          {
+            gdDryV = gdDry(xz);
+            gdNear = 1.0 - smoothstep(25.0, 45.0, length(cameraPosition.xz - vSurfXZ));
+            gdS = gdSoil(xz, surfNi);
+            float dirtW = wClay + wLoose;
+            vec3 c = diffuseColor.rgb;
+            c *= mix(1.0, gdS.alb, dirtW * 0.85 * gdNear);
+            float sl = dot(c, vec3(0.333));
+            c = mix(c, vec3(sl) * vec3(1.04, 1.0, 0.95) * 1.25, gdS.stone * (wClay * 0.35 + wLoose * 0.7) * gdNear);
+            c *= 1.0 - gdS.crack * gdDryV * wClay * (1.0 - gdLine) * 0.55 * gdNear;
+            c *= mix(1.0, 0.8 + 0.5 * gdS.h, dirtW * 0.6 * gdNear);
+            c = mix(c, gdGrade(c), wGrass);
+            if (uEdgeRag > 0.0) {
+              // distância (m) à borda da fita (v vai de 0 a 1 de través)
+              vec2 uvE = vMapUv;
+              float eD = min(uvE.y, 1.0 - uvE.y) * 2.0 * uTrackGeom.y;
+              float n1 = gdNoise(vSurfXZ * 14.0) * 0.6 + gdNoise(vSurfXZ * 47.0) * 0.4;
+              if (eD < uEdgeRag * smoothstep(0.25, 0.85, n1)) discard;
+              // pó e terra trazidos pelas rodas e pelo vento, a esbater para dentro
+              float n2 = gdNoise(vSurfXZ * 3.1 + 4.0) * 0.6 + gdNoise(vSurfXZ * 11.0) * 0.4;
+              gdEdgeDirt = (1.0 - smoothstep(0.0, uEdgeRag * (1.5 + 5.0 * n2), eD - uEdgeRag * 0.3)) * smoothstep(0.2, 0.6, n2 + n1 * 0.3) * wAsph;
+              c = mix(c, vec3(0.2, 0.16, 0.11) * (0.8 + 0.5 * gdS.alb), gdEdgeDirt * 0.7);
+            }
+            diffuseColor.rgb = c;
+          }`;
+
+const GROUND_GD_ALBEDO = /* glsl */ `
+          {
+            vec2 xz = vSurfXZ;
+            vec3 Vw = cameraPosition - vec3(xz.x, vSurfY, xz.y);
+            float camD = length(Vw);
+            Vw /= max(camD, 1e-4);
+            // mapa do recinto com a borda deformada (duas escalas de ruído)
+            vec2 wv = (vec2(gdNoise(xz * 1.3 * uGdScale), gdNoise(xz * 1.3 * uGdScale + 9.2)) - 0.5) * 0.7
+                    + (vec2(gdNoise(xz * 6.0 * uGdScale + 3.0), gdNoise(xz * 6.0 * uGdScale + 5.0)) - 0.5) * 0.16;
+            vec2 muv = (xz + wv / uGdScale - uGdMaskTr.xy) / uGdMaskTr.z;
+            vec4 m = (muv == clamp(muv, 0.0, 1.0)) ? texture2D(uGdMask, muv) : vec4(1.0, 0.0, 0.0, 0.0);
+            gdPaved = smoothstep(0.35, 0.75, m.a);
+            float cover = max(gdCover(xz), m.g);
+            gdDryV = gdDry(xz);
+            gdNear = 1.0 - smoothstep(uGdRelief.y * 0.6, uGdRelief.y, camD);
+            // ao longe (mais de ~7× o alcance do parallax) o solo fica neutro: poupa as leituras
+            gdS = GdSoil(0.4, 1.0, 0.0, 0.0, vec2(0.0), vec2(0.0));
+            if (camD < uGdRelief.y * 7.0) {
+              vec2 sxz = xz;
+              if (gdNear > 0.0) sxz = gdParallax(xz, Vw, uGdRelief.x * gdNear, surfNi);
+              gdS = gdSoil(sxz, surfNi);
+            }
+            float soilM = m.b;
+            float bare = smoothstep(0.75, 0.1, cover);
+            float sw = max(soilM, bare * 0.9) * (1.0 - gdPaved);
+            gdSoilW = smoothstep(0.0, 1.0, clamp((sw - 0.5) * 2.2 + (gdS.h - 0.38) * 1.8 + 0.5, 0.0, 1.0)) * (1.0 - gdPaved);
+            vec3 baked = diffuseColor.rgb;
+            // relva: sem o verde de plástico; palha nas zonas secas; covas mais escuras
+            vec3 grassC = gdGrade(baked);
+            float lumG = dot(grassC, vec3(0.2126, 0.7152, 0.0722));
+            grassC = mix(grassC, vec3(1.3, 1.02, 0.45) * lumG * 1.15, gdDryV * 0.3);
+            grassC *= mix(1.0, 0.8 + 0.5 * gdS.h, 0.5 * gdNear);
+            // por baixo da relva densa (perto da câmara) o chão vê-se entre as lâminas, à
+            // sombra delas: mais escuro; esbate onde as lâminas encolhem até ao chão
+            if (uGdGrassFar > 0.0) {
+              float under = clamp((m.r - 0.5) * 2.5, 0.0, 1.0) * mix(0.3, 1.0, cover) * (1.0 - smoothstep(uGdGrassFar * 0.55, uGdGrassFar * 0.95, camD));
+              grassC *= 1.0 - 0.42 * under;
+            }
+            // terra: a cor pintada (caminhos, bermas) ou, nas clareiras, terra castanha
+            vec3 soilC = mix(vec3(0.2, 0.15, 0.095), baked, smoothstep(0.2, 0.8, soilM)) * gdS.alb;
+            float sl = dot(soilC, vec3(0.333));
+            soilC = mix(soilC, vec3(sl) * vec3(1.04, 1.0, 0.95) * 1.2, gdS.stone * 0.55);
+            soilC *= mix(0.74, 1.1, gdDryV);
+            float crackW = smoothstep(0.55, 1.0, gdDryV);
+            soilC *= 1.0 - gdS.crack * crackW * 0.4;
+            soilC *= 0.72 + 0.6 * gdS.h;
+            diffuseColor.rgb = mix(mix(grassC, soilC, gdSoilW), baked, gdPaved);
+          }`;
 
 /**
  * Desgaste do asfalto no shader (FX.trackWear), nítido a qualquer distância:
@@ -132,6 +248,11 @@ export interface SurfaceShaderOptions {
   roughFromMap?: number;
   /** riscas do corte da relva: direção (unitária) e largura (m) */
   stripes?: { dirX: number; dirZ: number; width: number; amount: number };
+  /**
+   * chão em PBR (`FX.groundDetail`): o mapa do recinto (grassField.buildGrassMask: B terra,
+   * A pavimento), o seu canto e lado (x0, z0, lado) e a disciplina (escala dos padrões)
+   */
+  detail?: { mask: THREE.Texture; tr: THREE.Vector3; kart: boolean };
 }
 
 let sharedDetail: THREE.DataTexture | null = null;
@@ -140,6 +261,7 @@ export function sharedDetailTexture(): THREE.DataTexture {
 }
 
 export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: SurfaceShaderOptions): void {
+  const gd = GD_ON && !!o.detail;
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
     uDetailMean: { value: textureMean(sharedDetailTexture()) },
@@ -150,21 +272,23 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
     uStripe: {
       value: new THREE.Vector4(o.stripes?.dirX ?? 1, o.stripes?.dirZ ?? 0, o.stripes?.width ?? 1, o.stripes?.amount ?? 0),
     },
-  ...damageUniforms,
+    ...damageUniforms,
+    ...(gd ? { ...gdUniforms(o.detail!.kart), uGdMask: { value: o.detail!.mask }, uGdMaskTr: { value: o.detail!.tr } } : {}),
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vSurfXZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSurfXZ;\nvarying float vSurfY;')
       .replace(
         '#include <project_vertex>',
-        '#include <project_vertex>\nvSurfXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        '#include <project_vertex>\nvec3 surfW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvSurfXZ = surfW.xz;\nvSurfY = surfW.y;',
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
         varying vec2 vSurfXZ;
+        varying float vSurfY;
         uniform sampler2D uDetail;
         uniform vec4 uDetailMean;
         uniform vec3 uAmt;
@@ -176,7 +300,7 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
         float surfNi = 0.0;
         vec4 gDmg = vec4(0.0);
         ${NO_TILE_GLSL}
-        ${GROUND_DAMAGE_GLSL}`,
+        ${GROUND_DAMAGE_GLSL}${gd ? GROUND_GD_DECL : ''}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -202,15 +326,22 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
             band *= 1.0 - smoothstep(0.15, 0.5, aa);
             diffuseColor.rgb *= 1.0 + band * uStripe.w;
           }
-          // gancho: estragos (chão de relva)
+          ${gd ? GROUND_GD_ALBEDO : ''}
+          // gancho: estragos (chão de relva; com o chão em PBR, a terra conta como terra)
           gDmg = groundDamage(vSurfXZ);
-          damageAlbedo(gDmg, vSurfXZ, 0.0, diffuseColor.rgb);
+          damageAlbedo(gDmg, vSurfXZ, ${gd ? 'gdSoilW' : '0.0'}, diffuseColor.rgb);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - (0.5 - surfMapLum) * uRoughMap, 0.25, 1.0);
+        roughnessFactor = clamp(roughnessFactor - (0.5 - surfMapLum) * uRoughMap, 0.25, 1.0);${
+          gd
+            ? `
+        // terra: baça, as pedras mais lisas, a compactada e húmida um pouco menos baça
+        roughnessFactor = mix(roughnessFactor, mix(0.97 - (1.0 - gdDryV) * 0.1, 0.68, gdS.stone), gdSoilW);`
+            : ''
+        }
         damageRough(gDmg, roughnessFactor); // gancho: estragos`,
       )
       .replace(
@@ -223,13 +354,21 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
           float h0 = ntSample(uDetail, uv0, surfNi, uDetailMean).r;
           float hx = ntSample(uDetail, uv0 + vec2(e, 0.0), surfNi, uDetailMean).r;
           float hz = ntSample(uDetail, uv0 + vec2(0.0, e), surfNi, uDetailMean).r;
-          vec3 nW = normalize(vec3((h0 - hx) * uBump, 1.0, (h0 - hz) * uBump));
+          vec2 gN = vec2(h0 - hx, h0 - hz) * uBump;${
+            gd
+              ? `
+          // relva: um pouco do relevo do solo por baixo; terra: pedras, torrões e, no seco,
+          // as gretas; pavimento quase liso
+          gN = mix(gN + gdS.g * 0.3 * gdNear, gdS.g + gdS.gc * smoothstep(0.55, 1.0, gdDryV) * 0.6, gdSoilW) * (1.0 - 0.75 * gdPaved);`
+              : ''
+          }
+          vec3 nW = normalize(vec3(gN.x, 1.0, gN.y));
           damageNormal(gDmg, vSurfXZ, nW); // gancho: estragos
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'surface-v3';
+  mat.customProgramCacheKey = () => (gd ? 'surface-v4-gd' : 'surface-v3');
 }
 
 /**
@@ -256,9 +395,17 @@ export interface TrackGeom {
   halfWidth: number;
   /** escala do veículo nas medidas pintadas (RC 1, kart 2,5; como em trackMesh.ts) */
   ws: number;
+  /** disciplina kart (escala dos padrões do chão em PBR) */
+  kart?: boolean;
+  /**
+   * largura máxima (m) do recorte irregular da borda da fita (`FX.groundDetail`): só
+   * quando a borda da fita encosta ao chão (kart com escapatória); 0 = borda direita
+   */
+  edgeRag?: number;
 }
 
 export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs, geom?: TrackGeom): void {
+  const gd = GD_ON;
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
     uDetailMean: { value: textureMean(sharedDetailTexture()) },
@@ -269,6 +416,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
     uTrackGeom: { value: new THREE.Vector4(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1, geom?.ws ?? 1) },
     ...damageUniforms,
     ...(pom ? pomUniforms(pom) : {}),
+    ...(gd ? { ...gdUniforms(!!geom?.kart), uEdgeRag: { value: geom?.edgeRag ?? 0 } } : {}),
   };
   // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
   const XZ = pom ? 'pomXZ' : 'vSurfXZ';
@@ -309,6 +457,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         vec4 gDmg = vec4(0.0);
         ${NO_TILE_GLSL}
         ${GROUND_DAMAGE_GLSL}
+        ${gd ? TRACK_GD_DECL : ''}
         float wearSnake(vec2 xz) {
           vec2 wp = xz * 0.3 + (vec2(ntNoise(xz * 0.8), ntNoise(xz * 0.8 + 4.1)) - 0.5) * 0.3;
           return ntNoise(wp) * 0.7 + ntNoise(wp * 2.3 + 1.7) * 0.3;
@@ -359,6 +508,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           ${WEAR_ON ? wearCode(UV, XZ) : ''}
           surfMicro = wAsph * dF;
           surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
+          ${gd ? TRACK_GD_ALBEDO : ''}
           // gancho: estragos (só nos pisos que se deixam marcar: relva e terra)
           gDmg = groundDamage(xz) * (1.0 - wAsph - wCarp);
           damageAlbedo(gDmg, xz, wClay + wLoose, diffuseColor.rgb);
@@ -367,7 +517,14 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = mix(clamp(surfRough + surfMicro * uAsphMicro + surfMacroR + wearRoughAdd, uSurfRoughMin, 1.0), 0.32, wearSeal * 0.8);
+        roughnessFactor = mix(clamp(surfRough + surfMicro * uAsphMicro + surfMacroR + wearRoughAdd, uSurfRoughMin, 1.0), 0.32, wearSeal * 0.8);${
+          gd
+            ? `
+        // pedras da terra mais lisas; pó e terra na borda do asfalto, baços
+        roughnessFactor = mix(roughnessFactor, 0.7, gdS.stone * (wClay * 0.5 + wLoose) * 0.6);
+        roughnessFactor = mix(roughnessFactor, 0.96, gdEdgeDirt);`
+            : ''
+        }
         damageRough(gDmg, roughnessFactor); // gancho: estragos`,
       )
       .replace(
@@ -384,6 +541,12 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           vec2 gF = vec2(f0 - ntSample(uDetail, uF + vec2(e, 0.0), surfNi, uDetailMean).r, f0 - ntSample(uDetail, uF + vec2(0.0, e), surfNi, uDetailMean).r);
           float coarse = wClay + wLoose + wGrass * 0.5;
           vec2 g = (gA * coarse + gF * (1.0 - coarse)) * surfBump;${
+            gd
+              ? `
+          // terra: pedras, torrões e gretas dos mapas do solo (com o relevo do POM fica a metade)
+          g += (gdS.g * (wClay * 0.6 + wLoose) + gdS.gc * gdDryV * wClay * (1.0 - gdLine)) * ${pom ? '0.5' : '1.0'} * gdNear;`
+              : ''
+          }${
             pom
               ? `
           // o relevo grande vem do campo de alturas; o grão fino do detalhe fica por cima
@@ -397,5 +560,5 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       );
     if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => (pom ? 'track-surface-v6-pom' : 'track-surface-v6');
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v6-pom' : 'track-surface-v6') + (gd ? '-gd' : '');
 }
