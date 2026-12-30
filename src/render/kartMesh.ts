@@ -5,7 +5,7 @@ import type { Vehicle } from '../physics/vehicle';
 import { ghostify } from './car/materials';
 import { HIP_PIVOT } from './kart/driver';
 import { KartDriverRig } from './kart/driverRig';
-import { createDecalAtlas } from './kart/kartDecals';
+import { createDecalAtlas, type KartDecals } from './kart/kartDecals';
 import { createBodyworkMaterial, createMechMaterial, createTwistDepthMaterial, createTyreMaterial, newFrontShake, newTwist, type FrontShake, type TwistUniform, type TyreUniforms } from './kart/kartMaterials';
 import { CockpitShake } from './kart/dash/cockpitShake';
 import { DashDisplay } from './kart/dash/dashDisplay';
@@ -174,6 +174,7 @@ export class KartMesh {
   private readonly plateHoles: [THREE.Vector3, THREE.Vector3];
   private readonly armTip: THREE.Vector3;
   private readonly tieRodLength: number;
+  private readonly decals: KartDecals;
   private readonly pedalPivot: THREE.Vector3[];
   private readonly pedalContact: THREE.Vector3[];
   private readonly chain: ChainPath;
@@ -228,6 +229,7 @@ export class KartMesh {
     const mechBody = keep(createMechMaterial(this.twist, this.frontShake), true);
     const mech = keep(createMechMaterial(null), true);
     const decals = createDecalAtlas(number);
+    this.decals = decals;
     this.textures.push(decals.texture);
     const bodywork = keep(createBodyworkMaterial(color, this.twist, decals, this.frontShake), true, true);
     const depth = ghost ? null : createTwistDepthMaterial(this.twist);
@@ -370,6 +372,10 @@ export class KartMesh {
 
   setColor(color: string): void {
     for (const m of this.colored) m.color.set(color);
+  }
+
+  setName(name: string): void {
+    this.decals.setName(name);
   }
 
   setVisible(v: boolean): void {

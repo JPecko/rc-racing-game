@@ -492,10 +492,10 @@ export function addRaceGhost(g: RaceGhosts, playerId: number, ghost: GhostLap): 
 }
 
 /** fantasmas a mostrar na tentativa do piloto `playerId` na manga atual, conforme o modo escolhido */
-export function ghostsForRun(c: Competition, g: RaceGhosts, playerId: number): GhostLap[] {
-  if (c.config.ghosts === 'off') return [];
+export function ghostsForRun(c: Competition, g: RaceGhosts, playerId: number, mode: GhostMode = c.config.ghosts): GhostLap[] {
+  if (mode === 'off') return [];
   const course = heatCourseId(c, Math.min(c.heat, c.config.heats - 1));
-  if (c.config.ghosts === 'best') return g.best[course] ? [g.best[course]] : [];
+  if (mode === 'best') return g.best[course] ? [g.best[course]] : [];
   return Object.entries(g.latest)
     .filter(([k, ghost]) => ghost.trackId === course && k !== latestKey(playerId, course))
     .map(([, ghost]) => ghost);

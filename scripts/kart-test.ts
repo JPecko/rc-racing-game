@@ -8,6 +8,8 @@
  * Verifica:
  *  - velocidade máxima 105–125 km/h; 0–100 km/h em 6–9,5 s;
  *  - travagem a fundo a direito: 0,7–1,1 g e sem desviar o rumo;
+ *  - marcha-atrás de jogo: parado + travão recua devagar (também na relva),
+ *    a travar a andar nunca engata;
  *  - travar a fundo a meio da curva faz a traseira escorregar (só trava atrás);
  *  - lateral em regime: 1,6–2,2 g num raio de 12 m;
  *  - direção a fundo ao teclado (degraus 30–80 km/h, com e sem gás): nunca pião;
@@ -77,6 +79,28 @@ function rolling(v: number, noLift = false): Kart {
   const g = v0 / tb / 9.81;
   check(g >= 0.7 && g <= 1.1, `travagem a fundo 100→0 em ${tb.toFixed(2)} s: ${g.toFixed(2)} g (0,7–1,1)`);
   check(yaw < 1e-6, `trava a direito (rumo ${yaw.toExponential(1)} rad)`);
+}
+
+/* ---------- marcha-atrás (ajuda de jogo): parado + travão → recua devagar ---------- */
+{
+  const run = (surface: typeof S, k = new Kart(P), secs = 3) => {
+    for (let t = 0; t < secs; t += dt) k.step(dt, { throttle: 0, brake: 1, steer: 0 }, surface);
+    return k;
+  };
+  const a = run(S);
+  check(a.forwardSpeed < -0.8 * P.reverseTopSpeed && a.forwardSpeed > -1.1 * P.reverseTopSpeed && a.reversing, `parado com o travão: recua a ${kmh(-a.forwardSpeed)} km/h no asfalto (máx. ${kmh(P.reverseTopSpeed)})`);
+  const g = run(KART.surfaces.grass);
+  check(g.forwardSpeed < -0.5, `e sai da relva às arrecuas (${kmh(-g.forwardSpeed)} km/h)`);
+  // a travar a andar não engata: só depois de parado e com o travão mantido reverseDelay
+  const b = rolling(40 / 3.6);
+  let stopped = -1;
+  let engaged = -1;
+  for (let t = 0; t < 4 && engaged < 0; t += dt) {
+    b.step(dt, { throttle: 0, brake: 1, steer: 0 }, S);
+    if (stopped < 0 && b.speed < 0.4) stopped = t;
+    if (b.reversing) engaged = t;
+  }
+  check(stopped > 0 && engaged - stopped >= P.reverseDelay * 0.9, `a travar a andar só engata ${(engaged - stopped).toFixed(2)} s depois de parar (≥ ${P.reverseDelay} s)`);
 }
 
 /* ---------- travar em curva: só trava atrás, a traseira solta-se ---------- */

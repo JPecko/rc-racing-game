@@ -38,6 +38,9 @@ function orderNote(c: Competition, heat: number): string {
   if (mode === 'fixed') return c.config.drawFirst ? 'a sorteada na 1.ª manga' : 'sempre a mesma';
   return START_ORDER_LABELS[mode].toLowerCase();
 }
+/** botão que troca o modo dos fantasmas (todos → só o melhor → desligados), na vez do piloto e na pausa */
+const ghostsButton = (c: Competition) =>
+  `<button type="button" data-act="ghosts" title="Muda para toda a competição (G esconde e mostra durante a corrida)">Fantasmas: ${esc(GHOST_MODE_LABELS[c.config.ghosts].toLowerCase())}</button>`;
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 
 function timeOrDnf(r: RunResult | null | undefined): string {
@@ -103,6 +106,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
     ${error ? `<p class="error">${esc(error)}</p>` : ''}
     <div class="buttons row">
       <button type="button" data-act="menu">Menu principal</button>
+      ${ghostsButton(c)}
       <button type="button" class="primary" data-act="run" data-primary>Correr</button>
     </div>
     <p class="hint"><kbd>Enter</kbd> para correr, <kbd>Esc</kbd> ou <kbd>P</kbd> para pausa</p>`;
@@ -241,8 +245,10 @@ export function pauseHtml(c: Competition): string {
     </header>
     <div class="buttons">
       <button type="button" class="primary" data-act="resume" data-primary>Continuar</button>
+      <button type="button" data-act="restart">Reiniciar manga</button>
+      ${ghostsButton(c)}
       <button type="button" data-act="abort">Desistir desta manga</button>
       <button type="button" data-act="exit">Sair para o menu</button>
     </div>
-    <p class="hint">Desistir conta como desistência (0 pontos). Sair não grava esta tentativa: a competição fica guardada para continuar mais tarde.</p>`;
+    <p class="hint">Reiniciar volta à grelha e a tentativa começa do zero. Desistir conta como desistência (0 pontos). Sair não grava esta tentativa: a competição fica guardada para continuar mais tarde.</p>`;
 }

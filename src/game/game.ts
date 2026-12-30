@@ -52,6 +52,8 @@ interface RaceGhost {
   hint: { index: number };
   /** distância de corrida do fantasma em cada instante (posição e diferenças na torre) */
   ref: RaceDeltaRef;
+  /** aparece em pista (modo dos fantasmas); senão só no mapa, na diferença e na torre */
+  onTrack: boolean;
 }
 
 const MINIMAP_KEY = 'rc.hud.minimap';
@@ -181,6 +183,7 @@ export class Game {
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
     this.carMesh = createVehicleMesh(this.track.disc, settings.color);
+    this.carMesh.setName?.(this.race && this.runSpec ? this.runSpec.player.name : settings.name);
     this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     this.scene.add(this.vehicleHolder);
@@ -229,6 +232,8 @@ export class Game {
     });
     this.keys.on(['KeyC'], () => this.hud.setCamera(CAMERA_LABELS[this.rig.cycle()]));
     this.keys.on(['KeyG'], () => {
+      // competição sem fantasmas carregados: liga-se na pausa (Esc › Fantasmas)
+      if (this.race && !this.raceGhosts.some((g) => g.onTrack)) return this.hud.toast('Sem fantasmas nesta manga · Esc › Fantasmas');
       this.showGhost = !this.showGhost;
       if (this.race) this.hud.toast(this.showGhost ? 'Fantasmas ligados' : 'Fantasmas desligados');
       else this.hud.toast(this.showGhost ? 'Fantasma ligado' : 'Fantasma desligado');
@@ -322,6 +327,7 @@ export class Game {
     this.carMesh.root.removeFromParent();
     this.carMesh.dispose();
     this.carMesh = createVehicleMesh(this.track.disc, this.settings.color);
+    this.carMesh.setName?.(this.race && this.runSpec ? this.runSpec.player.name : this.settings.name);
     this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     hideFromReflections(this.vehicleHolder);
@@ -371,6 +377,7 @@ export class Game {
   start(settings: PlayerSettings): void {
     this.settings = settings;
     this.carMesh.setColor(settings.color);
+    this.carMesh.setName?.(settings.name);
     this.paused = false;
     this.lastFrame = performance.now();
     this.rig.cut();
@@ -403,21 +410,10 @@ export class Game {
     this.raceGhost = null;
     this.raceLaps.length = 0;
     this.carMesh.setColor(spec.player.color);
-
-    // fantasmas dos adversários (escondidos até ao verde)
-    for (const lap of spec.ghosts) {
-      const mesh = createVehicleMesh(this.track.disc, lap.color, true);
-      // (os fantasmas ficam com o ambiente global: a sonda está no carro do jogador)
-      hideFromReflections(mesh.root);
-      mesh.setVisible(false);
-      this.scene.add(mesh.root);
-      this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt) });
-    }
-    const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
-    this.gapRef = fastest ? { ref: fastest.ref, ghost: fastest.lap } : null;
+    this.carMesh.setName?.(spec.player.name);
+    this.addRaceGhosts(spec.ghosts, spec.rivals);
 
     this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
-    this.hud.setGhostLabels(spec.ghosts.map((g) => ({ name: g.carName, color: g.color })));
     this.hud.setLaps(this.raceLaps);
     this.hud.setLast(null);
     this.hud.setBest(null);
@@ -430,6 +426,42 @@ export class Game {
     this.paused = false;
     this.accumulator = 0;
     this.lastFrame = performance.now();
+  }
+
+  /** competição: recomeça a tentativa atual da grelha (a anterior não conta nem chama o onDone) */
+  restartRun(): void {
+    if (!this.race || !this.runSpec || !this.runDone) return;
+    this.startRun(this.runSpec, this.runDone);
+  }
+
+  /**
+   * Competição: troca os fantasmas da tentativa a decorrer (mudou-se o modo na
+   * pausa). Com fantasmas novos, ficam visíveis (anula o G).
+   */
+  setRunGhosts(ghosts: GhostLap[]): void {
+    if (!this.race || !this.runSpec) return;
+    this.runSpec = { ...this.runSpec, ghosts };
+    this.clearRaceGhosts();
+    this.addRaceGhosts(ghosts, this.runSpec.rivals);
+    if (ghosts.length) this.showGhost = true;
+  }
+
+  /** fantasmas dos adversários (escondidos até ao verde) */
+  private addRaceGhosts(ghosts: GhostLap[], rivals: GhostLap[] = []): void {
+    if (!this.race) return;
+    const all = [...ghosts, ...rivals.filter((r) => !ghosts.includes(r))];
+    for (const lap of all) {
+      const mesh = createVehicleMesh(this.track.disc, lap.color, true);
+      mesh.setName?.(lap.carName);
+      // (os fantasmas ficam com o ambiente global: a sonda está no carro do jogador)
+      hideFromReflections(mesh.root);
+      mesh.setVisible(false);
+      this.scene.add(mesh.root);
+      this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt), onTrack: ghosts.includes(lap) });
+    }
+    const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
+    this.gapRef = fastest ? { ref: fastest.ref, ghost: fastest.lap } : null;
+    this.hud.setGhostLabels(this.raceGhosts.map((g) => ({ name: g.lap.carName, color: g.lap.color })));
   }
 
   /** continua depois da pausa (os dois modos; na competição também a meio da contagem) */
@@ -455,6 +487,7 @@ export class Game {
     this.clearRaceGhosts();
     this.hud.setRaceMode(false);
     this.carMesh.setColor(this.settings.color);
+    this.carMesh.setName?.(this.settings.name);
     this.hud.setLaps(this.laps);
     this.hud.setLast(this.laps.at(-1)?.time ?? null);
     // fantasma e melhor volta do contra-relógio (o sentido pode ter mudado entretanto)
@@ -518,6 +551,7 @@ export class Game {
     this.ghostHint.index = -1;
     if (this.best) {
       this.ghostMesh = createVehicleMesh(this.track.disc, this.best.color, true);
+      this.ghostMesh.setName?.(this.best.carName);
       hideFromReflections(this.ghostMesh.root);
       this.scene.add(this.ghostMesh.root);
       this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
@@ -983,7 +1017,7 @@ export class Game {
       // no mapa os adversários aparecem sempre, mesmo com os fantasmas escondidos (G)
       const onMap = race.phase !== 'countdown' ? ghostPoseAt(g.lap, race.time, this.ghostPose) : null;
       if (onMap) this.dots.push({ x: onMap.x, z: onMap.z, color: g.lap.color });
-      const pose = live ? onMap : null;
+      const pose = live && g.onTrack ? onMap : null;
       g.mesh.setVisible(pose != null);
       if (!pose) return this.hud.placeGhostLabel(i, null);
       g.mesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
@@ -1006,7 +1040,9 @@ export class Game {
     else if (race.phase === 'finished' && race.result?.time != null) this.hud.setCountdown(formatTime(race.result.time), 'finish', 'Tempo total');
     else this.hud.setCountdown(null);
 
-    this.hud.setRaceTime(race.raceTime);
+    this.hud.setRaceTime(race.raceTime, race.lapTime, race.phase === 'racing');
+    // painel do kart: diferença para a melhor volta da tentativa, em cada sector (o ecrã mostra a diferença para o fantasma)
+    this.hud.dash.delta = race.splitDelta;
     this.hud.setLapOf(race.currentLap, race.laps);
     this.hud.setSectors(race.phase === 'racing' ? race.sectorTimes : [], null);
 

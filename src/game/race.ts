@@ -76,6 +76,14 @@ export class RaceSession {
   started = false;
   /** resultado final (fixo a partir da meta ou da desistência) */
   result: RunResult | null = null;
+  /**
+   * Diferença para a melhor volta desta tentativa no último ponto de cronometragem
+   * (fim de cada sector e meta; − = mais rápido). null = ainda sem referência.
+   * Para o painel do kart: fica parada até ao ponto seguinte, como num cronómetro a sério
+   */
+  splitDelta: number | null = null;
+  /** tempos acumulados no fim de cada sector da melhor volta, por sentido (true = invertido) */
+  private readonly bestSplits = new Map<boolean, number[]>();
   private lapStart = 0;
   private coast = 0;
   private readonly coastTime: number;
@@ -196,6 +204,17 @@ export class RaceSession {
     this.scratch.length = 0;
     this.timer.update(dt, index, this.scratch);
     for (const e of this.scratch) {
+      if (e.type === 'sector') {
+        const best = this.bestSplits.get(this.reversed);
+        if (best && best[e.sector - 1] != null) this.splitDelta = e.time - best[e.sector - 1];
+      } else if (e.type === 'lap' && e.valid) {
+        // parciais da volta do cronómetro (a 1.ª volta da grelha conta só desde a meta, como as outras)
+        const splits: number[] = [];
+        e.sectors.reduce((acc, s) => (splits.push(acc + s), acc + s), 0);
+        const best = this.bestSplits.get(this.reversed);
+        if (best) this.splitDelta = e.time - best[best.length - 1];
+        if (!best || e.time < best[best.length - 1]) this.bestSplits.set(this.reversed, splits);
+      }
       if (e.type === 'start') {
         if (this.turning) {
           this.turning = false;

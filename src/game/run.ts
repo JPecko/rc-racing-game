@@ -12,6 +12,12 @@ export interface RunSpec {
   laps: number;
   /** fantasmas a mostrar (tentativas anteriores, já cronometradas desde o verde) */
   ghosts: GhostLap[];
+  /**
+   * Tentativas dos adversários na manga (todas, seja qual for o modo dos
+   * fantasmas): aparecem sempre no mapa e contam para a diferença e a torre.
+   * Em falta = só `ghosts`.
+   */
+  rivals?: GhostLap[];
   /** texto para o HUD, ex.: "Manga 2/3" */
   label: string;
   /** manga no sentido invertido (a meta fica no mesmo sítio) */

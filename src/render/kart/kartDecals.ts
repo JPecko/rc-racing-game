@@ -7,6 +7,8 @@ import type { DecalAtlas } from './kartMaterials';
  * genéricas inventadas (nenhuma marca real). Cada região é desenhada em metros
  * (a escala do canvas faz a conversão), por isso as proporções no kart saem
  * certas. As regiões são projetadas na carenagem por kartModel.ts.
+ * O nome do piloto vai nos pontões, no para-choques de trás e no painel da
+ * frente (setName redesenha o atlas quando muda).
  */
 
 const W = 1024;
@@ -48,9 +50,31 @@ const REGIONS: Region[] = [
 
 const FONT = 'system-ui, "Segoe UI", sans-serif';
 
-export function createDecalAtlas(number: string): DecalAtlas {
+export interface KartDecals extends DecalAtlas {
+  /** escreve o nome do piloto (ou da equipa) na carenagem; '' = só as marcas */
+  setName(name: string): void;
+}
+
+export function createDecalAtlas(number: string, name = ''): KartDecals {
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d')!;
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+  const rects = REGIONS.map((r) => new THREE.Vector4(r.px[0] / W, 1 - (r.px[1] + r.px[3]) / H, r.px[2] / W, r.px[3] / H));
+  let shown: string | null = null;
+  const setName = (n: string) => {
+    const clean = n.trim().toUpperCase().slice(0, 24);
+    if (clean === shown) return;
+    shown = clean;
+    drawAtlas(ctx, number, clean);
+    tex.needsUpdate = true;
+  };
+  setName(name);
+  return { texture: tex, rects, setName };
+}
+
+function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string): void {
   ctx.clearRect(0, 0, W, H);
   const region = (i: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) => {
     const r = REGIONS[i];
@@ -121,7 +145,8 @@ export function createDecalAtlas(number: string): DecalAtlas {
       plate(ctx, xb, 0.075, 0.15, 0.11);
       const xl = back === 0 ? w - 0.05 : 0.05;
       logo(ctx, xl, 0.115, 0.07, back === 0 ? 'right' : 'left');
-      text(ctx, 'KART 125 · TWO-STROKE', xl, 0.065, 0.022, { color: '#fff', weight: 700, align: back === 0 ? 'right' : 'left', stroke: 'rgba(0,0,0,0.6)' });
+      if (name) text(ctx, name, xl, 0.066, 0.036, { color: '#fff', weight: 900, italic: true, align: back === 0 ? 'right' : 'left', stroke: 'rgba(0,0,0,0.8)', maxW: 0.4 });
+      else text(ctx, 'KART 125 · TWO-STROKE', xl, 0.065, 0.022, { color: '#fff', weight: 700, align: back === 0 ? 'right' : 'left', stroke: 'rgba(0,0,0,0.6)' });
       ctx.save();
       if (back === 1) {
         ctx.translate(w, 0);
@@ -136,8 +161,14 @@ export function createDecalAtlas(number: string): DecalAtlas {
     plate(ctx, w / 2 - 0.085, 0.07, 0.17, 0.12);
     logo(ctx, w / 2 - 0.13, 0.12, 0.06, 'right');
     logo(ctx, w / 2 + 0.13, 0.12, 0.06, 'left');
-    text(ctx, 'APEX OIL', 0.2, 0.09, 0.04, { color: '#fff', weight: 800, stroke: 'rgba(0,0,0,0.6)' });
-    text(ctx, 'APEX OIL', w - 0.2, 0.09, 0.04, { color: '#fff', weight: 800, align: 'right', stroke: 'rgba(0,0,0,0.6)' });
+    // o nome do piloto nas pontas (no lugar do patrocinador)
+    if (name) {
+      text(ctx, name, 0.12, 0.1, 0.05, { color: '#fff', weight: 900, italic: true, stroke: 'rgba(0,0,0,0.8)', maxW: 0.28 });
+      text(ctx, name, w - 0.12, 0.1, 0.05, { color: '#fff', weight: 900, italic: true, align: 'right', stroke: 'rgba(0,0,0,0.8)', maxW: 0.28 });
+    } else {
+      text(ctx, 'APEX OIL', 0.2, 0.09, 0.04, { color: '#fff', weight: 800, stroke: 'rgba(0,0,0,0.6)' });
+      text(ctx, 'APEX OIL', w - 0.2, 0.09, 0.04, { color: '#fff', weight: 800, align: 'right', stroke: 'rgba(0,0,0,0.6)' });
+    }
     stripes(ctx, 0.45, 0.03, 0.2, 0.025, ['rgba(255,255,255,0.85)', 'rgba(20,20,22,0.8)'], 0.8);
     stripes(ctx, w - 0.65, 0.03, 0.2, 0.025, ['rgba(20,20,22,0.8)', 'rgba(255,255,255,0.85)'], -0.8);
   });
@@ -158,11 +189,6 @@ export function createDecalAtlas(number: string): DecalAtlas {
   // painel frontal: placa do número grande e uma tira com a marca
   region(DECAL.PANEL, (ctx, w) => {
     plate(ctx, w / 2 - 0.1, 0.055, 0.2, 0.15);
-    text(ctx, 'VELOX', w / 2, 0.028, 0.03, { color: '#fff', weight: 900, italic: true, align: 'center', stroke: 'rgba(0,0,0,0.7)' });
+    text(ctx, name || 'VELOX', w / 2, 0.028, 0.03, { color: '#fff', weight: 900, italic: true, align: 'center', stroke: 'rgba(0,0,0,0.7)', maxW: 0.3 });
   });
-  const tex = canvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
-  const rects = REGIONS.map((r) => new THREE.Vector4(r.px[0] / W, 1 - (r.px[1] + r.px[3]) / H, r.px[2] / W, r.px[3] / H));
-  return { texture: tex, rects };
 }

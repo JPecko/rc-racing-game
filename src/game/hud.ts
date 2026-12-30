@@ -213,7 +213,11 @@ export class Hud {
   }
 
   /** competição: cronómetro da corrida (desde o verde) */
-  setRaceTime(t: number): void {
+  /** competição: tempo total no ecrã; o painel do kart mostra o da volta atual */
+  setRaceTime(t: number, lapTime = 0, running = false): void {
+    this.dash.lapTime = lapTime;
+    this.dash.running = running;
+    this.dash.valid = true;
     this.el.current.textContent = formatTime(t);
     this.el.current.classList.remove('invalid');
     this.el.bigTime.textContent = formatTime(t);

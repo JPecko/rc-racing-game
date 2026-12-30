@@ -19,6 +19,9 @@ import type { Vehicle, VehicleBody, VehicleInput, WheelState } from './vehicle';
  *  - **motor**: curva de binário por rpm, embraiagem centrífuga (patina abaixo
  *    de clutchLockRpm), relação fixa, sem caixa nem marcha-atrás; travão-motor
  *    ao levantar o pé
+ *  - **marcha-atrás de jogo** (um kart real não tem): parado e com o travão
+ *    carregado, ao fim de reverseDelay o eixo recua devagar (como o variador do
+ *    RC). Só serve para sair de um pião contra a parede ou da relva
  *  - **travão só atrás**, no eixo: bloquear a curvar faz rodar a traseira
  *
  * A equação do eixo é rígida (pneu muito rígido, inércia pequena): integra-se
@@ -52,6 +55,13 @@ export interface KartParams {
   steerReturnRate: number; // 1/s
   steerReturnServo: number; // rad/s
   steerReleaseDelay: number; // s
+  /**
+   * Direção pesada devagar: o pneu parado no asfalto resiste ao volante. Abaixo de
+   * steerHeavySpeed a mão chega ao ângulo pedido mais devagar (fator steerHeavyFactor
+   * parado, 1 a essa velocidade); com velocidade o volante fica mais leve
+   */
+  steerHeavyFactor: number;
+  steerHeavySpeed: number; // m/s
 
   // --- motor e transmissão ---
   /** binário na cambota (N·m) por rpm, por ordem crescente de rpm */
@@ -91,6 +101,13 @@ export interface KartParams {
   brakeLockLateral: number;
   brakeRate: number; // 1/s
   brakeReleaseRate: number; // 1/s
+
+  // --- marcha-atrás (ajuda de jogo, não existe num kart real) ---
+  /** N·m no eixo com o travão a fundo em marcha-atrás */
+  reverseTorque: number;
+  reverseTopSpeed: number; // m/s
+  /** s parado com o travão carregado até engatar */
+  reverseDelay: number;
 
   // --- pneus ---
   tireMu: number;
@@ -137,13 +154,17 @@ export const KART_125: KartParams = {
   steerReturnRate: 10,
   steerReturnServo: 6,
   steerReleaseDelay: 0.07,
+  steerHeavyFactor: 0.55,
+  steerHeavySpeed: 12,
 
   torqueCurve: [
     [2000, 7],
-    [4000, 11],
-    [6000, 14.5],
-    [8000, 17],
-    [10000, 19],
+    // meio regime mais cheio (saída das curvas lentas, 30–50 km/h com a embraiagem a patinar)
+    // (mais do que isto e o gás a fundo com a direção toda virada roda a traseira: ver kart-test)
+    [4000, 11.5],
+    [6000, 15.2],
+    [8000, 17.8],
+    [10000, 19.3],
     [11500, 19.5],
     [12500, 19],
     [13500, 17.5],
@@ -168,6 +189,10 @@ export const KART_125: KartParams = {
   brakeLockLateral: 0.2,
   brakeRate: 8,
   brakeReleaseRate: 15,
+
+  reverseTorque: 80,
+  reverseTopSpeed: 3,
+  reverseDelay: 0.3,
 
   tireMu: 2,
   tireB: 14,
@@ -226,6 +251,10 @@ export class Kart implements Vehicle {
   /** 1 = eixo rígido (real); 0 = sem arrasto entre as rodas de trás, como um diferencial (testes) */
   axleScrub = 1;
   private handsOff = 0;
+  /** marcha-atrás engatada (lógica do variador do RC: nunca a meio de uma travagem) */
+  private escReverse = false;
+  private brakeWasHeld = false;
+  private stoppedTime = 0;
   private readonly loads = new Float64Array(4);
   private readonly fxw = new Float64Array(4);
   private readonly fyw = new Float64Array(4);
@@ -257,7 +286,7 @@ export class Kart implements Vehicle {
   }
 
   get reversing(): boolean {
-    return false;
+    return this.escReverse && this.brake > 0.001;
   }
 
   /** a roda traseira de dentro (ou outra qualquer) está no ar */
@@ -277,6 +306,8 @@ export class Kart implements Vehicle {
     this.vx = this.vz = this.yawRate = 0;
     this.steer = this.steerCmd = this.throttle = this.brake = 0;
     this.handsOff = 0;
+    this.escReverse = this.brakeWasHeld = false;
+    this.stoppedTime = 0;
     this.omega = 0;
     this.axleAccel = 0;
     this.rpm = this.params.idleRpm;
@@ -324,7 +355,8 @@ export class Kart implements Vehicle {
     const released = clamp((this.handsOff - p.steerReleaseDelay) / 0.05, 0, 1);
     const returning = Math.abs(input.steer) < Math.abs(this.steerCmd) || input.steer * this.steerCmd < 0;
     const baseRate = returning ? p.steerInputRate + (p.steerReturnRate - p.steerInputRate) * released : p.steerInputRate;
-    const inRate = baseRate / (1 + Math.abs(u0) / p.steerInputFalloff);
+    const heavy = p.steerHeavyFactor + (1 - p.steerHeavyFactor) * smoothstep(0, p.steerHeavySpeed, Math.abs(u0));
+    const inRate = (baseRate * (returning ? 1 : heavy)) / (1 + Math.abs(u0) / p.steerInputFalloff);
     this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
     const target = clamp(this.steerCmd * steerMax, -p.maxSteer, p.maxSteer);
     const ds = target - this.steer;
@@ -333,6 +365,20 @@ export class Kart implements Vehicle {
     this.steer += clamp(ds, -maxDs, maxDs);
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
     this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : p.brakeReleaseRate) * dt);
+    // marcha-atrás: quem trava a andar fica a travar até largar; engata numa nova
+    // pressão com o kart parado, ou ao manter o travão depois de parar (sem gás)
+    const brakeHeld = input.brake > 0.05 && input.throttle < 0.05;
+    if (!brakeHeld) {
+      this.escReverse = false;
+      this.stoppedTime = 0;
+    } else if (!this.brakeWasHeld) {
+      this.escReverse = this.speed < 0.5 && u0 < 0.6;
+      this.stoppedTime = 0;
+    } else if (!this.escReverse) {
+      this.stoppedTime = this.speed < 0.4 ? this.stoppedTime + dt : 0;
+      if (this.stoppedTime > p.reverseDelay) this.escReverse = true;
+    }
+    this.brakeWasHeld = brakeHeld;
 
     const h = dt / SUBSTEPS;
     for (let k = 0; k < SUBSTEPS; k++) this.substep(h, surface);
@@ -478,6 +524,7 @@ export class Kart implements Vehicle {
     const capacity = (rpm: number) => p.clutchTorque * smoothstep(p.clutchEngageRpm, p.clutchLockRpm, rpm);
     let axleDrive = 0; // N·m no eixo vindos do motor
     let inertia = p.axleInertia;
+    const reverse = this.escReverse && this.brake > 0.001;
     if (this.clutchLocked) {
       this.rpm = axleRpm;
       // abre quando o binário que a atravessa passa do que aguenta a estas rotações: o do
@@ -526,9 +573,11 @@ export class Kart implements Vehicle {
     const dFdw = (tmp[0] - F0) / eps;
     // I·dω/dt = T − r·ΣFx(ω), implícito: Δω = dt·(T − r·F0) / (I + dt·r·dF/dω)
     const net = axleDrive - rr * F0;
-    let omega = this.omega + (dt * net) / (inertia + dt * rr * Math.max(0, dFdw));
-    // travão de atrito no eixo (bloqueia: não inverte o sentido)
-    let brakeT = p.brakeTorque * this.brake;
+    // marcha-atrás: binário para trás direto no eixo (o motor fica ao ralenti, embraiagem aberta)
+    const revT = reverse ? -p.reverseTorque * this.brake * Math.max(0, 1 + u / p.reverseTopSpeed) : 0;
+    let omega = this.omega + (dt * (net + revT)) / (inertia + dt * rr * Math.max(0, dFdw));
+    // travão de atrito no eixo (bloqueia: não inverte o sentido); em marcha-atrás o pedal é o "acelerador"
+    let brakeT = reverse ? 0 : p.brakeTorque * this.brake;
     if (p.brakeLockMargin > 0 && brakeT > 0) {
       // o que as rodas de trás aguentam a direito (pico do pneu) com as cargas de agora
       const staticLoad = (p.mass * G * p.cgToFront) / (p.cgToFront + p.cgToRear) / 2;

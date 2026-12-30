@@ -15,7 +15,7 @@ import { computeRacingLine, speedProfile } from '../src/track/racingLine';
 import { COAST, COUNTDOWN, gridIndex, RaceSession, type RaceEvent } from '../src/game/race';
 import { RaceDeltaRef, raceDistance } from '../src/game/deltaRef';
 import { GhostRecorder } from '../src/game/ghost';
-import { formatTime } from '../src/game/timing';
+import { formatTime, SECTORS } from '../src/game/timing';
 import { progressDistance, raceHeading, reverseTrackDef } from '../src/track/direction';
 
 let failures = 0;
@@ -80,6 +80,24 @@ class SynthCar {
   const input: CarInput = { throttle: 1, brake: 0, steer: 0 };
   race.applyInput(input);
   check('comandos livres depois do verde', input.throttle === 1);
+}
+
+// 1b) painel do kart: diferença para a melhor volta em cada sector e na meta
+{
+  const race = new RaceSession(fake, 3);
+  const c = new SynthCar(race, N - 5);
+  c.wait(COUNTDOWN + 0.05);
+  c.run(5 + 1, 1); // passa a meta: volta 1 em curso
+  while (c.count('lap') < 1) c.run(1, 2); // volta 1 devagar
+  const afterLap1 = race.splitDelta;
+  c.run(Math.ceil(N / SECTORS / 4) + 2, 4); // volta 2 ao dobro: fim do 1.º sector
+  const s1 = race.splitDelta;
+  const want = -((N / SECTORS) * DT) / 4;
+  check('painel: sem referência na 1.ª volta', afterLap1 === null, String(afterLap1));
+  check('painel: no fim do sector 1 da volta 2, metade do tempo', s1 != null && Math.abs(s1 - want) < 0.02, `${s1?.toFixed(3)} (≈ ${want.toFixed(3)})`);
+  while (c.count('lap') < 2) c.run(1, 4);
+  const lap2 = race.splitDelta;
+  check('painel: na meta, diferença da volta inteira', lap2 != null && lap2 < -0.6 * (N * DT) / 4, lap2?.toFixed(3));
 }
 
 // 2) voltas contadas desde o verde, total = soma das voltas, fim uma só vez

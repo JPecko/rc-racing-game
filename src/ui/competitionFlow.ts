@@ -17,6 +17,7 @@ import {
   saveCompetition,
   saveRaceGhosts,
   type Competition,
+  type GhostMode,
   type Player,
   type RaceGhosts,
   type RunResult,
@@ -216,6 +217,14 @@ export class CompetitionFlow {
         this.hide();
         game?.resume();
         return;
+      case 'restart':
+        // a mesma tentativa, outra vez da grelha: não grava nada nem chama o onDone
+        if (!this.running) return;
+        this.hide();
+        game?.restartRun();
+        return;
+      case 'ghosts':
+        return this.cycleGhosts();
       case 'abort':
         return this.abortRun();
       case 'exit':
@@ -256,6 +265,7 @@ export class CompetitionFlow {
           player: { name: p.name, color: p.color },
           laps: c.config.laps,
           ghosts: ghostsForRun(c, this.ghosts, p.id),
+          rivals: ghostsForRun(c, this.ghosts, p.id, 'all'),
           label: `Manga ${c.heat + 1}/${c.config.heats}${heatFlips(c, c.heat) ? (heatReversed(c, c.heat) ? ' ←⇄→' : ' →⇄←') : heatReversed(c, c.heat) ? ' ←' : ''}`,
           reversed: heatReversed(c, c.heat),
           flipAt: heatFlipAt(c, c.heat),
@@ -278,6 +288,20 @@ export class CompetitionFlow {
       this.runToken++;
       this.handover(`Não foi possível começar a tentativa: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** muda o modo dos fantasmas da competição; a meio de uma tentativa (pausa) troca-os já */
+  private cycleGhosts(): void {
+    const c = this.comp;
+    if (!c) return;
+    const order: GhostMode[] = ['all', 'best', 'off'];
+    c.config.ghosts = order[(order.indexOf(c.config.ghosts) + 1) % order.length];
+    this.save();
+    const p = currentPlayer(c);
+    if (this.screen === 'pause') {
+      if (this.running && p) this.deps.game()?.setRunGhosts(ghostsForRun(c, this.ghosts, p.id));
+      this.show('pause', pauseHtml(c));
+    } else if (this.screen === 'handover') this.handover();
   }
 
   private abortRun(): void {
