@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { KartAnchors } from '../rig';
+import { buildGloveGeometry } from './glove';
 import { type Finish, SkinBuilder, V3, lerp, limbRings, loftUV, roundedPath, smoothstep, sring } from './mesh';
 import type { Persona } from './persona';
 import { ARMS, BONE, type DriverPose, LEGS } from './pose';
@@ -12,9 +13,9 @@ import { ARMS, BONE, type DriverPose, LEGS } from './pose';
  *    sentado num kart (costas a ~20°, joelhos abertos e altos, cotovelos
  *    dobrados), com folga de tecido
  *  - equipamento (outra malha com esqueleto, cor/PBR por vértice e UV métrico
- *    para o grão do couro): luvas com os dedos à volta do aro, punhos por cima
- *    das mangas, botas baixas com a tira no peito do pé e sola de borracha,
- *    colar de proteção do pescoço
+ *    para o grão do couro): botas baixas com a tira no peito do pé e sola de
+ *    borracha, colar de proteção do pescoço
+ *  - luvas (malha própria, glove.ts): dedos de três falanges à volta do aro
  *  - capacete (sem esqueleto, segue o osso da cabeça): casca com queixeira e
  *    rebordo, viseira, e os detalhes (vedante da viseira, pivôs, entradas de
  *    ar, aileron, almofada do pescoço)
@@ -34,17 +35,16 @@ export const ATLAS = {
 export const ATLAS_V = { elbow: 0.56, knee: 0.53 };
 
 /** cores do equipamento */
-const GLOVE: Finish = ['#1b1c20', 0.62, 0];
-const SUEDE: Finish = ['#46484d', 0.95, 0];
 const BOOT: Finish = ['#17181b', 0.5, 0];
 const BOOT_SUEDE: Finish = ['#35373c', 0.92, 0];
 const SOLE: Finish = ['#0e0e0f', 0.88, 0];
 const FOAM: Finish = ['#1e1f23', 0.9, 0];
-const CARBON: Finish = ['#2a2c30', 0.35, 0.2];
 
 export interface DriverGeometry {
   suit: THREE.BufferGeometry;
   gear: THREE.BufferGeometry;
+  /** luvas (glove.ts): malha própria, com os ossos dos dedos */
+  glove: THREE.BufferGeometry;
   shell: THREE.BufferGeometry;
   visor: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
@@ -291,86 +291,6 @@ export function buildDriverGeometry(pose: DriverPose, persona: Persona, a: KartA
     });
   }
 
-  // ================================================================ luvas
-  for (const k of [0, 1]) {
-    const arm = ARMS[k];
-    // referencial da mão em repouso; a mão esquerda é o espelho da direita (polegar em +Z)
-    const mH = pose.restMatrix(arm.hand);
-    if (k === 0) mH.multiply(new THREE.Matrix4().makeScale(1, 1, -1));
-    const C = D.fist;
-    const palmFinish = (yc: number) => (p: THREE.Vector3): Finish => (p.y < yc - 0.008 ? SUEDE : GLOVE);
-    // palma e costas da mão
-    {
-      const T: [number, number, number, number][] = [
-        [-0.012, 0.0, 0.021, 0.031],
-        [0.02, 0.0, 0.019, 0.038],
-        [0.055, -0.001, 0.017, 0.043],
-        [0.083, -0.002, 0.015, 0.045],
-        [0.094, -0.002, 0.012, 0.04],
-        [0.099, -0.002, 0.007, 0.03],
-      ];
-      const rings = T.map(([x, yc, hy, hz]) => sring(V3(x, yc, 0), Ya, Za, hy, hz, 18, 2.6));
-      gear.add(loftUV(rings, { metric: 22, caps: [true, true] }), arm.hand, palmFinish(0), mH.clone());
-    }
-    // dedos à volta do aro (indicador do lado do polegar, −Z)
-    const fingers: [number, number, number][] = [
-      [-0.03, -1.95, 0.0094],
-      [-0.01, -2.2, 0.0098],
-      [0.01, -2.05, 0.0094],
-      [0.029, -1.75, 0.0084],
-    ];
-    const rho = 0.0172 + 0.0096;
-    for (const [z, endA, fr] of fingers) {
-      const knuckle = V3(D.knuckle.x, D.knuckle.y, z);
-      const ctrl: THREE.Vector3[] = [knuckle];
-      const a0 = 1.0;
-      for (let i = 0; i <= 6; i++) {
-        const ang = lerp(a0, endA, i / 6);
-        const rr = rho * (i === 0 ? 1.15 : 1);
-        ctrl.push(V3(C.x + Math.cos(ang) * rr, C.y + Math.sin(ang) * rr, z));
-      }
-      const curve = new THREE.CatmullRomCurve3(ctrl);
-      const pts = curve.getSpacedPoints(10);
-      const rings = limbRings(pts, Za.clone(), 8, (l, L) => {
-        const t = l / L;
-        // falanges: um pouco mais grossas nas articulações
-        const knob = 1 + 0.07 * Math.cos(t * Math.PI * 6);
-        const rr = fr * lerp(1.05, 0.82, t) * knob;
-        return [rr, rr * 0.92, 2.2];
-      });
-      const fin = (p: THREE.Vector3): Finish => (Math.hypot(p.x - C.x, p.y - C.y) < rho - 0.002 ? SUEDE : GLOVE);
-      gear.add(loftUV(rings, { metric: 22, caps: [false, true] }), arm.fingers, fin, mH.clone());
-    }
-    // polegar: da base da palma, deitado sobre o aro (ao longo dele)
-    {
-      const ctrl = [V3(0.012, -0.01, -0.024), V3(0.04, -0.013, -0.043), V3(0.066, -0.006, -0.055), V3(C.x, -0.003, -0.071), V3(C.x + 0.002, -0.004, -0.087)];
-      const pts = new THREE.CatmullRomCurve3(ctrl).getSpacedPoints(12);
-      const rings = limbRings(pts, Ya.clone(), 9, (l, L) => {
-        const t = l / L;
-        const rr = lerp(0.0135, 0.0088, t);
-        return [rr, rr * 0.9, 2.2];
-      });
-      gear.add(loftUV(rings, { metric: 22, caps: [true, true] }), arm.hand, (p) => (p.y < -0.012 ? SUEDE : GLOVE), mH.clone());
-    }
-    // proteção dos nós dos dedos e painel nas costas da mão
-    gear.add(new RoundedBoxGeometry(0.02, 0.008, 0.078, 2, 0.003), arm.hand, CARBON, mH.clone().multiply(new THREE.Matrix4().makeTranslation(0.084, 0.014, 0)));
-    gear.add(new RoundedBoxGeometry(0.045, 0.004, 0.052, 2, 0.0018), arm.hand, CARBON, mH.clone().multiply(new THREE.Matrix4().makeTranslation(0.042, 0.0185, 0.002)));
-
-    // punho por cima da manga (ao longo do antebraço) e a tira de velcro
-    const Wr = J.wrist[k];
-    const fd = Wr.clone().sub(J.elbow[k]).normalize();
-    const dors = V3(0, 1, 0).applyQuaternion(pose.restRot[arm.hand]);
-    const cuffPts = [Wr.clone().addScaledVector(fd, -0.072), Wr.clone().addScaledVector(fd, -0.04), Wr.clone().addScaledVector(fd, 0.012)];
-    const cuffRings = limbRings(roundedPath(cuffPts, 0.01, 0.008), dors.clone(), 18, (l) => {
-      const rr = lerp(0.042, 0.035, smoothstep(0.02, 0.08, l));
-      return [rr * 0.82, rr, 2.4];
-    });
-    const cuffSkin = (p: THREE.Vector3): [number, number, number] => [arm.twist, arm.hand, smoothstep(-0.035, 0.008, p.clone().sub(Wr).dot(fd))];
-    gear.add(loftUV(cuffRings, { metric: 22, caps: [false, true] }), cuffSkin, GLOVE);
-    const strapRings = limbRings([Wr.clone().addScaledVector(fd, -0.058), Wr.clone().addScaledVector(fd, -0.034)], dors.clone(), 18, () => [0.0435 * 0.82, 0.0435, 2.4]);
-    gear.add(loftUV(strapRings, { metric: 22, caps: [false, false] }), cuffSkin, [persona.accent, 0.6, 0]);
-  }
-
   // ================================================================ botas
   for (const k of [0, 1]) {
     const leg = LEGS[k];
@@ -430,7 +350,7 @@ export function buildDriverGeometry(pose: DriverPose, persona: Persona, a: KartA
   // ================================================================ capacete
   const helmet = buildHelmet(a.helmetCentre, persona);
 
-  return { suit: suit.build(), gear: gear.build(), ...helmet };
+  return { suit: suit.build(), gear: gear.build(), glove: buildGloveGeometry(pose, persona), ...helmet };
 }
 
 // ---------------------------------------------------------------------------
