@@ -4,6 +4,21 @@ import { SUN_DIR } from '../sky';
 import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SUN_RIGHT, SUN_UP } from './csmCascades';
 import { installCsmShaderChunks } from './csmShader';
 import { FX, loadGraphicsLevel } from './settings';
+import { tune } from '../kart/tuning';
+
+/**
+ * Câmara de bordo: meia largura (m) do mapa do carro apertado à volta do
+ * cockpit (2048² sobre 10 m ≈ 5 mm por texel: os braços e as mãos fazem
+ * sombras nítidas nas luvas, no volante e no painel). O chão mais longe fica com
+ * a cascata perto da câmara. Só com as sombras em cascata (sem elas o mapa do
+ * carro é a única sombra em tempo real e não pode encolher).
+ */
+/** ?cockpitshadow=<m> muda a meia largura; =0 desliga (comparar) */
+const COCKPIT_URL = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('cockpitshadow');
+const COCKPIT_HALF = tune('luz do cockpit', 'sombra: meia largura (m)', COCKPIT_URL ? Number(COCKPIT_URL) || 0 : 5, 0, 10, 0.1);
+const COCKPIT_BIAS = tune('luz do cockpit', 'sombra: desvio (texels)', 2.2, 0.5, 6, 0.1);
+const COCKPIT_NORMAL_BIAS = tune('luz do cockpit', 'sombra: desvio normal (texels)', 1.2, 0, 4, 0.1);
+const COCKPIT_RADIUS = tune('luz do cockpit', 'sombra: suavidade PCF', 2, 0.5, 5, 0.1);
 
 /** meia largura da zona com sombras em tempo real, à volta do carro (m; a do RC — a disciplina dá a sua em `fx.shadowHalf`) */
 const SHADOW_HALF = 11;
@@ -32,6 +47,12 @@ export class SunShadows {
   private readonly lift: number;
   /** meia largura do mapa do carro (m), da disciplina da pista */
   private half = SHADOW_HALF;
+  /** meia largura em uso (a da disciplina ou a do cockpit, na câmara de bordo) */
+  private usedHalf = SHADOW_HALF;
+  /** desvios de série (a câmara de bordo muda-os e repõe-nos) */
+  private baseBias = 0;
+  private baseNormalBias = 0;
+  private baseRadius = 0;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -65,6 +86,9 @@ export class SunShadows {
       this.cascades.push(...cameraCascades(loadGraphicsLevel() === 'high'));
       for (const c of this.cascades) this.scene.add(c.light, c.light.target);
     }
+    this.baseBias = this.sun.shadow.bias;
+    this.baseNormalBias = this.sun.shadow.normalBias;
+    this.baseRadius = this.sun.shadow.radius;
   }
 
   /** nova cena de pista (materiais novos, que podem precisar de preparação) */
@@ -72,13 +96,7 @@ export class SunShadows {
     if (this.cascades.length) enableFarCasters(root);
     // escala da disciplina: mapa do carro e cascatas
     const fx = track.disc.fx;
-    if (fx.shadowHalf !== this.half) {
-      this.half = fx.shadowHalf;
-      const sc = this.sun.shadow.camera;
-      sc.left = sc.bottom = -this.half;
-      sc.right = sc.top = this.half;
-      sc.updateProjectionMatrix();
-    }
+    this.half = fx.shadowHalf;
     setCascadeRanges(this.cascades, fx.csmSplitFrom, fx.csmFar);
   }
 
@@ -86,10 +104,32 @@ export class SunShadows {
    * Em cada frame, antes do render: `focus` é o carro do jogador (no chão).
    * A luz segue-o, com o centro "agarrado" à grelha de texels da sombra no
    * espaço da luz (evita que as sombras tremam quando o carro anda).
+   *
+   * `cockpit` (câmara de bordo, só com cascatas): o mapa do carro aperta-se à
+   * volta desse ponto (o cockpit), com desvios à medida do texel fino.
    */
-  update(camera: THREE.PerspectiveCamera, focus: THREE.Vector3): void {
-    const texel = (this.half * 2) / this.sun.shadow.mapSize.x;
-    const c = this.center.copy(focus);
+  update(camera: THREE.PerspectiveCamera, focus: THREE.Vector3, cockpit: THREE.Vector3 | null = null): void {
+    const tight = cockpit != null && this.cascades.length > 0 && COCKPIT_HALF.value > 0.5;
+    const half = tight ? COCKPIT_HALF.value : this.half;
+    const shadow = this.sun.shadow;
+    const sc = shadow.camera;
+    if (half !== this.usedHalf) {
+      this.usedHalf = half;
+      sc.left = sc.bottom = -half;
+      sc.right = sc.top = half;
+      sc.updateProjectionMatrix();
+    }
+    const texel = (half * 2) / shadow.mapSize.x;
+    if (tight) {
+      shadow.bias = (-COCKPIT_BIAS.value * texel) / (sc.far - sc.near);
+      shadow.normalBias = COCKPIT_NORMAL_BIAS.value * texel;
+      shadow.radius = COCKPIT_RADIUS.value;
+    } else {
+      shadow.bias = this.baseBias;
+      shadow.normalBias = this.baseNormalBias;
+      shadow.radius = this.baseRadius;
+    }
+    const c = this.center.copy(tight ? cockpit : focus);
     const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
     const u = Math.round(c.dot(SUN_UP) / texel) * texel;
     const d = c.dot(SUN_DIR);

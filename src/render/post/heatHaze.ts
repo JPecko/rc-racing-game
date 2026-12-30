@@ -8,6 +8,9 @@ import type { PostContext, PostEffect, PostFrame } from './types';
 const LAYER = 0.25;
 /** desvio máximo, em píxeis de um ecrã de 1080 linhas (escala com a resolução) */
 const MAX_SHIFT_PX = 2.2;
+/** escape do kart: comprimento da pluma de ar quente (m) e desvio máximo (px a 1080 linhas) */
+const EX_LEN = 0.45;
+const EX_SHIFT_PX = 2.6;
 
 /**
  * ?heatHaze=debug mostra a força do efeito a vermelho (e a miragem a azul);
@@ -33,6 +36,9 @@ const HeatHazeShader = {
     resolution: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
     gain: { value: GAIN },
+    // escape do kart: saída (xyz) e força (w); direção da pluma
+    exPos: { value: new THREE.Vector4(0, 0, 0, 0) },
+    exDir: { value: new THREE.Vector3(0, 1, 0) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -54,6 +60,8 @@ const HeatHazeShader = {
     uniform vec2 resolution;
     uniform float time;
     uniform float gain;
+    uniform vec4 exPos;
+    uniform vec3 exDir;
     varying vec2 vUv;
 
     const float LAYER = ${LAYER.toFixed(3)};
@@ -68,7 +76,6 @@ const HeatHazeShader = {
     }
 
     void main() {
-      vec4 base = texture2D(tDiffuse, vUv);
       float depth = texture2D(tDepth, vUv).x;
 
       // raio da câmara até ao que se vê neste píxel (mundo)
@@ -79,6 +86,30 @@ const HeatHazeShader = {
       vec3 ray = wp - camPos;
       float dist = depth >= 1.0 ? 1e4 : length(ray);
       vec3 dir = normalize(ray);
+
+      // escape quente (kart): o raio passa pela pluma antes do que o píxel mostra?
+      vec2 uv0 = vUv;
+      if (exPos.w > 0.0) {
+        float ex = 0.0;
+        for (int i = 0; i < 4; i++) {
+          float s = float(i) / 3.0;
+          vec3 p = exPos.xyz + exDir * (s * ${EX_LEN.toFixed(2)});
+          vec3 cp = p - camPos;
+          float t = dot(cp, dir);
+          if (t < 0.15 || t > dist) continue;
+          float r = 0.035 + 0.12 * s;
+          float dPerp = length(cp - dir * t);
+          ex = max(ex, (1.0 - smoothstep(0.0, r, dPerp)) * (1.0 - 0.65 * s));
+        }
+        ex *= exPos.w;
+        if (ex > 0.001) {
+          float aspect = resolution.x / resolution.y;
+          vec2 q = vec2(vUv.x * aspect, vUv.y);
+          vec2 n = texture2D(tNoise, q * vec2(6.0, 10.0) + vec2(time * 0.07, -time * 1.3)).rg * 2.0 - 1.0;
+          uv0 += n * ${EX_SHIFT_PX.toFixed(2)} * (resolution.y / 1080.0) * ex / resolution;
+        }
+      }
+      vec4 base = texture2D(tDiffuse, uv0);
 
       // raios que sobem (céu, acima do horizonte) nunca passam junto ao chão
       if (dir.y > -1e-4) { gl_FragColor = base; return; }
@@ -118,11 +149,11 @@ const HeatHazeShader = {
       vec2 n2 = texture2D(tNoise, q * vec2(3.2, 8.0) + vec2(time * 0.03, -time * 0.41)).rg;
       vec2 n = (n1 + n2 * 0.5) / 1.5 * 2.0 - 1.0;
       vec2 shiftPx = n * vec2(0.45, 1.0) * ${MAX_SHIFT_PX.toFixed(2)} * (resolution.y / 1080.0) * s;
-      vec2 uv2 = vUv + shiftPx / resolution;
+      vec2 uv2 = uv0 + shiftPx / resolution;
 
       // não puxar para cá coisas mais perto (o carro, a barreira à frente): ficariam a escorrer
       float d2 = texture2D(tDepth, uv2).x;
-      if (viewDepth(d2) < viewDepth(depth) * 0.8) uv2 = vUv;
+      if (viewDepth(d2) < viewDepth(depth) * 0.8) uv2 = uv0;
       vec3 col = texture2D(tDiffuse, uv2).rgb;
 
       // miragem: no asfalto, ao longe e muito rasante, um brilho leve do céu
@@ -146,6 +177,11 @@ const HeatHazeShader = {
  * e o que fica logo acima do chão distante), e mais sobre o asfalto do que
  * sobre a terra ou a relva (mapa de calor visto de cima, um por pista). O céu
  * acima do horizonte, o carro e a pista perto da câmara ficam nítidos.
+ *
+ * Escape do kart: o ar quente que sai da ponteira do silenciador (uma pluma
+ * curta que sobe e fica para trás com o andamento) treme o que se vê através
+ * dela — só quando o escape está à vista (perseguição; da câmara de bordo
+ * fica atrás do piloto). Força pelas rpm e pelo acelerador; 0 no RC.
  *
  * Custo: um passe de ecrã inteiro com 2 leituras de profundidade, 2 de ruído,
  * 4 do mapa de calor (256² no máximo) e 2 de cor; os píxeis do céu e os perto
@@ -184,6 +220,9 @@ export function createHeatHaze(ctx: PostContext): PostEffect | null {
       u.time.value = (u.time.value + frame.dt) % 100;
       u.cameraNear.value = ctx.camera.near;
       u.cameraFar.value = ctx.camera.far;
+      const ex = frame.exhaust;
+      u.exPos.value.set(ex.x, ex.y, ex.z, ex.strength * GAIN);
+      u.exDir.value.set(ex.dx, ex.dy, ex.dz);
       // sem mapa (ainda sem pista) não há calor
       pass.enabled = mask != null;
     },

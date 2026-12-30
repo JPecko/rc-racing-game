@@ -18,6 +18,7 @@ import { blurActive, esc } from './ui/html';
 import { enhanceSelects } from './ui/select';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
 import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
+import { mountOnboardSettings } from './ui/onboardSettings';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -61,6 +62,9 @@ soundSel.addEventListener('change', () => {
   // o seletor tem foco no menu: um bip curto deixa ouvir o volume escolhido
   audio.cue('start');
 });
+
+/** câmara de bordo do kart: campo de visão, posição no banco, movimento da cabeça (aplica-se logo) */
+mountOnboardSettings($('menu-onboard-fields'));
 
 /** sentido do contra-relógio (melhor volta e fantasma são de cada sentido) */
 const DIR_KEY = 'rc.timeAttack.direction';

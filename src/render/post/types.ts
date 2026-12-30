@@ -22,6 +22,15 @@ export interface PostFrame {
   track: Track;
   /** carro do jogador: posição e velocidade no plano (m, m/s) */
   car: { x: number; y: number; z: number; vx: number; vz: number; speed: number };
+  /** câmara de bordo ligada (luz do cockpit) */
+  onboard: boolean;
+  /** adaptação do olho à luz (disciplina: `fx.eyeAdaptation`) */
+  adapt: boolean;
+  /**
+   * escape quente do veículo do jogador (kart): saída (mundo), direção da pluma
+   * (unitária, para onde o ar quente vai) e força 0..1; força 0 = sem escape (RC)
+   */
+  exhaust: { x: number; y: number; z: number; dx: number; dy: number; dz: number; strength: number };
 }
 
 /**

@@ -14,6 +14,7 @@ import type { VehicleInput } from '../src/physics/vehicle';
 import { KartSoundModel, KART_TYRE_PROFILES, type KartSoundState } from '../src/audio/kartSoundModel';
 import { createSoundModel, isKartSound } from '../src/audio/carSound';
 import { impactGain, SoundModel } from '../src/audio/soundModel';
+import { CockpitSoundModel, PINION_TEETH, type CockpitSoundInput, type CockpitSoundState } from '../src/audio/cockpitSoundModel';
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -240,6 +241,91 @@ for (const id of ['asphalt', 'grass', 'looseDirt', 'kerb'] as SurfaceId[]) {
   check('40 s ao calhas: sem NaN e níveis dentro dos limites', bad === '', bad);
   r.sound.reset();
   check('reset: volta ao ralenti calado', r.sound.state.engineGain === 0 && r.sound.state.rpm === 2500);
+}
+
+// 10) som de bordo (câmara de bordo): camadas do cockpit pelos sinais da física
+{
+  const base: CockpitSoundInput = { onboard: true, speed: 0, rpm: 2500, throttle: 0, impact: 0, surfaceRough: 0, vibration: 0, frontSlip: 0, rearSlip: 0, steeringTorque: 0, offTrack: 0 };
+  const run = (m: CockpitSoundModel, input: Partial<CockpitSoundInput>, seconds = 1, each?: (s: CockpitSoundState, t: number) => void) => {
+    let s = m.state;
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      s = m.update(1 / 60, { ...base, ...input });
+      each?.(s, t);
+    }
+    return { ...s };
+  };
+  // fora da câmara de bordo: tudo calado e o motor no sítio de sempre (a mistura da perseguição não muda)
+  const chase = run(new CockpitSoundModel(), { onboard: false, speed: 30, rpm: 14000, throttle: 1, surfaceRough: 1, vibration: 1, frontSlip: 1.5, offTrack: 1, impact: 1 });
+  check('bordo: na perseguição as camadas de bordo calam-se', chase.onboard === 0 && chase.chainGain === 0 && chase.windGain === 0 && chase.rattleGain === 0 && chase.scrubGain === 0 && chase.gritGain === 0 && chase.kerbHit === 0);
+  check('bordo: na perseguição motor ao centro e sem capacete', chase.enginePan === 0 && chase.engineNear === 0 && chase.helmetCut === 20000);
+  // troca de câmara: entra em ~0,3 s, sem saltos
+  let jump = 0;
+  let prev = 0;
+  const m = new CockpitSoundModel();
+  run(m, { speed: 20 }, 0.5, (s) => {
+    jump = Math.max(jump, s.onboard - prev);
+    prev = s.onboard;
+  });
+  check('bordo: entra suave (sem estalos)', jump < 0.2 && m.state.onboard > 0.95, `degrau máx. ${jump.toFixed(3)}`);
+  const on = run(new CockpitSoundModel(), { speed: 20, rpm: 12000, throttle: 1 });
+  check('bordo: motor à direita, perto e atrás', on.enginePan > 0.2 && on.enginePan < 0.6 && on.engineNear > 0 && on.engineBehind < 0, `pan ${on.enginePan.toFixed(2)}`);
+  check('bordo: capacete abafa os agudos', on.helmetCut < 9000 && on.helmetCut > 4000, `${on.helmetCut.toFixed(0)} Hz`);
+  check('corrente: dentes × rotação do motor', Math.abs(on.chainFreq - (12000 / 60) * PINION_TEETH) < 1 && on.chainGain > 0.5, `${on.chainFreq.toFixed(0)} Hz, ${on.chainGain.toFixed(2)}`);
+  // vento ∝ v²
+  const w10 = run(new CockpitSoundModel(), { speed: 10 }).windGain;
+  const w20 = run(new CockpitSoundModel(), { speed: 20 }).windGain;
+  const w0 = run(new CockpitSoundModel(), { speed: 0 }).windGain;
+  check('vento: parado calado, cresce com o quadrado da velocidade', w0 === 0 && Math.abs(w20 / w10 - 4) < 0.05, `${w10.toFixed(3)} → ${w20.toFixed(3)}`);
+  // pneus da frente: só perto do pico e com velocidade
+  const grip = run(new CockpitSoundModel(), { speed: 20, frontSlip: 0.5 }).scrubGain;
+  const scrub = run(new CockpitSoundModel(), { speed: 20, frontSlip: 1.3 }).scrubGain;
+  check('arrastar da frente: só perto do pico', grip === 0 && scrub > 0.8, `${grip.toFixed(2)} → ${scrub.toFixed(2)}`);
+  // matraquear: asfalto liso a direito pouco; corretor muito
+  const smooth = run(new CockpitSoundModel(), { speed: 25, rpm: 13000, throttle: 1 }).rattleGain;
+  const kerb = run(new CockpitSoundModel(), { speed: 25, rpm: 13000, throttle: 1, surfaceRough: 1, vibration: 1 }).rattleGain;
+  check('chassis: matraqueia no corretor, quase nada no liso', smooth < 0.1 && kerb > 0.7, `${smooth.toFixed(2)} → ${kerb.toFixed(2)}`);
+  // pedras/relva no fundo: só fora de pista
+  const grass = run(new CockpitSoundModel(), { speed: 18, offTrack: 1, surfaceRough: 0.6 }).gritGain;
+  check('pedras e relva no fundo: só fora de pista', run(new CockpitSoundModel(), { speed: 18 }).gritGain === 0 && grass > 0.4, grass.toFixed(2));
+  // pancadas: uma por subida, não repete a mesma
+  const mk = new CockpitSoundModel();
+  let hits = 0;
+  let maxHit = 0;
+  let impact = 0;
+  for (let i = 0; i < 120; i++) {
+    impact = i === 10 || i === 70 ? 0.9 : impact * 0.8;
+    const s = mk.update(1 / 60, { ...base, speed: 20, impact });
+    if (s.kerbHit > 0) {
+      hits++;
+      maxHit = Math.max(maxHit, s.kerbHit);
+    }
+  }
+  check('pancadas: uma por corretor', hits === 2 && maxHit <= 1, `${hits} pancadas, máx. ${maxHit.toFixed(2)}`);
+  // ao calhas: finito e dentro dos limites
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const mr = new CockpitSoundModel();
+  let bad = '';
+  for (let i = 0; i < 6000 && !bad; i++) {
+    const s = mr.update(rnd() < 0.02 ? 0.3 : 1 / 60, {
+      onboard: rnd() < 0.9,
+      speed: rnd() * 45,
+      rpm: rnd() < 0.01 ? NaN : rnd() * 17000,
+      throttle: rnd(),
+      impact: rnd() < 0.05 ? rnd() : 0,
+      surfaceRough: rnd() < 0.5 ? 0 : rnd(),
+      vibration: rnd(),
+      frontSlip: rnd() * 3,
+      rearSlip: rnd() * 3,
+      steeringTorque: rnd() * 2 - 1,
+      offTrack: rnd() < 0.7 ? 0 : rnd(),
+    });
+    for (const [key, v] of Object.entries(s)) if (!Number.isFinite(v)) bad = `${key} = ${v}`;
+    const unit = [s.onboard, s.chainGain, s.rattleGain, s.scrubGain, s.gritGain, s.windGain, s.kerbHit];
+    if (unit.some((v) => v < 0 || v > 1)) bad = `nível fora de 0..1 (${unit.map((v) => v.toFixed(2)).join(' ')})`;
+    if (Math.abs(s.enginePan) > 1 || s.chainFreq < 80 || s.chainFreq > 4000 || s.helmetCut < 1000 || s.helmetCut > 20000 || s.windFreq > 2000) bad = 'frequências/estéreo fora dos limites';
+  }
+  check('bordo, 100 s ao calhas (com NaN à entrada): finito e dentro dos limites', bad === '', bad);
 }
 
 if (failures) {

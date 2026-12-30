@@ -71,6 +71,8 @@ export const RC: Discipline = {
     reflectionMaxLead: 0.6,
     vegetationLod: [26, 60],
     puddles: true,
+    eyeAdaptation: false,
+    exhaust: null,
   },
   audio: {
     voice: 'electric',

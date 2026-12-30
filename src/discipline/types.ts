@@ -146,6 +146,10 @@ export interface FxScale {
   vegetationLod: readonly [number, number];
   /** poças com ondulação nos troços de terra/relva */
   puddles: boolean;
+  /** adaptação do olho à luz (exposição automática lenta; post/eyeAdaptation.ts) */
+  eyeAdaptation: boolean;
+  /** m, saída do escape no referencial do veículo (x frente, y cima, z direita): ar quente; null = elétrico */
+  exhaust: readonly [number, number, number] | null;
 }
 
 export interface AudioScale {

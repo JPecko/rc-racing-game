@@ -4,12 +4,20 @@ import type { AudioScale } from '../discipline/types';
 import { isKartSound, type CarSoundState } from './carSound';
 import { emptyKartSoundState } from './kartSoundModel';
 import { KartVoice } from './kartVoice';
+import { emptyCockpitSoundState, type CockpitSoundState } from './cockpitSoundModel';
 
 /**
  * Som do jogo, todo sintetizado com Web Audio (sem ficheiros): motor elétrico
  * do RC ou 2 tempos do kart (kartVoice.ts, pela voz da disciplina), pneus por
  * piso, corretores, barreiras, sinais da cronometragem e um fundo de vento. O estado do carro chega já em níveis (soundModel.ts); aqui só se
  * seguem esses valores com rampas curtas.
+ *
+ * Kart na câmara de bordo (cockpitSoundModel.ts): o motor passa para a direita
+ * e para perto, juntam-se a corrente, o matraquear do chassis, o arrastar dos
+ * pneus da frente, as pancadas dos corretores, as pedras no fundo e o vento no
+ * capacete, e tudo o que é do kart passa por um filtro de capacete. Nas outras
+ * câmaras estas camadas estão a zero e os caminhos "secos" a 1: a mistura é a
+ * de sempre.
  *
  * O AudioContext só nasce no primeiro gesto do utilizador (tecla ou clique),
  * como os navegadores exigem. Com o jogo em pausa, nos menus ou no editor, o
@@ -79,6 +87,27 @@ export class GameAudio {
   private scrapeGain!: GainNode;
   private ambientGain!: GainNode;
   private noise!: AudioBuffer;
+  private grit!: AudioBuffer;
+  /** câmara de bordo: estado das camadas e nós */
+  private readonly curCockpit = emptyCockpitSoundState();
+  private engineIn!: GainNode;
+  private engineDry!: GainNode;
+  private engineWet!: GainNode;
+  private enginePan!: StereoPannerNode;
+  private engineNear!: BiquadFilterNode;
+  private engineBehind!: BiquadFilterNode;
+  private helmetDry!: GainNode;
+  private helmetWet!: GainNode;
+  private helmetFilter!: BiquadFilterNode;
+  private chainOsc!: OscillatorNode;
+  private chainFilter!: BiquadFilterNode;
+  private chainGain!: GainNode;
+  private rattleGain!: GainNode;
+  private scrubFilter!: BiquadFilterNode;
+  private scrubGain!: GainNode;
+  private gritGain!: GainNode;
+  private windFilter!: BiquadFilterNode;
+  private windGain!: GainNode;
 
   constructor(unlockOnGesture = true) {
     if (typeof window === 'undefined' || !unlockOnGesture) return;
@@ -150,7 +179,7 @@ export class GameAudio {
     if (isKartSound(state)) {
       // kart: o 2 tempos no lugar do elétrico; os pneus e a distância são os mesmos
       Object.assign(this.curKart, state);
-      if (!this.kart) this.kart = new KartVoice(ctx, this.carIn(), this.noise);
+      if (!this.kart) this.kart = new KartVoice(ctx, this.engineIn, this.noise);
       this.kart.update(dt, state);
       this.motorGain.gain.setTargetAtTime(0, t, k);
       this.launchGain.gain.setTargetAtTime(0, t, k);
@@ -159,6 +188,7 @@ export class GameAudio {
       return;
     }
     this.kart?.silence();
+    if (this.curCockpit.onboard > 0) this.cockpit(emptyCockpitSoundState());
     const s = state;
     Object.assign(this.cur, s);
 
@@ -197,6 +227,70 @@ export class GameAudio {
     const d = Math.max(near, camDist);
     this.carBus.gain.setTargetAtTime(Math.pow(near / d, 0.6), t, 0.1);
     this.distFilter.frequency.setTargetAtTime(18000 / (1 + (d - near) / distFalloff), t, 0.1);
+  }
+
+  /**
+   * Câmara de bordo do kart (cockpitSoundModel.ts), depois de `update` em cada
+   * frame: motor ao lado, camadas do cockpit, filtro do capacete e as pancadas.
+   */
+  cockpit(c: CockpitSoundState): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.active) return;
+    const t = ctx.currentTime;
+    const k = 0.03;
+    Object.assign(this.curCockpit, c);
+    const o = Math.max(0, Math.min(1, c.onboard));
+    // motor: seco (como sempre) ↔ ao lado (estéreo, perto, atrás); √2 = mesma potência do mono
+    this.engineDry.gain.setTargetAtTime(1 - o, t, k);
+    this.engineWet.gain.setTargetAtTime(o * Math.SQRT2, t, k);
+    this.enginePan.pan.setTargetAtTime(c.enginePan, t, k);
+    this.engineNear.gain.setTargetAtTime(c.engineNear, t, k);
+    this.engineBehind.gain.setTargetAtTime(c.engineBehind, t, k);
+    // capacete
+    this.helmetDry.gain.setTargetAtTime(1 - o, t, k);
+    this.helmetWet.gain.setTargetAtTime(o, t, k);
+    this.helmetFilter.frequency.setTargetAtTime(Math.max(1000, c.helmetCut), t, k);
+    // camadas do cockpit
+    this.chainOsc.frequency.setTargetAtTime(c.chainFreq, t, 0.01);
+    this.chainFilter.frequency.setTargetAtTime(c.chainFreq * 1.5, t, 0.01);
+    this.chainGain.gain.setTargetAtTime(0.03 * c.chainGain, t, k);
+    this.rattleGain.gain.setTargetAtTime(0.1 * c.rattleGain, t, k);
+    this.scrubFilter.frequency.setTargetAtTime(c.scrubFreq, t, k);
+    this.scrubGain.gain.setTargetAtTime(0.3 * c.scrubGain, t, k);
+    this.gritGain.gain.setTargetAtTime(0.35 * c.gritGain, t, k);
+    this.windFilter.frequency.setTargetAtTime(c.windFreq, t, 0.1);
+    this.windGain.gain.setTargetAtTime(0.14 * c.windGain, t, 0.1);
+    if (c.kerbHit > 0) this.kerbThump(ctx, t, c.kerbHit);
+  }
+
+  /** pancada de um corretor sentida no banco: baque grave curto e um estalo seco do chassis */
+  private kerbThump(ctx: BaseAudioContext, t: number, gain: number): void {
+    const g = Math.max(0, Math.min(1, gain));
+    const out = this.carIn();
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(78, t);
+    o.frequency.exponentialRampToValueAtTime(38, t + 0.12);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.45 * g, t + 0.004);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    o.connect(og).connect(out);
+    o.start(t);
+    o.stop(t + 0.18);
+    const n = ctx.createBufferSource();
+    n.buffer = this.grit;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 650 + 500 * g;
+    bp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.5 * g, t + 0.002);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    n.connect(bp).connect(ng).connect(out);
+    n.start(t, Math.random() * 1.5);
+    n.stop(t + 0.08);
   }
 
   /** toque na barreira (`gain` 0..1, de soundModel.impactGain) */
@@ -323,9 +417,14 @@ export class GameAudio {
   }
 
   /** estado do som (para depuração e testes no browser) */
-  get debug(): { ready: boolean; state: string; level: SoundLevel; active: boolean; car: CarSoundState } {
+  get debug(): { ready: boolean; state: string; level: SoundLevel; active: boolean; car: CarSoundState; cockpit: CockpitSoundState } {
     const car = this.kartActive ? { ...this.curKart } : { ...this.cur };
-    return { ready: this.ctx != null, state: this.ctx?.state ?? 'none', level: this.level, active: this.active, car };
+    return { ready: this.ctx != null, state: this.ctx?.state ?? 'none', level: this.level, active: this.active, car, cockpit: { ...this.curCockpit } };
+  }
+
+  /** nó de saída (antes do compressor), para medir o som com um AnalyserNode (`?audiodebug`) */
+  get masterNode(): GainNode | null {
+    return this.ctx ? this.master : null;
   }
 
   /**
@@ -337,7 +436,7 @@ export class GameAudio {
     frames: readonly CarSoundState[],
     dt: number,
     scale: AudioScale,
-    opts: { sampleRate?: number; camDist?: number; impacts?: readonly number[] } = {},
+    opts: { sampleRate?: number; camDist?: number; impacts?: readonly number[]; cockpit?: readonly CockpitSoundState[] } = {},
   ): Promise<Float32Array> {
     const sr = opts.sampleRate ?? 44100;
     const ctx = new OfflineAudioContext(1, Math.ceil(frames.length * dt * sr) + sr / 4, sr);
@@ -352,6 +451,8 @@ export class GameAudio {
     for (let i = 0; i < frames.length; i++) {
       void ctx.suspend(i * dt).then(() => {
         g.update(dt, frames[i], opts.camDist ?? scale.near, true);
+        const ck = opts.cockpit?.[i];
+        if (ck) g.cockpit(ck);
         const imp = opts.impacts?.[i] ?? 0;
         if (imp > 0) g.impact(imp);
         void ctx.resume();
@@ -397,7 +498,7 @@ export class GameAudio {
     this.noise = ctx.createBuffer(1, sr * 2, sr);
     const nd = this.noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    const grit = ctx.createBuffer(1, sr * 2, sr);
+    const grit = (this.grit = ctx.createBuffer(1, sr * 2, sr));
     const gd = grit.getChannelData(0);
     for (let i = 0; i < gd.length; i++) {
       if (Math.random() < 260 / sr) {
@@ -421,7 +522,18 @@ export class GameAudio {
     this.distFilter.type = 'lowpass';
     this.distFilter.frequency.value = 18000;
     this.carBus = ctx.createGain();
-    this.distFilter.connect(this.carBus).connect(this.master);
+    this.distFilter.connect(this.carBus);
+    // capacete (só na câmara de bordo): seco = como sempre; molhado = agudos abafados
+    this.helmetDry = ctx.createGain();
+    this.helmetDry.gain.value = 1;
+    this.helmetWet = ctx.createGain();
+    this.helmetWet.gain.value = 0;
+    this.helmetFilter = ctx.createBiquadFilter();
+    this.helmetFilter.type = 'lowpass';
+    this.helmetFilter.frequency.value = 20000;
+    this.helmetFilter.Q.value = 0.6;
+    this.carBus.connect(this.helmetDry).connect(this.master);
+    this.carBus.connect(this.helmetFilter).connect(this.helmetWet).connect(this.master);
     const carIn = this.distFilter;
 
     const gain = (v = 0) => {
@@ -429,11 +541,12 @@ export class GameAudio {
       g.gain.value = v;
       return g;
     };
-    const filter = (type: BiquadFilterType, freq: number, q = 1) => {
+    const filter = (type: BiquadFilterType, freq: number, q = 1, g = 0) => {
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
       f.Q.value = q;
+      f.gain.value = g;
       return f;
     };
     const loop = (buf: AudioBuffer) => {
@@ -493,6 +606,44 @@ export class GameAudio {
     // raspar no tubo
     this.scrapeGain = gain();
     loop(this.noise).connect(filter('bandpass', 1700, 1.6)).connect(this.scrapeGain).connect(carIn);
+
+    // ---- kart: motor (seco ou ao lado, na câmara de bordo) e camadas do cockpit
+    this.engineIn = gain(1);
+    this.engineDry = gain(1);
+    this.engineWet = gain(0);
+    this.enginePan = ctx.createStereoPanner();
+    this.engineNear = filter('lowshelf', 180, 0.7);
+    this.engineBehind = filter('highshelf', 3200, 0.7);
+    this.engineIn.connect(this.engineDry).connect(carIn);
+    this.engineIn.connect(this.enginePan).connect(this.engineNear).connect(this.engineBehind).connect(this.engineWet).connect(carIn);
+    // corrente: dente de serra ao ritmo do engrenar, num passa-banda que o segue
+    this.chainOsc = ctx.createOscillator();
+    this.chainOsc.type = 'sawtooth';
+    this.chainOsc.frequency.value = 400;
+    this.chainFilter = filter('bandpass', 600, 4);
+    this.chainGain = gain();
+    this.chainOsc.connect(this.chainFilter).connect(this.chainGain).connect(carIn);
+    this.chainOsc.start();
+    // chassis e direção: estalidos metálicos (gravilha filtrada) e um zumbido grave do tubo
+    this.rattleGain = gain();
+    loop(grit).connect(filter('bandpass', 1900, 1.5)).connect(this.rattleGain).connect(carIn);
+    loop(this.noise).connect(filter('bandpass', 140, 2)).connect(gain(0.8)).connect(this.rattleGain);
+    // pneus da frente a arrastar
+    this.scrubFilter = filter('bandpass', 420, 1.2);
+    this.scrubGain = gain();
+    loop(this.noise).connect(this.scrubFilter).connect(filter('lowpass', 1300, 0.7)).connect(this.scrubGain).connect(carIn);
+    // pedras e relva no fundo
+    this.gritGain = gain();
+    loop(grit).connect(filter('highpass', 2200, 0.7)).connect(filter('peaking', 3500, 1.5, 5)).connect(this.gritGain).connect(carIn);
+    // vento no capacete, com rajadas lentas
+    this.windFilter = filter('bandpass', 300, 0.6);
+    this.windGain = gain();
+    const gust = gain(1);
+    loop(this.noise).connect(this.windFilter).connect(gust).connect(this.windGain).connect(carIn);
+    const gustLfo = ctx.createOscillator();
+    gustLfo.frequency.value = 0.31;
+    gustLfo.connect(gain(0.25)).connect(gust.gain);
+    gustLfo.start();
 
     // vento de fundo (não depende da câmara)
     this.ambientGain = gain(0.05);

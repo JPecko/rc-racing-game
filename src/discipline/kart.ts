@@ -109,6 +109,9 @@ export const KART: Discipline = {
     vegetationLod: [50, 120],
     // sem poças no kart v1 (no asfalto não há e as de 1–3 m na relva ficam para depois)
     puddles: false,
+    eyeAdaptation: true,
+    // ponteira do silenciador (atrás, à direita; ver kartModel.ts: cambota + silenciador)
+    exhaust: [-1.09, 0.48, 0.83],
   },
   audio: {
     voice: 'twoStroke',
