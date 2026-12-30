@@ -13,6 +13,7 @@ import {
 } from './fx/pomShader';
 import { NO_TILE_GLSL, textureMean } from './fx/noTile';
 import { FX } from './fx/settings';
+import { GROUND_DAMAGE_GLSL, damageUniforms } from './groundDamage';
 
 const WEAR_ON = FX.trackWear;
 
@@ -149,6 +150,7 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
     uStripe: {
       value: new THREE.Vector4(o.stripes?.dirX ?? 1, o.stripes?.dirZ ?? 0, o.stripes?.width ?? 1, o.stripes?.amount ?? 0),
     },
+  ...damageUniforms,
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -172,7 +174,9 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
         uniform vec4 uStripe;
         float surfMapLum = 0.5;
         float surfNi = 0.0;
-        ${NO_TILE_GLSL}`,
+        vec4 gDmg = vec4(0.0);
+        ${NO_TILE_GLSL}
+        ${GROUND_DAMAGE_GLSL}`,
       )
       .replace(
         '#include <map_fragment>',
@@ -198,12 +202,16 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
             band *= 1.0 - smoothstep(0.15, 0.5, aa);
             diffuseColor.rgb *= 1.0 + band * uStripe.w;
           }
+          // gancho: estragos (chão de relva)
+          gDmg = groundDamage(vSurfXZ);
+          damageAlbedo(gDmg, vSurfXZ, 0.0, diffuseColor.rgb);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - (0.5 - surfMapLum) * uRoughMap, 0.25, 1.0);`,
+        roughnessFactor = clamp(roughnessFactor - (0.5 - surfMapLum) * uRoughMap, 0.25, 1.0);
+        damageRough(gDmg, roughnessFactor); // gancho: estragos`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -216,11 +224,12 @@ export function patchSurfaceMaterial(mat: THREE.MeshStandardMaterial, o: Surface
           float hx = ntSample(uDetail, uv0 + vec2(e, 0.0), surfNi, uDetailMean).r;
           float hz = ntSample(uDetail, uv0 + vec2(0.0, e), surfNi, uDetailMean).r;
           vec3 nW = normalize(vec3((h0 - hx) * uBump, 1.0, (h0 - hz) * uBump));
+          damageNormal(gDmg, vSurfXZ, nW); // gancho: estragos
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'surface-v2';
+  mat.customProgramCacheKey = () => 'surface-v3';
 }
 
 /**
@@ -258,6 +267,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
     uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
     uSurfRoughMin: tunedUniform(TRACK.roughMin),
     uTrackGeom: { value: new THREE.Vector4(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1, geom?.ws ?? 1) },
+    ...damageUniforms,
     ...(pom ? pomUniforms(pom) : {}),
   };
   // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
@@ -296,7 +306,9 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         uniform vec4 uTrackGeom;
         float wearRoughAdd = 0.0;
         float wearSeal = 0.0;
+        vec4 gDmg = vec4(0.0);
         ${NO_TILE_GLSL}
+        ${GROUND_DAMAGE_GLSL}
         float wearSnake(vec2 xz) {
           vec2 wp = xz * 0.3 + (vec2(ntNoise(xz * 0.8), ntNoise(xz * 0.8 + 4.1)) - 0.5) * 0.3;
           return ntNoise(wp) * 0.7 + ntNoise(wp * 2.3 + 1.7) * 0.3;
@@ -347,12 +359,16 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           ${WEAR_ON ? wearCode(UV, XZ) : ''}
           surfMicro = wAsph * dF;
           surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
+          // gancho: estragos (só nos pisos que se deixam marcar: relva e terra)
+          gDmg = groundDamage(xz) * (1.0 - wAsph - wCarp);
+          damageAlbedo(gDmg, xz, wClay + wLoose, diffuseColor.rgb);
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = mix(clamp(surfRough + surfMicro * uAsphMicro + surfMacroR + wearRoughAdd, uSurfRoughMin, 1.0), 0.32, wearSeal * 0.8);`,
+        roughnessFactor = mix(clamp(surfRough + surfMicro * uAsphMicro + surfMacroR + wearRoughAdd, uSurfRoughMin, 1.0), 0.32, wearSeal * 0.8);
+        damageRough(gDmg, roughnessFactor); // gancho: estragos`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -375,10 +391,11 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
               : ''
           }
           vec3 nW = normalize(vec3(g.x, 1.0, g.y));
+          damageNormal(gDmg, ${XZ}, nW); // gancho: estragos
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
         }`,
       );
     if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => (pom ? 'track-surface-v5-pom' : 'track-surface-v5');
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v6-pom' : 'track-surface-v6');
 }

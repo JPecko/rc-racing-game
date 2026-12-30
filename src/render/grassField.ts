@@ -6,6 +6,7 @@ import { hideFromReflections } from './reflections';
 import { makeCanvas } from './textures';
 import type { Terrain } from './terrain';
 import { WIND_GLSL, WIND_UNIFORMS } from './wind';
+import { GROUND_DAMAGE_GLSL, damageUniforms } from './groundDamage';
 
 /** terreno plano (sem o efeito): uma textura de 1×1 a zero */
 const FLAT = (() => {
@@ -284,6 +285,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
   geo.instanceCount = G * G;
   const uniforms = {
     ...WIND_UNIFORMS,
+    ...damageUniforms,
     uGrassMask: { value: mask.tex },
     uGrassMaskTr: { value: new THREE.Vector3(mask.x0, mask.z0, mask.size) },
     uGroundMap: { value: ground.tex },
@@ -302,6 +304,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
         '#include <common>',
         /* glsl */ `#include <common>
         ${WIND_GLSL}
+        ${GROUND_DAMAGE_GLSL}
         // hash sem seno (Hoskins): o fract(sin(...)) com índices de célula grandes perde precisão
         // na GPU e dava 0 em linhas inteiras (tufos no meio da pista)
         float ntHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -342,6 +345,9 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
           float g = windGust(xz);
           float sway = uWindSpeed * g * 0.05 * (0.7 + 0.3 * sin(uWindTime * (4.0 + 2.0 * g) + dot(xz, vec2(1.7, 2.3))));
           vec2 bend = (ld * 0.35 + uWindDir * sway) * t * t * h;
+          // gancho: estragos (relva calcada/arrancada pelos pneus)
+          vec4 gDmg = groundDamage(xz);
+          damageGrass(gDmg, xz, t, h, bend);
           float gy = textureLod(uTerrain, ((xz - uTerrTr.xy) / uTerrTr.z + 0.5) / uTerrTr.w, 0.0).r;
           grassP = vec3(xz.x + lp.x + bend.x, t * h - 0.004 + gy, xz.y + lp.y + bend.y);
           vec3 bn = normalize(vec3((R * normal.xz), normal.y));
@@ -351,6 +357,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
           vec3 ground = textureLod(uGroundMap, vec2(guv.x, 1.0 - guv.y), 0.0).rgb;
           float v = 0.85 + 0.3 * ntHash(cw + 21.1);
           vGrassCol = ground * v;
+          damageGrassColor(gDmg, t, vGrassCol); // gancho: estragos
           vGrassT = t;
         }`,
       )
@@ -369,7 +376,7 @@ function ringMesh(ring: Ring, mask: GrassMask, ground: { tex: THREE.Texture; x0:
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'grass-field-v2';
+  mat.customProgramCacheKey = () => 'grass-field-v3';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.castShadow = false;

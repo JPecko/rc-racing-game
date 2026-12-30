@@ -34,6 +34,7 @@ import { Puddles, type PuddleCar } from '../render/fx/puddles';
 import { PostPipeline } from '../render/post/pipeline';
 import { driverSignals } from '../render/onboardHead';
 import { Debris, type DebrisWheel } from '../render/fx/debris';
+import { type DamageWheel, GroundDamage } from '../render/groundDamage';
 import { CockpitSoundModel } from '../audio/cockpitSoundModel';
 import type { PlayerSettings } from './settings';
 import type { GameMode, Provisional, RunOutcome, RunSpec } from './run';
@@ -98,6 +99,12 @@ export class Game {
   private readonly cockpitPoint = new THREE.Vector3();
   private readonly skySystem = new SkySystem();
   private readonly skidMarks = new SkidMarks();
+  /** estragos persistentes dos pneus na relva e na terra (groundDamage.ts) */
+  private readonly groundDamage = new GroundDamage();
+  private readonly damageWheels: DamageWheel[] = [0, 1, 2, 3].map(() => ({
+    x: 0, y: 0, z: 0, contact: false, load: 0, loadNorm: 0, vx: 0, vz: 0, yaw: 0, slip: 0, width: 0,
+    surface: null as unknown as DamageWheel['surface'], player: true,
+  }));
   private readonly shadowFocus = new THREE.Vector3();
   private readonly logStats = new URLSearchParams(location.search).has('stats');
   private statsFrame = 0;
@@ -620,6 +627,7 @@ export class Game {
     this.sound = createSoundModel(disc.audio);
     this.cockpitSound.reset();
     this.debris.clear();
+    this.groundDamage.setTrack(this.track);
     this.shadows.onTrackScene(this.trackScene, this.track);
     this.puddles.setTrack(this.track);
     this.post.setTrack(this.track);
@@ -911,6 +919,7 @@ export class Game {
     }
 
     this.skidMarks.update(car, this.surfaces.wheels, this.carY);
+    this.updateGroundDamage(dt);
 
     this.rig.head = this.carMesh.head ?? null;
     this.rig.eyeSource = this.carMesh.eyeWorld ? this.carMesh : null;
@@ -1186,6 +1195,34 @@ export class Game {
       e.strength = Math.min(1, 0.45 + 0.55 * c.throttle * Math.min(1, rpm / 12000));
     }
     return f;
+  }
+
+  /** estragos dos pneus no chão: as quatro rodas do jogador (contacto, carga, deslize e piso) */
+  private updateGroundDamage(dt: number): void {
+    const car = this.car;
+    const cos = Math.cos(car.yaw);
+    const sin = Math.sin(car.yaw);
+    const staticLoad = (car.body.mass * 9.81) / 4;
+    const feel = this.track.disc.feel;
+    const fx = this.track.disc.fx;
+    for (let i = 0; i < 4; i++) {
+      const w = this.damageWheels[i];
+      const lx = car.wheelX[i];
+      const ly = car.wheelY[i];
+      w.x = car.x + lx * cos - ly * sin;
+      w.z = car.z - lx * sin - ly * cos;
+      w.y = this.carY;
+      w.load = car.wheels[i].load;
+      w.contact = w.load > 0;
+      w.loadNorm = w.load / staticLoad;
+      w.vx = car.vx;
+      w.vz = car.vz;
+      w.yaw = car.yaw;
+      w.slip = car.wheels[i].slip;
+      w.width = i < 2 ? fx.skidWidthFront : feel.skidWidth;
+      w.surface = this.surfaces.wheels[i];
+    }
+    this.groundDamage.update(this.paused ? 0 : dt, this.damageWheels, this.renderer);
   }
 
   /**
