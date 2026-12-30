@@ -12,7 +12,7 @@ export interface Persona {
   recline: number;
   /** mãos no aro: 0 = "9 e 3", até ~0,4 rad = "10 e 2" */
   gripAngle: number;
-  /** rotação da mão à volta do aro (rad): pulso mais para fora (0,7) ou mais para trás (1,05) */
+  /** rotação da mão à volta do aro (rad): ~2 = costas da mão para fora e para o piloto, pulso quase direito com o antebraço */
   handRoll: number;
   /** cotovelos para fora (0 = colados ao corpo, 1 = abertos) */
   elbowOut: number;
@@ -59,7 +59,7 @@ export function makePersona(variant: number, color: string): Persona {
     scale: r(0.97, 1.03),
     recline: r(0.33, 0.39),
     gripAngle: rnd() < 0.6 ? r(0, 0.12) : r(0.25, 0.4),
-    handRoll: r(0.75, 1.0),
+    handRoll: r(1.78, 2.05),
     elbowOut: r(0.35, 0.85),
     kneeOut: r(0.45, 0.8),
     toeOut: r(0.05, 0.2),
