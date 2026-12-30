@@ -23,7 +23,7 @@ import { tune } from './kart/tuning';
  */
 
 /** sinais da física que a cabeça lê (os mesmos da animação do piloto) */
-export type HeadSignals = Pick<DriverFrame, 'accelLong' | 'accelLat' | 'impact' | 'surfaceRough' | 'vibration' | 'speed' | 'bodyPitch' | 'bodyRoll'>;
+export type HeadSignals = Pick<DriverFrame, 'accelLong' | 'accelLat' | 'impact' | 'surfaceRough' | 'vibration' | 'speed' | 'bodyPitch' | 'bodyRoll'> & { readonly chassisTwist?: number };
 
 const G = 9.81;
 
@@ -44,12 +44,22 @@ export const HEAD = {
   stabRoll: tune('câmara de bordo', 'estabilização rolamento', 0.9, 0, 1, 0.01),
   /** rotação rápida que passa (o resto o olho compensa) */
   shakeRot: tune('câmara de bordo', 'tremor rotação (rad)', 0.0008, 0, 0.01, 0.0001),
+  /** olhar mais para baixo do que a pose de repouso (rad): enquadra o volante, o painel e as luvas */
+  lookDown: tune('câmara de bordo', 'olhar para baixo extra (rad)', 0.05, -0.1, 0.2, 0.005),
   /** alisamento da guinada/inclinação da cabeça vindas do rig do piloto (s) */
   headSmooth: tune('câmara de bordo', 'alisamento da cabeça (s)', 0.09, 0.005, 0.4, 0.005),
-  /** filtros da pose do olho do rig do piloto (quando existe) */
-  eyeHighTau: tune('câmara de bordo', 'olho: filtro rápido (s)', 0.06, 0.005, 0.3, 0.005),
-  eyeHighGain: tune('câmara de bordo', 'olho: banda rápida', 0.5, 0, 1, 0.01),
-  eyeHighMax: tune('câmara de bordo', 'olho: banda rápida máx. (m)', 0.006, 0, 0.03, 0.0005),
+  /**
+   * olho do rig do piloto (quando existe): já vem filtrado (3,2 Hz) e com a cabeça a
+   * contrariar 60 % da atitude do chassis; aqui só se tira mais uma parte dessa atitude,
+   * sem atraso nenhum (o horizonte fica com ~15 % da arfagem e ~10 % do rolamento)
+   */
+  eyeStabPitch: tune('câmara de bordo', 'olho: estabilização extra picada', 0.25, 0, 0.4, 0.01),
+  eyeStabRoll: tune('câmara de bordo', 'olho: estabilização extra rolamento', 0.3, 0, 0.4, 0.01),
+  /**
+   * a roda de trás no ar levanta e inclina o chassis: o olho, 0,8 m acima do eixo, sobe e
+   * anda de lado ~2–3 cm de repente; o tronco e o pescoço absorvem parte (sem atraso)
+   */
+  eyeLiftAbsorb: tune('câmara de bordo', 'olho: absorve o levantar da roda', 0.5, 0, 1, 0.05),
 };
 
 /** oscilador amortecido de 2.ª ordem (passos internos curtos: estável a qualquer dt) */

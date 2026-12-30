@@ -1,4 +1,4 @@
-import { cockpitDebug } from './kart/tuning';
+import { cockpitDebug, tuneEnabled } from './kart/tuning';
 
 /** estado da câmara de bordo num frame (rad e m; `source`: de onde vem o olho) */
 export interface OnboardDebug {
@@ -68,7 +68,8 @@ export function cameraDebugSample(d: OnboardDebug): void {
     canvas.id = 'camera-debug';
     canvas.width = 360;
     canvas.height = 8 * 34 + 22;
-    canvas.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:40;background:rgba(14,16,20,.78);border-radius:8px;pointer-events:none';
+    // à direita (à esquerda, em baixo, estão os gráficos da vibração do volante e do painel); com ?tune, ao lado do painel
+    canvas.style.cssText = `position:fixed;right:${tuneEnabled ? 316 : 8}px;bottom:8px;z-index:40;background:rgba(14,16,20,.78);border-radius:8px;pointer-events:none`;
     document.body.appendChild(canvas);
   }
   const g = canvas.getContext('2d');

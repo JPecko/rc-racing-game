@@ -173,10 +173,11 @@ export class CameraRig {
    * já com o movimento da cabeça e o olhar estabilizado pelo próprio rig) ou,
    * sem ele, a posição de série no kart mais o modelo de cabeça daqui
    * (onboardHead.ts). Por cima, nos dois casos: a posição no banco e o campo de
-   * visão do jogador, a intensidade do movimento da cabeça (0 = presa ao kart),
-   * e um filtro que deixa passar pouco tremor rápido (o olho compensa-o; o kart
-   * e o volante tremem mais do que o horizonte). Sem zoom com a velocidade nem
-   * inclinações artificiais.
+   * visão do jogador e a intensidade do movimento da cabeça (0 = quieta). No
+   * olho do rig (já filtrado a 3,2 Hz e com 12 % da vibração) não se junta
+   * nenhum filtro: só se tira mais uma parte da atitude do chassis ao horizonte;
+   * o kart e o volante tremem mais do que o horizonte. Sem zoom com a
+   * velocidade nem inclinações artificiais.
    */
   private updateOnboard(dt: number, car: Vehicle, groundY: number, ob: OnboardCamera): void {
     const cam = this.camera;
@@ -200,18 +201,23 @@ export class CameraRig {
     if (sig) this.headModel.update(dt, sig, k);
     const eye = this.eyeSource?.eyeWorld?.(this.eyeM) ? this.readEye(car, groundY) : null;
     if (eye) {
-      // olho do rig: filtrado (banda rápida limitada) e com a intensidade à volta da média lenta
+      // olho do rig: já filtrado e estabilizado pelo próprio rig — sem mais atraso aqui.
+      // A intensidade escala o movimento à volta da pose média (1 = o do rig, 0 = quieto)
+      // e tira-se mais uma parte da atitude do chassis ao horizonte (instantâneo).
       source = 'piloto';
       const b = this.eyeBands;
-      const tauH = HEAD.eyeHighTau.value;
-      const gH = HEAD.eyeHighGain.value;
-      const mH = HEAD.eyeHighMax.value;
-      lx = b[0].step(eye[0], dt, tauH, gH, mH, k, this.snap);
-      ly = b[1].step(eye[1], dt, tauH, gH, mH, k, this.snap);
-      lz = b[2].step(eye[2], dt, tauH, gH, mH, k, this.snap);
-      yaw = b[3].step(eye[3], dt, 0.02, 1, 1, k, this.snap);
-      pitch = b[4].step(eye[4], dt, tauH, gH * 0.4, 0.004, k, this.snap);
-      roll = b[5].step(eye[5], dt, tauH, gH * 0.4, 0.004, k, this.snap);
+      const ePitch = eye[4] + HEAD.eyeStabPitch.value * car.bodyPitch;
+      const eRoll = eye[5] + HEAD.eyeStabRoll.value * (sig?.chassisTwist ?? 0);
+
+      // roda no ar: o olho sobe ~0,55 m/rad e anda de lado ~0,7 m/rad da torção do chassis
+      const tw = sig?.chassisTwist ?? 0;
+      const absorb = HEAD.eyeLiftAbsorb.value;
+      lx = b[0].step(eye[0], dt, k, this.snap);
+      ly = b[1].step(eye[1] - absorb * 0.55 * Math.abs(tw), dt, k, this.snap);
+      lz = b[2].step(eye[2] + absorb * 0.7 * tw, dt, k, this.snap);
+      yaw = b[3].step(eye[3], dt, k, this.snap);
+      pitch = b[4].step(ePitch, dt, k, this.snap);
+      roll = b[5].step(eRoll, dt, k, this.snap);
     } else {
       // posição de série no kart + cabeça (inércia, pancadas, estabilização)
       const h = this.headModel;
@@ -228,6 +234,7 @@ export class CameraRig {
       // a cabeça inclina para dentro da curva (o mesmo ângulo da malha do piloto)
       roll = this.headRollS * k + h.roll;
     }
+    pitch -= HEAD.lookDown.value;
     lx += fwd;
     ly += up;
     this.pos.set(car.x + lx * cos + lz * sin, groundY + ly, car.z - lx * sin + lz * cos);
@@ -359,15 +366,13 @@ export function headLean(bodyRoll: number): number {
  * movimento da cabeça aplicada à volta de uma média muito lenta (a posição de
  * repouso do olho).
  */
+/** intensidade do movimento à volta da média lenta (3 s): com 1 devolve a entrada tal e qual (sem atraso) */
 class Band {
-  private low = 0;
   private mean = 0;
-  step(x: number, dt: number, tauHigh: number, gainHigh: number, maxHigh: number, intensity: number, snap: boolean): number {
-    if (snap || !Number.isFinite(this.low)) this.low = this.mean = x;
-    this.low += (x - this.low) * (1 - Math.exp(-dt / tauHigh));
+  step(x: number, dt: number, intensity: number, snap: boolean): number {
+    if (snap || !Number.isFinite(this.mean)) this.mean = x;
     this.mean += (x - this.mean) * (1 - Math.exp(-dt / 3));
-    const high = THREE.MathUtils.clamp((x - this.low) * gainHigh, -maxHigh, maxHigh);
-    return this.mean + (this.low + high - this.mean) * intensity;
+    return intensity === 1 ? x : this.mean + (x - this.mean) * intensity;
   }
 }
 
