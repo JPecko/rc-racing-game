@@ -1,5 +1,19 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../sky';
+import { tune } from '../kart/tuning';
+import { CSM_INFO } from './csmShader';
+
+/**
+ * Desvios das sombras, em texels do mapa de cada cascata. Com a penumbra física
+ * cada amostra compara-se ao plano do recetor (csmShader.ts), por isso chegam
+ * desvios pequenos: o carro e o kart assentam na própria sombra (antes, ~1,5 cm
+ * de desvio na normal deixavam o chão por baixo do chassis às claras).
+ */
+export const SHADOW_TUNE = {
+  bias: tune('luz · sombras', 'desvio (texels)', 1.0, 0, 4, 0.05),
+  normalBias: tune('luz · sombras', 'desvio na normal (texels)', 0.9, 0, 3, 0.05),
+  minRadius: tune('luz · sombras', 'raio mínimo do filtro (texels)', 1.1, 0.3, 4, 0.05),
+};
 
 /** base ortonormada do espaço da luz (direita, cima), para alinhar a sombra aos texels */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
@@ -49,6 +63,8 @@ export class CameraCascade {
     private readonly pcfRadius: number,
     /** renova o mapa só de `every` em `every` frames (a cascata longe pode esperar) */
     private readonly every: number,
+    /** índice da luz no shader (1 = perto, 2 = longe): onde escreve em CSM_INFO */
+    private readonly slot: number,
   ) {
     this.light = new THREE.DirectionalLight('#ffffff', 0);
     this.light.castShadow = true;
@@ -96,11 +112,12 @@ export class CameraCascade {
     sc.near = 1;
     sc.far = 2 * r + CASTER_MARGIN + 10;
     sc.updateProjectionMatrix();
-    // desvios proporcionais ao texel: ~1,4 texels na normal, ~2,2 em profundidade
-    shadow.normalBias = 1.4 * texel;
-    shadow.bias = (-2.2 * texel) / (sc.far - sc.near);
+    // desvios proporcionais ao texel (ver SHADOW_TUNE)
+    shadow.normalBias = SHADOW_TUNE.normalBias.value * texel;
+    shadow.bias = (-SHADOW_TUNE.bias.value * texel) / (sc.far - sc.near);
     shadow.radius = this.pcfRadius;
     shadow.needsUpdate = true;
+    writeCsmInfo(this.slot, texel, sc.far - sc.near, SHADOW_TUNE.minRadius.value);
   }
 
   /** muda a fatia do campo de visão (outra disciplina) */
@@ -114,9 +131,25 @@ export class CameraCascade {
   }
 }
 
+/** dados da cascata para a penumbra física (csmShader.ts: CSM_INFO) */
+export function writeCsmInfo(slot: number, texel: number, depthRange: number, minRadius: number): void {
+  CSM_INFO[slot * 4] = texel;
+  CSM_INFO[slot * 4 + 1] = depthRange;
+  CSM_INFO[slot * 4 + 2] = minRadius;
+}
+
+/**
+ * Lado (px) dos mapas de sombras por nível: [carro, perto, longe]. Alto: o mapa
+ * do carro passa a 4096² (kart: ~1,2 cm por texel em 50 m; RC: ~5 mm).
+ */
+export function shadowMapSizes(level: 'high' | 'medium' | 'low'): [number, number, number] {
+  return level === 'high' ? [4096, 2048, 2048] : level === 'medium' ? [2048, 2048, 1024] : [2048, 1536, 1024];
+}
+
 /** as duas cascatas da câmara: perto [0, CSM_SPLIT] e longe [CSM_SPLIT·0,8, CSM_FAR] */
-export function cameraCascades(high: boolean): CameraCascade[] {
-  return [new CameraCascade(0, CSM_SPLIT, high ? 2048 : 1536, 1.6, 1), new CameraCascade(CSM_SPLIT * OVERLAP, CSM_FAR, high ? 2048 : 1024, 1.2, 2)];
+export function cameraCascades(level: 'high' | 'medium' | 'low'): CameraCascade[] {
+  const [, near, far] = shadowMapSizes(level);
+  return [new CameraCascade(0, CSM_SPLIT, near, 1.6, 1, 1), new CameraCascade(CSM_SPLIT * OVERLAP, CSM_FAR, far, 1.2, 2, 2)];
 }
 
 /** reenquadra as duas cascatas de {@link cameraCascades} para outra escala (m) */
