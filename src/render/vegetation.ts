@@ -121,8 +121,9 @@ function prepareMaterial(mat: THREE.Material): void {
     m.alphaToCoverage = true;
     m.side = THREE.DoubleSide;
     m.roughness = 1;
-    // os cartões vistos de lado refletiam o céu (Fresnel) e a copa ficava azulada
-    m.envMapIntensity = 0.6;
+    // os cartões vistos de lado refletiam o céu (Fresnel) e a copa ficava azulada: o
+    // especular baixa no shader (um `envMapIntensity` aqui não fazia nada — sem envMap
+    // próprio o three.js usa o scene.environmentIntensity)
     m.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))

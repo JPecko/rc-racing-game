@@ -241,7 +241,8 @@ function surfaceMaps(
   const grass = rgb(SURFACES.grass.color);
   const soil = rgb('#8a7650');
   const paint = rgb('#e2e2dc');
-  const chalk = rgb('#eef0e6');
+  // giz/cal das linhas: albedo ~0,72 (a cal fresca não passa de ~0,8)
+  const chalk = rgb('#dcddd4');
 
   const color = new Uint8Array(W * H * 4);
   const classes = new Uint8Array(W * H * 4);
@@ -331,7 +332,8 @@ function surfaceMaps(
             const ln = smoothstep(0.034 * ws, 0.018 * ws, Math.abs(aL - (hw - 0.2 * ws))) * (0.85 + gn * 0.3);
             if (ln > 0) {
               mix(paint, 0.92 + gn * 0.15, ln);
-              rough += (0.7 - rough) * ln;
+              // tinta de estrada: mais lisa do que o asfalto à volta (e um pouco brilhante)
+              rough += (0.5 - rough) * ln;
             }
             break;
           }
@@ -482,7 +484,8 @@ function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   if (track.disc.id === 'kart') return tyreWall(track, geo, sign);
   const c = makeCanvas(64, 16);
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#e4e4e0';
+  // PVC: branco ~0,75 de albedo, acetinado
+  ctx.fillStyle = '#dededa';
   ctx.fillRect(0, 0, 64, 16);
   ctx.fillStyle = sign > 0 ? '#c8302a' : '#2a58c8';
   ctx.fillRect(0, 0, 32, 16);
@@ -496,7 +499,7 @@ function buildBarrier(track: Track, sign: 1 | -1): THREE.Mesh {
   ctx.fillRect(0, 0, 64, 16);
   const tex = canvasTexture(c, true);
   tex.repeat.set(Math.round(track.length / (BARRIER_R / 0.07)), 1);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 }));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -508,7 +511,8 @@ function buildStartLine(track: Track): THREE.Group {
   const ctx = c.getContext('2d')!;
   for (let x = 0; x < 16; x++) {
     for (let y = 0; y < 2; y++) {
-      ctx.fillStyle = (x + y) % 2 ? '#151515' : '#efefef';
+      // tinta: branco ~0,72, preto ~0,025 (nada é preto ou branco puro)
+      ctx.fillStyle = (x + y) % 2 ? '#2b2b2b' : '#dcdcdc';
       ctx.fillRect(x * 8, y * 8, 8, 8);
     }
   }
@@ -516,7 +520,7 @@ function buildStartLine(track: Track): THREE.Group {
   const w = track.def.width;
   const line = new THREE.Mesh(
     new THREE.PlaneGeometry(w, 0.25),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }),
+    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }),
   );
   line.rotation.x = -Math.PI / 2;
   line.rotation.z = track.headingAt(0) + Math.PI / 2;
@@ -532,7 +536,8 @@ function buildStartLine(track: Track): THREE.Group {
   // pórtico da meta: postes em treliça simplificada e faixa
   const lx = track.leftX(0);
   const lz = track.leftZ(0);
-  const postMat = new THREE.MeshStandardMaterial({ color: '#2a2d31', roughness: 0.5, metalness: 0.6 });
+  // aço pintado (tinta = dielétrico; o metal por baixo não se vê)
+  const postMat = new THREE.MeshStandardMaterial({ color: '#33363b', roughness: 0.45, metalness: 0 });
   const off = track.barrierHalf + 0.35;
   for (const s of [1, -1]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.7, 0.1), postMat);
@@ -568,8 +573,9 @@ function tyreWall(track: Track, geo: THREE.TubeGeometry, sign: 1 | -1): THREE.Me
   // 8 pneus por repetição da textura, cada um com o piso e o friso da jante
   for (let k = 0; k < 8; k++) {
     const x = k * 32;
-    const painted = k === 6 ? '#e8e8e4' : k === 7 ? '#c8302a' : null;
-    ctx.fillStyle = painted ?? '#1b1b1c';
+    // borracha velha: albedo ~0,035; os pintados ~0,7 (branco) e vermelho de tinta
+    const painted = k === 6 ? '#d8d8d2' : k === 7 ? '#b82c26' : null;
+    ctx.fillStyle = painted ?? '#333334';
     ctx.fillRect(x, 0, 32, 32);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(x, 0, 2, 32);
@@ -590,7 +596,8 @@ function tyreWall(track: Track, geo: THREE.TubeGeometry, sign: 1 | -1): THREE.Me
   const tex = canvasTexture(c, true);
   // pneus de ~0,62 m de diâmetro: 8 por repetição
   tex.repeat.set(Math.round(track.length / (8 * 0.62)), 1);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+  // borracha gasta ao sol: mate (só um brilho largo à luz rasante)
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.name = sign > 0 ? 'tyre-wall-left' : 'tyre-wall-right';
@@ -609,7 +616,8 @@ function kartGantry(track: Track): THREE.Group {
   const y0 = track.py[0];
   const heading = track.headingAt(0);
   const H = 5.2;
-  const steel = new THREE.MeshStandardMaterial({ color: '#2a2d31', roughness: 0.5, metalness: 0.6 });
+  // treliça de aço pintado (dielétrico)
+  const steel = new THREE.MeshStandardMaterial({ color: '#33363b', roughness: 0.45, metalness: 0 });
   const offL = track.barrierAt(0, 1) + 2 * track.disc.track.barrierRadius + 0.5;
   const offR = track.barrierAt(0, -1) + 2 * track.disc.track.barrierRadius + 0.5;
   const at = (lat: number, y: number) => new THREE.Vector3(track.px[0] + lx * lat, y0 + y, track.pz[0] + lz * lat);
@@ -658,13 +666,14 @@ function kartGantry(track: Track): THREE.Group {
   banner.castShadow = true;
   g.add(banner);
   // luzes de partida: caixa preta a meio, virada para trás (para a grelha)
-  const box = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.3), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.5 }));
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.3), new THREE.MeshStandardMaterial({ color: '#262626', roughness: 0.5 }));
   const bp = at(0, H - 1.15);
   box.position.set(bp.x - track.tx[0] * 0.1, bp.y, bp.z - track.tz[0] * 0.1);
   box.rotation.y = heading + Math.PI / 2;
   box.castShadow = true;
   g.add(box);
-  const lamp = new THREE.MeshStandardMaterial({ color: '#3a0505', emissive: '#ff1a10', emissiveIntensity: 0.25, roughness: 0.3 });
+  // luzes apagadas: lente de vidro vermelho (lisa, F0 0,04), nada de emissivo enquanto não acendem
+  const lamp = new THREE.MeshStandardMaterial({ color: '#3a0605', roughness: 0.08, metalness: 0 });
   for (let k = 0; k < 5; k++) {
     for (const dy of [0.12, -0.12]) {
       const l = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 12), lamp);

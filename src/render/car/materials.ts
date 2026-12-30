@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
+import { addPhysUniforms, bindTuning, PAINT, PHYS_GLSL } from '../light/materialPhys';
 
 /**
  * Materiais do carro.
@@ -15,6 +16,11 @@ import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
  *   cresce por oitavas com a distância (como um mipmap) e o efeito desvanece até
  *   ao valor médio da pintura metalizada.
  *   Os autocolantes (mapa com alfa) ficam por baixo do verniz e sem flocos.
+ *   Valores físicos (luz fotorrealista): o pigmento à volta dos flocos é um
+ *   dielétrico (metalness 0, rugosidade ~0,4), os flocos são alumínio
+ *   (metalness 1) e, ao longe, a média é a cobertura dos flocos (~0,2); o
+ *   albedo da cor do jogador fica limitado a ~0,8 (light/materialPhys.ts) e o
+ *   verniz (ior 1,5, F0 0,04) dá o Fresnel — nada de brilhos de contorno falsos.
  * - Peças: cor e PBR (rugosidade, metalicidade) por vértice, para juntar
  *   plástico, alumínio anodizado, molas, borracha e cabos numa só chamada.
  * - Fibra de carbono: textura de sarja 2×2 gerada em canvas.
@@ -50,7 +56,8 @@ vec3 flakeAt( vec3 p, float cell ) {
   vec3 c = 0.28 + 0.44 * h;
   float d = length( f - c );
   vec3 h2 = flakeHash( id.zxy + 71.3 );
-  float m = ( 1.0 - smoothstep( 0.2, 0.27, d ) ) * step( 0.35, h2.z );
+  // cobertura ~15 % (π·0,255² × 70 % das células); de longe a média é PAINT.metallic
+  float m = ( 1.0 - smoothstep( 0.22, 0.29, d ) ) * step( 0.3, h2.z );
   return vec3( h2.xy * 2.0 - 1.0, m );
 }
 `;
@@ -66,12 +73,12 @@ export interface PaintOptions {
 export function createPaintMaterial(o: PaintOptions): THREE.MeshPhysicalMaterial {
   const mat = new THREE.MeshPhysicalMaterial({
     color: o.color,
-    // valores "médios" da pintura metalizada vista ao longe; os flocos e o
-    // ligante à volta deles afastam-se daqui quando se vêem de perto
-    metalness: 0.5,
-    roughness: 0.36,
+    // valores "médios" da pintura metalizada vista ao longe (metalness = cobertura
+    // dos flocos); os flocos e o ligante à volta deles afastam-se daqui de perto
+    metalness: 0.2,
+    roughness: 0.4,
     clearcoat: 1,
-    clearcoatRoughness: 0.035,
+    clearcoatRoughness: 0.045,
     map: o.decals,
     side: THREE.DoubleSide, // o lexan é uma casca aberta por baixo e atrás
   });
@@ -79,8 +86,15 @@ export function createPaintMaterial(o: PaintOptions): THREE.MeshPhysicalMaterial
     uFlakeCell: { value: o.flakeCell ?? 0.00035 },
     uFlakeAmount: { value: 1 },
   };
+  bindTuning(mat, (m) => {
+    m.metalness = PAINT.metallic.value;
+    m.roughness = PAINT.baseRough.value;
+    m.clearcoatRoughness = PAINT.coatRough.value;
+    uniforms.uFlakeAmount.value = PAINT.flakes.value;
+  });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    addPhysUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${FLAKE_PARS_VERTEX}`)
       .replace(
@@ -93,11 +107,12 @@ export function createPaintMaterial(o: PaintOptions): THREE.MeshPhysicalMaterial
       )
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlakePos = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FLAKE_PARS_FRAGMENT}`)
+      .replace('#include <common>', `#include <common>\n${FLAKE_PARS_FRAGMENT}\n${PHYS_GLSL}`)
       // o mapa é um autocolante por cima da cor: onde é transparente vê-se a pintura
       .replace(
         '#include <map_fragment>',
         `float decalA = 0.0;
+        diffuseColor.rgb = physPaint( diffuseColor.rgb );
         #ifdef USE_MAP
           vec4 decal = texture2D( map, vMapUv );
           decalA = decal.a;
@@ -116,19 +131,21 @@ export function createPaintMaterial(o: PaintOptions): THREE.MeshPhysicalMaterial
           vec3 fa = flakeAt( vFlakePos, uFlakeCell * exp2( l0 ) );
           vec3 fb = flakeAt( vFlakePos, uFlakeCell * exp2( l0 + 1.0 ) );
           vec3 fl = mix( fa, fb, lt );
-          float vis = uFlakeAmount * ( 1.0 - decalA ) * clamp( 1.0 - lod * 0.22, 0.0, 1.0 );
+          float vis = uFlakeAmount * ( 1.0 - decalA ) * clamp( 1.0 - lod * 0.3, 0.0, 1.0 );
           // base tangente estável (presa ao objeto) para orientar a inclinação
           vec3 ft = normalize( vFlakeT - dot( vFlakeT, normal ) * normal + 1e-6 );
           vec3 fbt = cross( normal, ft );
           float m = fl.z * vis;
           normal = normalize( normal + ( fl.x * ft + fl.y * fbt ) * 0.28 * m );
-          // floco: alumínio polido; ligante: pigmento menos metálico e mais baço
+          // floco: alumínio polido (metal, F0 ~0,8 tingido pelo pigmento por cima);
+          // ligante: pigmento dielétrico, sem metal, um pouco mais baço
           float binder = vis * ( 1.0 - fl.z );
           metalnessFactor = mix( metalnessFactor, 1.0, m );
-          metalnessFactor = mix( metalnessFactor, metalnessFactor * 0.45, binder );
+          metalnessFactor = mix( metalnessFactor, 0.0, binder );
           roughnessFactor = mix( roughnessFactor, 0.2, m );
-          roughnessFactor = mix( roughnessFactor, roughnessFactor + 0.1, binder );
-          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.88 + 0.12, m );
+          roughnessFactor = mix( roughnessFactor, roughnessFactor + 0.08, binder );
+          // o floco vê-se através do pigmento: F0 tingido pela cor da tinta
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.75 + 0.1, m );
           // autocolantes: tinta lisa, não metálica
           metalnessFactor = mix( metalnessFactor, 0.0, decalA );
           roughnessFactor = mix( roughnessFactor, 0.4, decalA );
@@ -155,18 +172,29 @@ export function ghostify<T extends THREE.Material>(m: T): T {
 // ---------------------------------------------------------------------------
 // Peças com cor e PBR por vértice
 
+/**
+ * As cores e o PBR de cada peça vêm de `Finish` (buggy.ts). No shader: metais com
+ * F0 entre o de um óxido e o da prata, dielétricos com albedo ≥ ~0,025 e
+ * rugosidade nunca abaixo do mínimo dos metais polidos (light/materialPhys.ts).
+ */
 export function createPartsMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   mat.onBeforeCompile = (shader) => {
+    addPhysUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vPbr;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * vPbr.x;')
+      .replace('#include <common>', `#include <common>\nvarying vec2 vPbr;\n${PHYS_GLSL}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb = vPbr.y > 0.5 ? physMetal( diffuseColor.rgb ) : physDiel( diffuseColor.rgb );`,
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = max( roughness * vPbr.x, uMetalRoughMin );')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * vPbr.y;');
   };
-  mat.customProgramCacheKey = () => 'car-parts-pbr';
+  mat.customProgramCacheKey = () => 'car-parts-pbr-v2';
   return mat;
 }
 
@@ -188,9 +216,10 @@ export function carbonTexture(): THREE.CanvasTexture {
       const x = i * cell;
       const y = j * cell;
       const g = warp ? ctx.createLinearGradient(x, y, x + cell, y) : ctx.createLinearGradient(x, y, x, y + cell);
-      const base = 14 + rnd() * 5;
+      // albedo linear ~0,01–0,045 (carbono por baixo da resina; o brilho vem do verniz)
+      const base = 24 + rnd() * 5;
       g.addColorStop(0, `rgb(${base},${base},${base + 2})`);
-      g.addColorStop(0.5, `rgb(${base + 26},${base + 27},${base + 30})`);
+      g.addColorStop(0.5, `rgb(${base + 30},${base + 31},${base + 34})`);
       g.addColorStop(1, `rgb(${base},${base},${base + 2})`);
       ctx.fillStyle = g;
       ctx.fillRect(x, y, cell, cell);
@@ -218,16 +247,19 @@ export function createCarbonMaterial(): THREE.MeshPhysicalMaterial {
   const map = carbonTexture();
   // UV das chapas extrudidas = coordenadas em metros; um ciclo ≈ 1,6 cm (fios de ~2 mm)
   map.repeat.set(1 / 0.016, 1 / 0.016);
+  // fibra de carbono: dielétrico (o carbono não é metal), resina epóxi por cima
+  // como verniz; as chapas do chassis RC são lixadas (verniz acetinado)
   return new THREE.MeshPhysicalMaterial({
     map,
     color: '#ffffff',
-    roughness: 0.42,
-    metalness: 0.15,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.15,
+    roughness: 0.45,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.14,
   });
 }
 
+/** borracha dos pneus: albedo linear ~0,035 (negro de fumo), mate */
 export function createRubberMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.9, metalness: 0 });
+  return new THREE.MeshStandardMaterial({ color: '#343434', roughness: 0.86, metalness: 0 });
 }

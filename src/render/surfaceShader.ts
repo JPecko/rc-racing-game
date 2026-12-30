@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { detailTexture } from './textures';
+import { TRACK, tunedUniform } from './light/materialPhys';
 import {
   POM_FRAGMENT_COLOR,
   POM_FRAGMENT_DECL,
@@ -138,6 +139,9 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
   const uniforms = {
     uDetail: { value: sharedDetailTexture() },
     uClassMap: { value: classMap },
+    uAsphMicro: tunedUniform(TRACK.asphaltMicro),
+    uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
+    uSurfRoughMin: tunedUniform(TRACK.roughMin),
     ...(pom ? pomUniforms(pom) : {}),
   };
   // com relevo (FX.pom) a cor, o detalhe e a normal leem-se onde o raio bateu no relevo
@@ -160,6 +164,12 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         uniform sampler2D uClassMap;
         float surfRough = 1.0;
         float surfBump = 2.2;
+        // grão fino do asfalto (agregado ~5 mm): faz variar a rugosidade (pedrinhas polidas
+        // pelos pneus brilham, o betume à volta é mais baço)
+        float surfMicro = 0.0;
+        uniform float uAsphMicro;
+        uniform float uAsphAlb;
+        uniform float uSurfRoughMin;
         // pesos: terra batida, terra solta, asfalto, alcatifa, relva
         float wClay = 1.0, wLoose = 0.0, wAsph = 0.0, wCarp = 0.0, wGrass = 0.0;${pom ? POM_FRAGMENT_DECL : ''}`,
       )
@@ -189,7 +199,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           float dS = texture2D(uDetail, xz * 1.1 + 0.53).r - 0.5;
           float k = wClay * (dA * 0.55 + dB * 0.28 + dC * 0.22)
                   + wLoose * (dA * 0.7 + dS * 0.6 + dB * 0.3 + dC * 0.2)
-                  + wAsph * (dF * 0.5 + dA * 0.12 + dB * 0.06 + dC * 0.1)
+                  + wAsph * (dF * 0.5 + dA * 0.12 + dB * 0.06 + dC * 0.1) * uAsphAlb
                   + wCarp * (dF * 0.3 + dA * 0.2 + dB * 0.06 + dC * 0.06)
                   + wGrass * (dF * 0.5 + dA * 0.35 + dB * 0.2 + dC * 0.15);
           // alcatifa: rolos de 2 m com a fibra deitada em sentidos alternados (tom
@@ -200,13 +210,14 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
           float seam = smoothstep(1.0 - max(0.006, seamW), 1.0, seamD) * (1.0 - smoothstep(0.02, 0.08, seamW));
           k += wCarp * ((mod(floor(roll), 2.0) * 2.0 - 1.0) * 0.05 - seam * 0.35);
           diffuseColor.rgb *= max(0.0, 1.0 + k);
+          surfMicro = wAsph * dF;
           surfBump = wClay * 2.2 + wLoose * 3.2 + wAsph * 1.3 + wCarp * 0.35 + wGrass * 1.5;
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(surfRough, 0.25, 1.0);`,
+        roughnessFactor = clamp(surfRough + surfMicro * uAsphMicro, uSurfRoughMin, 1.0);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -234,5 +245,5 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
       );
     if (pom) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + POM_FRAGMENT_LIGHT);
   };
-  mat.customProgramCacheKey = () => (pom ? 'track-surface-v2-pom' : 'track-surface-v2');
+  mat.customProgramCacheKey = () => (pom ? 'track-surface-v3-pom' : 'track-surface-v3');
 }

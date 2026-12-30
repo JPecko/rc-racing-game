@@ -12,9 +12,13 @@ import { buildTrackScene } from '../render/trackMesh';
 import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
 import { Dust } from '../render/dust';
 import { SkySystem, SUN_DIR } from '../render/sky';
-import { ENV_INTENSITY, LightRig } from '../render/light/lightRig';
+import { LightRig } from '../render/light/lightRig';
 import { SkidMarks } from '../render/skidMarks';
 import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
+// luz fotorrealista (materiais e reflexos): intensidade da sonda, afinação dos materiais, ?matdebug
+import { probeIntensity } from '../render/light/probe';
+import { updateMaterialTuning } from '../render/light/materialPhys';
+import { applyMaterialDebug, materialDebugMode } from '../render/light/materialDebug';
 import { CAMERA_LABELS, CameraRig } from '../render/cameraRig';
 import { clearEnvironmentLod, updateEnvironmentLod } from '../render/vegetation';
 import { Keyboard } from './input';
@@ -37,8 +41,6 @@ import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
-/** intensidade do mapa de reflexos dinâmicos nos materiais do carro (= scene.environmentIntensity: unidades físicas) */
-const CAR_ENV_INTENSITY = ENV_INTENSITY;
 /** frames mais lentos do que isto (s) contam para baixar a qualidade dos reflexos */
 const SLOW_FRAME = 1 / 40;
 
@@ -323,7 +325,7 @@ export class Game {
     this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     hideFromReflections(this.vehicleHolder);
-    this.carMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
+    this.carMesh.setEnvMap(this.reflections.texture, probeIntensity(this.scene));
   }
 
   get bestTime(): number | null {
@@ -405,8 +407,8 @@ export class Game {
     // fantasmas dos adversários (escondidos até ao verde)
     for (const lap of spec.ghosts) {
       const mesh = createVehicleMesh(this.track.disc, lap.color, true);
+      // (os fantasmas ficam com o ambiente global: a sonda está no carro do jogador)
       hideFromReflections(mesh.root);
-      mesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       mesh.setVisible(false);
       this.scene.add(mesh.root);
       this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt) });
@@ -517,7 +519,6 @@ export class Game {
     if (this.best) {
       this.ghostMesh = createVehicleMesh(this.track.disc, this.best.color, true);
       hideFromReflections(this.ghostMesh.root);
-      this.ghostMesh.setEnvMap(this.reflections.texture, CAR_ENV_INTENSITY);
       this.scene.add(this.ghostMesh.root);
       this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
     }
@@ -617,13 +618,18 @@ export class Game {
     console.info(`Reflexos: qualidade ${q} → ${next} (frames lentos)`);
   }
 
-  /** aplica o mapa de reflexos atual (ou nenhum: scene.environment) ao carro e ao fantasma */
+  /**
+   * aplica o mapa de reflexos atual (ou nenhum: scene.environment) ao carro do jogador;
+   * os fantasmas estão noutros sítios da pista e ficam sempre com o ambiente global
+   */
   private applyReflections(): void {
-    const tex = this.reflections.texture;
-    this.carMesh.setEnvMap(tex, CAR_ENV_INTENSITY);
-    this.ghostMesh?.setEnvMap(tex, CAR_ENV_INTENSITY);
-    for (const g of this.raceGhosts) g.mesh.setEnvMap(tex, CAR_ENV_INTENSITY);
+    this.envIntensity = probeIntensity(this.scene);
+    this.carMesh.setEnvMap(this.reflections.texture, this.envIntensity);
   }
+  /** intensidade aplicada à sonda (segue scene.environmentIntensity; ver light/probe.ts) */
+  private envIntensity = -1;
+  /** ?matdebug: os materiais novos (veículos, pista) trocam-se de 32 em 32 frames */
+  private matDebugFrame = 0;
 
   private readonly events: LapEvent[] = [];
   /** som: modelo do carro, contacto com a barreira e maior impacto desde o último frame */
@@ -939,6 +945,10 @@ export class Game {
 
     // nível de detalhe das árvores digitalizadas, pela distância à câmara
     updateEnvironmentLod(this.rig.camera, this.track.disc.fx.vegetationLod);
+    // luz fotorrealista: ?tune nos materiais, a sonda acompanha a intensidade do ambiente, ?matdebug
+    updateMaterialTuning();
+    if (this.reflections.texture && probeIntensity(this.scene) !== this.envIntensity) this.applyReflections();
+    if (materialDebugMode && (this.matDebugFrame++ & 31) === 0) applyMaterialDebug(this.scene);
     this.renderer.info.reset();
     // ?stats: espera pela GPU antes/depois de cada passagem para medir o tempo real (ms)
     const t0 = this.gpuSync();
