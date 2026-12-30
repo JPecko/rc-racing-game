@@ -15,10 +15,12 @@ export interface KartAnchors {
   hip: THREE.Vector3;
   /** centro do volante */
   steeringHub: THREE.Vector3;
-  /** base do volante: o X local é o eixo da coluna (a rotação do volante é à volta dele) */
+  /** base do volante: o X local é o eixo da coluna (a rotação do volante é à volta dele); já inclui a vibração do volante */
   steeringBasis: THREE.Matrix4;
   /** raio do aro do volante (m, ao centro do tubo) */
   steeringRadius: number;
+  /** espessura (diâmetro, m) do tubo do aro onde as mãos agarram; sem ela o piloto usa 30 mm */
+  steeringRimThickness?: number;
   /** onde as mãos agarram o aro, no referencial do volante antes da rotação (esquerda, direita) */
   grips: readonly [THREE.Vector3, THREE.Vector3];
   /** pedais: travão (pé esquerdo) e acelerador (pé direito), ponto de apoio do pé em repouso */

@@ -5,6 +5,7 @@ import { DECAL, DECAL_SIZE } from './kartDecals';
 import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
 import { AXES, loft, orientOutward, superRing } from './shapes';
+import { buildSteeringWheel } from './dash/wheelModel';
 
 /**
  * Modelo procedimental de um kart 125 cc de competição moderno (genérico, ao
@@ -82,7 +83,6 @@ const ANOD_BLACK: Look = { c: '#1b1c1f', r: 0.32, m: 0.7, l: L.ANOD, wear: 0.5 }
 const PLASTIC_BLACK: Look = { c: '#17181b', r: 0.55, m: 0, l: L.PLASTIC };
 const RUBBER: Look = { c: '#151515', r: 0.85, m: 0, l: L.RUBBER, wear: 0.2 };
 const HOSE: Look = { c: '#1a1a1b', r: 0.6, m: 0, l: L.RUBBER, wear: 0.2 };
-const SUEDE: Look = { c: '#1c1c1e', r: 0.95, m: 0, l: L.RUBBER, wear: 0 };
 const EXHAUST: Look = { c: '#8f9094', r: 0.38, m: 0.9, l: L.EXHAUST, wear: 0.3 };
 const SILENCER: Look = { c: '#c4c8cc', r: 0.28, m: 0.95, l: L.BRUSHED, wear: 0.3 };
 const DISC: Look = { c: '#8b8f95', r: 0.32, m: 1, l: L.DISC, wear: 0.2 };
@@ -95,7 +95,6 @@ const FUEL_HOSE: Look = { c: '#c9c27a', r: 0.3, m: 0, l: L.RUBBER, wear: 0 };
 const LEAD: Look = { c: '#b3271d', r: 0.45, m: 0, l: L.RUBBER, wear: 0 };
 const CERAMIC: Look = { c: '#e9e7e0', r: 0.25, m: 0, l: L.PLASTIC, wear: 0 };
 const BRASS: Look = { c: '#b48f4a', r: 0.32, m: 1, l: L.ZINC, wear: 0.2 };
-const SCREEN: Look = { c: '#0c171e', r: 0.06, m: 0.2, l: L.PLASTIC, wear: 0, dirt: 0 };
 const YELLOW: Look = { c: '#d8b21e', r: 0.45, m: 0, l: L.PLASTIC };
 const PAD: Look = { c: '#3b342c', r: 0.8, m: 0, l: L.CAST };
 /** carenagem: branco = cor do jogador, escuro = frisos */
@@ -176,6 +175,14 @@ export interface KartGeometry {
   wheelHub: THREE.Vector3;
   wheelBasis: THREE.Matrix4;
   wheelRadius: number;
+  /** diâmetro do punho do aro (m) e onde as mãos agarram (esquerda, direita; referencial do volante) */
+  wheelThickness: number;
+  wheelGrips: [THREE.Vector3, THREE.Vector3];
+  /** caixa do painel (referencial do painel) e a origem dele no referencial do volante */
+  dash: THREE.BufferGeometry;
+  dashPivot: THREE.Vector3;
+  /** comprimento da coluna (do cubo à chumaceira de baixo, ao longo de −X do volante) */
+  columnLength: number;
   /** furos do prato de direção (tirante esquerdo, direito), no referencial do volante */
   plateHoles: [THREE.Vector3, THREE.Vector3];
   /** tirante (ao longo de +Y, de 0 a `tieRodLength`) */
@@ -827,33 +834,10 @@ export function buildKart(p: KartParams): KartGeometry {
 
   // ---------------------------------------------------------------- volante, coluna e prato de direção (referencial do volante)
   const st = new KitBuilder(() => [0.12, 0, 0.5]);
-  const R = STEERING_R;
-  st.add(new THREE.TorusGeometry(R, 0.0105, 8, 40).rotateY(Math.PI / 2), { c: '#18191b', r: 0.45, m: 0, l: L.RUBBER });
-  for (const s of [-1, 1]) {
-    const g = new THREE.TorusGeometry(R, 0.016, 10, 14, 1.15).rotateZ(-0.575).rotateY(Math.PI / 2);
-    if (s < 0) g.rotateX(Math.PI);
-    st.add(g, SUEDE);
-  }
-  for (const a of [Math.PI / 2 + 1.25, Math.PI / 2 - 1.25, -Math.PI / 2]) {
-    const tip = V3(-0.014, Math.sin(a) * (R - 0.008), Math.cos(a) * (R - 0.008));
-    const dir = tip.clone().normalize();
-    // braço em chapa (anodizado preto): caixa fina ao longo do braço
-    const len = tip.length();
-    const m = alignY(V3(0, 0, 0), dir).multiply(new THREE.Matrix4().makeTranslation(0, len / 2, 0));
-    st.add(rb(0.006, len, 0.026, 0.002), ANOD_BLACK, m);
-  }
-  st.add(latheZ([[0, 0], [0.034, 0], [0.036, 0.006], [0.03, 0.03], [0.012, 0.042]], 24).rotateY(-Math.PI / 2), MACH, M(-0.004, 0, 0), { uv: 'polar' });
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    st.add(hexZ(0.0045, 0, 0.004).rotateY(Math.PI / 2), ZINC, M(0.002, Math.sin(a) * 0.026, Math.cos(a) * 0.026));
-  }
-  // mostrador (registador de dados genérico)
-  st.add(rb(0.024, 0.075, 0.12, 0.008, 2), PLASTIC_BLACK, M(0.014, 0.034, 0));
-  st.add(rb(0.002, 0.045, 0.078, 0.001), SCREEN, M(0.0265, 0.04, 0));
-  for (const s of [-1, 1]) st.add(new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 10).rotateZ(Math.PI / 2), { c: '#c23a1e', r: 0.4, m: 0, l: L.PLASTIC }, M(0.027, 0.006, s * 0.045));
-  // coluna de 20 mm até à chumaceira de baixo
-  st.add(rod(V3(-colLen, 0, 0), V3(-0.035, 0, 0), 0.01, 12), { c: '#c0c5cb', r: 0.25, m: 1, l: L.BRUSHED });
-  st.add(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 14).rotateZ(Math.PI / 2), MACH, M(-0.05, 0, 0));
+  // volante (aro, punhos, prato, cubo, suporte e cabo) e a caixa do painel: dash/wheelModel.ts
+  const wheel = buildSteeringWheel(st, colLen);
+  // coluna de 20 mm até à chumaceira de baixo (a ponta de cima fica dentro do cubo do volante)
+  st.add(rod(V3(-colLen, 0, 0), V3(-0.05, 0, 0), 0.01, 12), { c: '#c0c5cb', r: 0.25, m: 1, l: L.BRUSHED });
   // prato de direção (gira com a coluna), com os dois furos dos tirantes
   const basisInv = wheelBasis.clone().invert();
   const toSteer = (pk: THREE.Vector3) => pk.clone().sub(hub).applyMatrix4(basisInv);
@@ -965,7 +949,12 @@ export function buildKart(p: KartParams): KartGeometry {
     steering,
     wheelHub: hub,
     wheelBasis,
-    wheelRadius: STEERING_R,
+    wheelRadius: wheel.radius,
+    wheelThickness: wheel.rimThickness,
+    wheelGrips: wheel.grips,
+    dash: wheel.dash,
+    dashPivot: wheel.dashPivot,
+    columnLength: colLen,
     plateHoles,
     tieRod,
     tieRodLength,
@@ -1099,9 +1088,6 @@ function seatGeometry(): THREE.BufferGeometry {
   }
   return orientOutward(loft(rings, true, true));
 }
-
-/** volante: raio do aro (m, ao centro do tubo) */
-const STEERING_R = 0.15;
 
 /** roda dentada: dentes com perfil arredondado no raio primitivo, eixo Z, centrada em z */
 function sprocketGeometry(teeth: number, pitchR: number, rollerR: number, thick: number, holes: THREE.Path[]): THREE.BufferGeometry {
