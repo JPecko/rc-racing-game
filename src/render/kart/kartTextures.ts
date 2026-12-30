@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { fbm, makeCanvas, mulberry32 } from '../textures';
 import { L } from './kit';
+import { linearToSrgb } from '../light/materialPhys';
 
 /**
  * Texturas procedimentais do kart v2, geradas uma vez (cache do módulo) e
@@ -604,21 +605,22 @@ export function tyreTextures(): { map: THREE.DataTexture; normal: THREE.DataText
       const i = y * TW + x;
       const L8 = letters[i * 4 + 3] / 255;
       let hh = 0.5;
-      let alb = 0.11;
+      // albedo LINEAR da borracha (negro de fumo: 0,03–0,05); escreve-se em sRGB no fim
+      let alb = 0.04;
       let r = 0.8;
       if (tread) {
         // granulado: riscos curtos através do piso (deslize lateral) + desgaste
         const gr = grain[(y * 3 % TH) * TW + ((x * 1) % TW)];
         const graining = Math.max(0, Math.sin(x * 0.9 + med[i] * 9) * 0.5 + (gr - 0.5)) * (0.4 + 0.6 * Math.sin(tv * Math.PI));
         hh = 0.5 + (gr - 0.5) * 0.2 - graining * 0.25;
-        alb = 0.085 + (med[i] - 0.5) * 0.03 + graining * 0.02;
+        alb = 0.033 + (med[i] - 0.5) * 0.008 + graining * 0.006;
         // piso gasto: mais liso (acetinado) ao centro, mais áspero nos ombros
         r = 0.6 + (1 - Math.sin(tv * Math.PI)) * 0.15 + graining * 0.1;
       } else {
         // flanco: nervuras do talão perto da jante, texto em relevo, borracha mate
         const bead = v < 0.05 || v > 0.95 ? 0.5 + 0.5 * Math.sin(v * 320) : 0;
         hh = 0.5 + (grain[i] - 0.5) * 0.12 + bead * 0.2 + L8 * 0.35;
-        alb = 0.1 + (med[i] - 0.5) * 0.02 + L8 * 0.035;
+        alb = 0.04 + (med[i] - 0.5) * 0.006 + L8 * 0.012;
         r = 0.82 - L8 * 0.12;
       }
       // pickup de borracha: bolinhas mais escuras e ásperas
@@ -627,10 +629,10 @@ export function tyreTextures(): { map: THREE.DataTexture; normal: THREE.DataText
       alb = alb * (1 - p * 0.35);
       r = Math.min(1, r + p * 0.12);
       h[i] = hh;
-      const a8 = c8(alb);
+      const a8 = c8(linearToSrgb(alb));
       map[i * 4] = a8;
       map[i * 4 + 1] = a8;
-      map[i * 4 + 2] = c8(alb * 1.03);
+      map[i * 4 + 2] = c8(linearToSrgb(alb * 1.03));
       map[i * 4 + 3] = 255;
       rough[i * 4] = 255;
       rough[i * 4 + 1] = c8(r);

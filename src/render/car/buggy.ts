@@ -72,25 +72,28 @@ export interface BuggyGeometry {
   tyreWidth: number;
 }
 
-// cores e PBR: [cor, rugosidade, metalicidade]
+// cores e PBR: [cor, rugosidade, metalicidade]. Valores físicos: metais com
+// metalicidade 1 e a cor = F0 (alumínio #d6d8db, crómio #c4c6c8, aço mais escuro;
+// anodizado = metal tingido), dielétricos com 0 e albedo ≥ ~0,025 (nylon e borracha
+// pretos são cinzentos muito escuros, não pretos); a mola é aço pintado (dielétrico)
 type Finish = [string, number, number];
-const NYLON: Finish = ['#1a1b1d', 0.55, 0];
-const NYLON_GREY: Finish = ['#3a3d42', 0.5, 0];
-const ALU: Finish = ['#c5cad1', 0.3, 0.95];
-const ALU_CHASSIS: Finish = ['#aeb4bc', 0.34, 0.9];
-const GUNMETAL: Finish = ['#5a5f67', 0.34, 0.9];
-const BLUE_ANO: Finish = ['#2b62d4', 0.27, 0.9];
+const NYLON: Finish = ['#2e2f32', 0.55, 0];
+const NYLON_GREY: Finish = ['#45484d', 0.5, 0];
+const ALU: Finish = ['#d6d8db', 0.3, 1];
+const ALU_CHASSIS: Finish = ['#c3c7cc', 0.36, 1];
+const GUNMETAL: Finish = ['#5a5f67', 0.34, 1];
+const BLUE_ANO: Finish = ['#2b62d4', 0.27, 1];
 const TIN: Finish = ['#d9ad4a', 0.22, 1];
-const CHROME: Finish = ['#e9ebee', 0.12, 1];
-const STEEL: Finish = ['#9a9fa6', 0.3, 1];
-const SPRING: Finish = ['#d1361f', 0.36, 0.45];
-const RUBBER: Finish = ['#131313', 0.85, 0];
-const BATTERY: Finish = ['#202227', 0.32, 0.05];
+const CHROME: Finish = ['#c4c6c8', 0.08, 1];
+const STEEL: Finish = ['#a9adb1', 0.32, 1];
+const SPRING: Finish = ['#c0321d', 0.36, 0];
+const RUBBER: Finish = ['#333333', 0.85, 0];
+const BATTERY: Finish = ['#2f3136', 0.28, 0];
 const LABEL: Finish = ['#e2661b', 0.4, 0];
 const WIRE_RED: Finish = ['#c22a1f', 0.45, 0];
-const WIRE_BLACK: Finish = ['#101010', 0.45, 0];
+const WIRE_BLACK: Finish = ['#2a2a2a', 0.45, 0];
 const WIRE_BLUE: Finish = ['#2852b8', 0.45, 0];
-const RIM: Finish = ['#efeee9', 0.42, 0];
+const RIM: Finish = ['#e0dfda', 0.42, 0];
 const ANT_CAP: Finish = ['#f0a020', 0.45, 0];
 
 const add = (b: PartBuilder, g: THREE.BufferGeometry, f: Finish, m?: THREE.Matrix4) => b.add(g, f[0], f[1], f[2], m);

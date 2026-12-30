@@ -38,10 +38,22 @@ export function buildCrossings(track: Track, barrierR: number): THREE.Group {
   const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTexture(), vertexColors: true, roughness: 0.92 });
   const m1 = concrete.mesh(concreteMat);
   m1.castShadow = m1.receiveShadow = true;
-  // interior do túnel: escuro (a luz do céu quase não entra), sem projetar sombras
-  const m2 = dark.mesh(new THREE.MeshStandardMaterial({ color: '#6a6760', roughness: 1, envMapIntensity: 0.25, emissive: '#2a2824' }));
+  // interior do túnel: escuro (a luz do céu quase não entra), sem projetar sombras.
+  // Sem emissivo (dava sombras artificialmente claras); a pouca abertura para o céu
+  // é uma visibilidade do céu no material (~30 %) — o `envMapIntensity` não serve:
+  // sem envMap próprio o three.js usa sempre o scene.environmentIntensity
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#6a6760', roughness: 0.95 });
+  darkMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= 0.3;\n\treflectedLight.indirectSpecular *= 0.3;',
+    );
+  };
+  darkMat.customProgramCacheKey = () => 'tunnel-interior';
+  const m2 = dark.mesh(darkMat);
   m2.receiveShadow = true;
-  const m3 = metal.mesh(new THREE.MeshStandardMaterial({ color: '#b9bcbf', roughness: 0.45, metalness: 0.7 }));
+  // guardas de aço galvanizado: metal (F0 do zinco ~0,6), baço
+  const m3 = metal.mesh(new THREE.MeshStandardMaterial({ color: '#bfc2c4', roughness: 0.5, metalness: 1 }));
   m3.castShadow = true;
   const m4 = lights.mesh(new THREE.MeshBasicMaterial({ color: '#fff1c8' }));
   g.add(m1, m2, m3, m4, ...shade);

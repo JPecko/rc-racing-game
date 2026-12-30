@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { L } from './kit';
 import { dummyNormal, mechTextures, plasticTextures, tyreTextures } from './kartTextures';
+import { addPhysUniforms, PAINT, PHYS_GLSL, tunedUniform } from '../light/materialPhys';
 
 /**
  * Materiais do kart v2 (PBR, um programa por classe):
@@ -22,6 +23,14 @@ import { dummyNormal, mechTextures, plasticTextures, tyreTextures } from './kart
  *   granulado e pickup) e deformação no shader de vértices: achatamento no
  *   contacto pela carga, flanco a inchar e o piso a deslocar-se de lado com a
  *   força lateral. Nada é reconstruído por frame: só uniformes.
+ *
+ * Valores físicos (luz fotorrealista, light/materialPhys.ts): cada camada tem
+ * uma classe — metal (metalness 1, a cor é o F0, entre o de um óxido e o da
+ * prata), dielétrico (metalness 0, albedo ≥ ~0,025: plásticos e borrachas
+ * pretos são cinzentos muito escuros) ou tinta metalizada (metalness ≤ 0,5, a
+ * cobertura dos flocos). A metalicidade por vértice dos `Look` só escolhe, nas
+ * camadas de metal, entre metal (≥ 0,3) e não-metal (pastilhas, embraiagem);
+ * a rugosidade nunca desce do mínimo dos metais polidos.
  *
  * Torção do chassis: as peças presas ao chassis (mecânica do chassis,
  * carenagem, parafusos) passam por `uTwist`, uma rotação à volta do eixo X que
@@ -116,25 +125,30 @@ export function newTwist(): TwistUniform {
 /** camurça dos punhos: ciclos da textura por metro (o volante põe uma volta do tubo = um ciclo em v) */
 export const SUEDE_CYCLES = 25;
 
-/** por camada: (ciclos da textura por metro, força da normal, máscara: 0 = destapa o metal / 1 = esbranquiça, -) */
-const LAYER_PARAMS: [number, number, number][] = [];
-LAYER_PARAMS[L.PAINT] = [8.3, 1, 0];
-LAYER_PARAMS[L.ZINC] = [20, 0.8, 0];
-LAYER_PARAMS[L.CAST] = [10, 1, 0];
-LAYER_PARAMS[L.MACHINED] = [25, 1, 0];
-LAYER_PARAMS[L.ANOD] = [12, 1, 0];
-LAYER_PARAMS[L.PLASTIC] = [16, 1, 1];
-LAYER_PARAMS[L.RUBBER] = [20, 1, 1];
-LAYER_PARAMS[L.EXHAUST] = [6.7, 1, 0];
-LAYER_PARAMS[L.DISC] = [16, 1, 0];
-LAYER_PARAMS[L.GLASS] = [10, 1, 1];
-LAYER_PARAMS[L.RAD] = [6.25, 1, 1];
-LAYER_PARAMS[L.CHAIN] = [33, 1, 0];
-LAYER_PARAMS[L.WELD] = [24, 1, 0];
-LAYER_PARAMS[L.CRINKLE] = [12, 1, 0];
-LAYER_PARAMS[L.BRUSHED] = [8, 1, 0];
-LAYER_PARAMS[L.GRIME] = [2.2, 0, 0];
-LAYER_PARAMS[L.SUEDE] = [SUEDE_CYCLES, 1, 1];
+/** classe física de cada camada (uLayer.w) */
+const DIEL = 0;
+const METAL = 1;
+const MPAINT = 2;
+
+/** por camada: (ciclos da textura por metro, força da normal, máscara: 0 = destapa o metal / 1 = esbranquiça, classe) */
+const LAYER_PARAMS: [number, number, number, number][] = [];
+LAYER_PARAMS[L.PAINT] = [8.3, 1, 0, MPAINT];
+LAYER_PARAMS[L.ZINC] = [20, 0.8, 0, METAL];
+LAYER_PARAMS[L.CAST] = [10, 1, 0, METAL];
+LAYER_PARAMS[L.MACHINED] = [25, 1, 0, METAL];
+LAYER_PARAMS[L.ANOD] = [12, 1, 0, METAL];
+LAYER_PARAMS[L.PLASTIC] = [16, 1, 1, DIEL];
+LAYER_PARAMS[L.RUBBER] = [20, 1, 1, DIEL];
+LAYER_PARAMS[L.EXHAUST] = [6.7, 1, 0, METAL];
+LAYER_PARAMS[L.DISC] = [16, 1, 0, METAL];
+LAYER_PARAMS[L.GLASS] = [10, 1, 1, DIEL];
+LAYER_PARAMS[L.RAD] = [6.25, 1, 1, MPAINT]; // alhetas de alumínio pintadas de preto
+LAYER_PARAMS[L.CHAIN] = [33, 1, 0, METAL];
+LAYER_PARAMS[L.WELD] = [24, 1, 0, METAL];
+LAYER_PARAMS[L.CRINKLE] = [12, 1, 0, DIEL]; // tinta enrugada: dielétrico
+LAYER_PARAMS[L.BRUSHED] = [8, 1, 0, METAL];
+LAYER_PARAMS[L.GRIME] = [2.2, 0, 0, DIEL];
+LAYER_PARAMS[L.SUEDE] = [SUEDE_CYCLES, 1, 1, DIEL];
 
 const KART_VERTEX_PARS = /* glsl */ `
 attribute vec4 kpbr;
@@ -145,6 +159,7 @@ varying vec2 vKuv;
 `;
 
 const MECH_FRAGMENT_PARS = /* glsl */ `
+${PHYS_GLSL}
 precision highp sampler2DArray;
 uniform sampler2DArray uMechA;
 uniform sampler2DArray uMechB;
@@ -175,8 +190,20 @@ const MECH_FRAGMENT = /* glsl */ `
   vec4 kB = texture( uMechB, vec3( kSt, float( kL ) ) );
   vec4 kG = texture( uMechA, vec3( vKuv * 2.2, 15.0 ) );
   vec3 kAlb = vColor.rgb * kA.r * 1.5;
-  float kRough = clamp( vKpbr.x + ( kA.g - 0.5 ), 0.04, 1.0 );
+  float kRough = clamp( vKpbr.x + ( kA.g - 0.5 ), uMetalRoughMin, 1.0 );
   float kMetal = clamp( vKpbr.y * kA.b * 2.0, 0.0, 1.0 );
+  // classe física da camada: metal (F0 plausível, sem difusa), dielétrico ou tinta metalizada
+  if ( kLp.w > 1.5 ) {
+    kMetal = min( kMetal, 0.5 );
+    kAlb = physDiel( kAlb );
+  } else if ( kLp.w > 0.5 ) {
+    float isMetal = step( 0.3, vKpbr.y );
+    kMetal = isMetal * clamp( 0.75 + kA.b * 0.5, 0.0, 1.0 );
+    kAlb = mix( physDiel( kAlb ), physMetal( kAlb ), isMetal );
+  } else {
+    kMetal = 0.0;
+    kAlb = physDiel( kAlb );
+  }
   vec2 kNxy = ( kB.xy * 2.0 - 1.0 ) * kLp.y;
   float kWear = kA.a * vKfx.z;
   if ( kL == 7 && vKpbr.w > 0.001 ) {
@@ -225,8 +252,8 @@ export function createMechMaterial(twist: TwistUniform | null, shake: FrontShake
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, normalMap: dummyNormal() });
   const layers = [];
   for (let i = 0; i < 17; i++) {
-    const p = LAYER_PARAMS[i] ?? [10, 1, 0];
-    layers.push(new THREE.Vector4(p[0], p[1], p[2], 0));
+    const p = LAYER_PARAMS[i] ?? [10, 1, 0, DIEL];
+    layers.push(new THREE.Vector4(p[0], p[1], p[2], p[3]));
   }
   const uniforms = {
     uMechA: { value: tex.a },
@@ -236,6 +263,7 @@ export function createMechMaterial(twist: TwistUniform | null, shake: FrontShake
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    addPhysUniforms(shader);
     if (twist) addTwist(shader, twist, shake);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${KART_VERTEX_PARS}`)
@@ -247,7 +275,7 @@ export function createMechMaterial(twist: TwistUniform | null, shake: FrontShake
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = kMetal;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => (twist ? (shake ? 'kart-mech-twist-shake' : 'kart-mech-twist') : 'kart-mech');
+  mat.customProgramCacheKey = () => (twist ? (shake ? 'kart-mech-twist-shake-v2' : 'kart-mech-twist-v2') : 'kart-mech-v2');
   return mat;
 }
 
@@ -265,6 +293,8 @@ varying vec4 vDB;
 `;
 
 const BODY_FRAGMENT_PARS = /* glsl */ `
+${PHYS_GLSL}
+uniform float uBodyRough;
 precision highp sampler2DArray;
 uniform sampler2DArray uMechA;
 uniform sampler2D uPlA;
@@ -291,8 +321,9 @@ const BODY_FRAGMENT = /* glsl */ `
   vec4 pA = texture2D( uPlA, pSt );
   vec4 pB = texture2D( uPlB, pSt );
   vec4 kG = texture( uMechA, vec3( vKuv * 2.2, 15.0 ) );
-  vec3 kAlb = diffuseColor.rgb * vColor.rgb * ( pA.r + 0.06 );
-  float kRough = clamp( 0.36 + ( pA.g - 0.5 ) * 0.3, 0.05, 1.0 );
+  // polietileno colorido na massa: albedo limitado (light/materialPhys.ts), F0 0,04
+  vec3 kAlb = physPaint( diffuseColor.rgb * vColor.rgb ) * ( pA.r + 0.06 );
+  float kRough = clamp( uBodyRough + ( pA.g - 0.5 ) * 0.3, 0.12, 1.0 );
   // autocolantes (vinil: mais liso)
   vec4 d1 = kDecal( vDA );
   vec4 d2 = kDecal( vDB );
@@ -338,9 +369,11 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
     uDecals: { value: decals.texture },
     uDecalRect: { value: rects },
     uDirt: { value: new THREE.Color('#6e6456') },
+    uBodyRough: tunedUniform(PAINT.bodyRough),
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    addPhysUniforms(shader);
     addTwist(shader, twist, shake, true);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${BODY_VERTEX_PARS}`)
@@ -352,7 +385,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake' : 'kart-bodywork');
+  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake-v2' : 'kart-bodywork-v2');
   return mat;
 }
 

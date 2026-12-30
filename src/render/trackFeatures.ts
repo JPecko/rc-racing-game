@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import type { Track } from '../track/track';
+import { bindTuning, TRACK } from './light/materialPhys';
 
 /**
  * Corretores (riscas vermelhas/brancas no interior das curvas), por cima do
  * piso. As zonas de piso (também as laterais) vêm pintadas no próprio piso
- * (trackMesh.ts).
+ * (trackMesh.ts). Tinta de estrada sobre betão: mais lisa e brilhante do que o
+ * asfalto (rugosidade ~0,4), branco ~0,74 de albedo e vermelho de pigmento.
  */
 export function buildTrackFeatures(track: Track): THREE.Group {
   const g = new THREE.Group();
   const n = track.count;
   const red = new THREE.Color('#c8352e');
-  const white = new THREE.Color('#ecebe6');
+  const white = new THREE.Color('#dedcd6');
   // m por risca: metade do ciclo do "trrr" do som (RC: 0,25 m; kart: 0,5 m)
   const stripe = track.disc.audio.kerbStripe / 2;
 
@@ -61,7 +63,9 @@ function strip(
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setIndex(ind);
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, side: THREE.DoubleSide });
+  bindTuning(mat, (m) => (m.roughness = TRACK.kerbRough.value));
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
