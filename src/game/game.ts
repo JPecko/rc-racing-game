@@ -313,6 +313,7 @@ export class Game {
     this.scene.add(this.trackScene);
     excludeClutterFromReflections(this.scene);
     this.rig.setTrack(this.track);
+    this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
     this.onTrackChanged();
     this.minimap.setTrack(this.track);
     this.dust.setColor(this.track.surfaceAt(0).dustColor);
@@ -519,11 +520,20 @@ export class Game {
     this.hud.setGhostLabels([]);
   }
 
-  /** competição: carro parado na grelha, GRID_BACK m antes da meta, alinhado com a pista */
+  /**
+   * Pista com grelha pintada (kart, no sentido normal: trackMesh.kartGridMarks): o lugar da
+   * pole, do lado direito de quem corre (m à esquerda do eixo, por isso negativo); sem grelha, 0 (ao centro)
+   */
+  private gridLateral(rev: boolean): number {
+    return this.track.disc.id === 'kart' && !rev ? -this.track.halfWidth * 0.5 : 0;
+  }
+
+  /** competição: carro parado na grelha, GRID_BACK m antes da meta, alinhado com a pista (o kart no lugar da pole) */
   private placeOnGrid(): void {
     const rev = this.race?.reversed ?? false;
     const i = gridIndex(this.track, rev);
-    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, rev));
+    const lat = this.gridLateral(rev);
+    this.car.reset(this.track.px[i] + this.track.leftX(i) * lat, this.track.pz[i] + this.track.leftZ(i) * lat, raceHeading(this.track, i, rev));
     this.kerbRide.reset();
     this.carIndex = i;
     this.carY = this.track.py[i];
@@ -562,14 +572,19 @@ export class Game {
     this.hud.setBest(this.best?.time ?? null, this.best?.carName);
   }
 
-  /** coloca o carro uns metros antes da meta, para fazer a volta lançada */
+  /** coloca o carro antes da meta, para fazer a volta lançada (na grelha, se a pista a tiver) */
   private placeAtStart(): void {
     const spacing = this.track.length / this.track.count;
     const back = Math.round(6 / spacing);
-    let i = indexAtProgress(this.track.count, -back, this.taReversed);
-    // ?at=<m>: noutro ponto da volta (distância no sentido normal da pista)
-    if (this.debugAt != null) i = ((Math.round(this.debugAt / spacing) % this.track.count) + this.track.count) % this.track.count;
-    this.car.reset(this.track.px[i], this.track.pz[i], raceHeading(this.track, i, this.taReversed));
+    // com grelha pintada (kart): no lugar da pole, como na competição; senão ao centro, 6 m antes da meta
+    let lat = this.gridLateral(this.taReversed);
+    let i = lat !== 0 ? gridIndex(this.track, this.taReversed) : indexAtProgress(this.track.count, -back, this.taReversed);
+    // ?at=<m>: noutro ponto da volta (distância no sentido normal da pista), ao centro
+    if (this.debugAt != null) {
+      i = ((Math.round(this.debugAt / spacing) % this.track.count) + this.track.count) % this.track.count;
+      lat = 0;
+    }
+    this.car.reset(this.track.px[i] + this.track.leftX(i) * lat, this.track.pz[i] + this.track.leftZ(i) * lat, raceHeading(this.track, i, this.taReversed));
     this.kerbRide.reset();
     this.carIndex = i;
     this.carY = this.track.py[i];
@@ -1075,7 +1090,6 @@ export class Game {
       return at == null ? null : race.time - at;
     };
     const ref = this.gapRef;
-    this.hud.setGap(ref ? gapTo({ ref: ref.ref, lap: ref.ghost }) : null, ref?.ghost.carName ?? '');
 
     // torre de tempos: posição na manga pela distância de corrida no mesmo instante
     // (quem já acabou fica à frente de quem ainda corre, por tempo total)
@@ -1088,7 +1102,7 @@ export class Game {
       if (ref && g != null) projected = ref.ghost.time + g;
       else if (myDist > total * 0.15 && race.time > 1) projected = (race.time * total) / myDist;
     }
-    const lapSub = race.phase === 'finished' ? 'acabou' : race.currentLap === race.laps && race.phase === 'racing' ? 'última volta' : '';
+    const lastLap = race.currentLap === race.laps && race.phase === 'racing';
     // tabela provisória: 4 vezes por segundo chega (o DOM só muda quando a tabela muda)
     let heatPos: number | null = null;
     let heatOf = 0;
@@ -1105,9 +1119,9 @@ export class Game {
 
     if (this.raceGhosts.length === 0) {
       this.hud.setTower(null);
-      this.hud.setPosition(null);
+      this.hud.setGap(null, '');
       // sem fantasmas: o lugar na manga entre quem já a correu, pelo tempo projetado
-      this.hud.setCorner(heatPos, heatOf, heatPos == null ? (spec.provisional ? 'a calcular pelo ritmo' : '') : myTime != null ? 'na manga' : 'na manga, pelo ritmo', race.currentLap, race.laps, lapSub);
+      this.hud.setCorner(heatPos, heatOf, race.currentLap, race.laps, lastLap);
       return;
     }
     const entries = [
@@ -1124,8 +1138,10 @@ export class Game {
     entries.sort((a, b) => (a.time != null && b.time != null ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.dist - a.dist));
     this.hud.setTower(entries.map((e) => e.row));
     const livePos = entries.findIndex((e) => e.row.me) + 1;
-    this.hud.setPosition(livePos, entries.length);
-    this.hud.setCorner(livePos, entries.length, 'em pista, com os fantasmas', race.currentLap, race.laps, lapSub);
+    // diferença no cronómetro: para o adversário logo à frente; em 1.º, para o que vem logo atrás
+    const rival = entries[livePos >= 2 ? livePos - 2 : livePos];
+    this.hud.setGap(rival ? rival.row.gap : null, rival?.row.name ?? '');
+    this.hud.setCorner(livePos, entries.length, race.currentLap, race.laps, lastLap);
   }
 
   private readonly frameInfo = {

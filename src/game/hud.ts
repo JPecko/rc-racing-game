@@ -60,16 +60,15 @@ export class Hud {
     ghostLabels: $('hud-ghost-labels'),
     bigTime: $('hud-big-time'),
     bigPos: $('hud-big-pos'),
+    bigPosN: $('hud-big-pos-n'),
+    bigPosOf: $('hud-big-pos-of'),
+    bigLap: $('hud-big-lap'),
+    bigLapN: $('hud-big-lap-n'),
+    bigLapOf: $('hud-big-lap-of'),
     bigDelta: $('hud-big-delta'),
     tower: $('hud-tower'),
     big: $('hud-big'),
     right: $('hud-right'),
-    pos: $('hud-pos'),
-    posOf: $('hud-pos-of'),
-    posSub: $('hud-pos-sub'),
-    lapN: $('hud-lapn'),
-    lapOf: $('hud-lap-of'),
-    lapSub: $('hud-lap-sub'),
     standings: $('hud-standings'),
   };
   private cornerKey = '';
@@ -152,28 +151,23 @@ export class Hud {
     this.el.bigTime.classList.toggle('invalid', running && !valid);
   }
 
-  /** posição na manga ao lado do cronómetro grande, ex.: "P2/4" (null esconde) */
-  setPosition(pos: number | null, of = 0): void {
-    this.el.bigPos.textContent = pos == null ? '' : `P${pos}/${of}`;
-  }
-
   /**
-   * Canto da competição (em cima, à direita): posição na manga e volta em
-   * grande. `posSub` explica a posição (ex.: "em pista" contra os fantasmas,
-   * "projetada" pelo ritmo); `lapSub` ex.: "última volta".
+   * Competição: posição na manga e volta, no próprio cronómetro grande ao centro
+   * (posição à esquerda do tempo, volta à direita). `pos` null esconde a posição
+   * (ainda não há com quem comparar); `lastLap` realça a última volta.
    */
-  setCorner(pos: number | null, posOf: number, posSub: string, lap: number, laps: number, lapSub: string): void {
-    const key = `${pos}|${posOf}|${posSub}|${lap}|${laps}|${lapSub}`;
+  setCorner(pos: number | null, posOf: number, lap: number, laps: number, lastLap: boolean): void {
+    const key = `${pos}|${posOf}|${lap}|${laps}|${lastLap}`;
     if (key === this.cornerKey) return;
     this.cornerKey = key;
-    this.el.pos.textContent = pos == null ? '–' : String(pos);
-    this.el.posOf.textContent = pos == null || posOf <= 0 ? '' : `/${posOf}`;
-    this.el.posSub.textContent = posSub;
-    this.el.right.classList.toggle('p1', pos === 1);
-    this.el.lapN.textContent = String(lap);
-    this.el.lapOf.textContent = `/${laps}`;
-    this.el.lapSub.textContent = lapSub;
-    this.el.right.classList.toggle('last-lap', lapSub !== '' && lap === laps);
+    this.el.bigPos.hidden = pos == null;
+    this.el.bigPosN.textContent = pos == null ? '' : String(pos);
+    this.el.bigPosOf.textContent = pos == null || posOf <= 1 ? '' : `/${posOf}`;
+    this.el.bigPos.classList.toggle('p1', pos === 1);
+    this.el.bigLap.hidden = laps <= 0;
+    this.el.bigLapN.textContent = String(lap);
+    this.el.bigLapOf.textContent = `/${laps}`;
+    this.el.bigLap.classList.toggle('last', lastLap);
   }
 
   /** classificação geral provisória (competição); null esconde */
@@ -224,7 +218,7 @@ export class Hud {
     this.el.bigTime.classList.remove('invalid');
   }
 
-  /** competição: diferença para o fantasma mais rápido, pela distância de corrida */
+  /** competição: diferença para o adversário logo à frente (ou, em 1.º, logo atrás), pela distância de corrida */
   setGap(d: number | null, who: string): void {
     if (d == null) {
       this.el.delta.textContent = '';
@@ -258,10 +252,11 @@ export class Hud {
     if (!on) {
       this.setStandings(null);
       this.cornerKey = '';
+      this.el.bigPos.hidden = true;
+      this.el.bigLap.hidden = true;
       this.setCountdown(null);
       this.setGhostLabels([]);
       this.setTower(null);
-      this.setPosition(null);
     }
   }
 

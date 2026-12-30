@@ -563,6 +563,10 @@ function buildStartLine(track: Track): THREE.Group {
   g.add(line);
 
   if (track.disc.id === 'kart') {
+    // a faixa fina do RC dá lugar à linha de meta de um kartódromo (xadrez largo) e à grelha pintada
+    g.remove(line);
+    g.add(kartFinishLine(track));
+    g.add(kartGridMarks(track));
     g.add(kartGantry(track));
     return g;
   }
@@ -635,6 +639,138 @@ function tyreWall(track: Track, geo: THREE.TubeGeometry, sign: 1 | -1): THREE.Me
   mesh.receiveShadow = true;
   mesh.name = sign > 0 ? 'tyre-wall-left' : 'tyre-wall-right';
   return mesh;
+}
+
+/** quadrilátero pintado no piso: centro a `d` m antes da meta (no sentido normal), `lat` m à esquerda, `w` (lateral) × `l` (ao longo) */
+function paintQuad(track: Track, pos: number[], uv: number[], d: number, lat: number, w: number, l: number): void {
+  const n = track.count;
+  const i = (n - Math.round(d / (track.length / n)) + n * 4) % n;
+  const tx = track.tx[i], tz = track.tz[i], lx = track.leftX(i), lz = track.leftZ(i);
+  const cx = track.px[i] + lx * lat, cz = track.pz[i] + lz * lat, y = track.py[i] + 0.0045;
+  const c = (a: number, b: number): [number, number, number] => [cx + tx * a + lx * b, y, cz + tz * a + lz * b];
+  // cantos: trás-direita, frente-direita, frente-esquerda, trás-esquerda (frente = sentido da corrida)
+  const q = [c(-l / 2, -w / 2), c(l / 2, -w / 2), c(l / 2, w / 2), c(-l / 2, w / 2)];
+  const uvq = [[0, 0], [0, 1], [1, 1], [1, 0]];
+  // frente dos triângulos para cima
+  for (const k of [0, 1, 2, 0, 2, 3]) {
+    pos.push(...q[k]);
+    uv.push(...uvq[k]);
+  }
+}
+
+/** tinta de estrada: branco ~0,72, acetinada (mais lisa que o asfalto), sem sombras próprias */
+function roadPaint(map?: THREE.Texture): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: map ? '#ffffff' : '#d9d8d2',
+    map: map ?? null,
+    transparent: !!map,
+    roughness: 0.5,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+}
+
+function paintMesh(pos: number[], uv: number[], mat: THREE.Material): THREE.Mesh {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat);
+  m.receiveShadow = true;
+  return m;
+}
+
+/**
+ * Linha de meta de um kartódromo: faixa xadrez com a largura toda da pista (com as
+ * bermas pintadas), ~0,8 m de fundo, em duas filas de quadrados de 0,4 m, tinta gasta
+ * onde passam as rodas.
+ */
+function kartFinishLine(track: Track): THREE.Mesh {
+  const W = track.halfWidth * 2;
+  const cols = Math.max(2, Math.round(W / 0.4));
+  const c = makeCanvas(cols * 16, 32);
+  const ctx = c.getContext('2d')!;
+  for (let x = 0; x < cols; x++) {
+    for (let y = 0; y < 2; y++) {
+      ctx.fillStyle = (x + y) % 2 ? '#262626' : '#dcdcd6';
+      ctx.fillRect(x * 16, y * 16, 16, 16);
+    }
+  }
+  // borracha por cima onde as rodas passam mais (perto do centro e da trajetória)
+  const rnd = mulberry32(9);
+  for (let k = 0; k < 260; k++) {
+    ctx.fillStyle = `rgba(20,20,20,${0.05 + rnd() * 0.12})`;
+    const x = (0.25 + rnd() * 0.5) * cols * 16;
+    ctx.fillRect(x, rnd() * 32, 2 + rnd() * 10, 1 + rnd() * 2);
+  }
+  const pos: number[] = [];
+  const uv: number[] = [];
+  paintQuad(track, pos, uv, 0, 0, W, 0.8);
+  const tex = canvasTexture(c);
+  tex.anisotropy = 8;
+  const mat = roadPaint(tex);
+  mat.transparent = false;
+  return paintMesh(pos, uv, mat);
+}
+
+/**
+ * Grelha de partida pintada: dois a dois, com a pole do lado direito (como no KIP), a
+ * primeira fila a `gridBack` m da linha e filas de 6 m. Cada lugar é um "⊓" de tinta
+ * branca (barra à frente do kart e duas pernas para trás) com o número ao lado, do
+ * lado de dentro da faixa.
+ */
+function kartGridMarks(track: Track): THREE.Group {
+  const g = new THREE.Group();
+  const ROWS = 10;
+  const ROW = 6;
+  const first = track.disc.gridBack;
+  const lane = track.halfWidth * 0.5;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const nums: { d: number; lat: number; n: number }[] = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (const [k, side] of [
+      [1, -1],
+      [2, 1],
+    ] as const) {
+      // pole (ímpares) à direita (lateral negativa); a fila da esquerda meia fila atrás não: lado a lado
+      const lat = side * lane;
+      // a barra fica à frente do nariz do kart (o kart está centrado a `first + r·ROW` m)
+      const front = first + r * ROW - 1.05;
+      paintQuad(track, pos, uv, front, lat, 1.5, 0.1);
+      paintQuad(track, pos, uv, front + 0.35, lat - 0.72, 0.1, 0.6);
+      paintQuad(track, pos, uv, front + 0.35, lat + 0.72, 0.1, 0.6);
+      nums.push({ d: front - 0.7, lat: lat + side * 1.35, n: r * 2 + k });
+    }
+  }
+  g.add(paintMesh(pos, uv, roadPaint()));
+  // números: um atlas de 1–20, um quadrado por número
+  const N = ROWS * 2;
+  const c = makeCanvas(64 * N, 64);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#dcdcd6';
+  ctx.font = "800 50px 'Archivo Variable', Arial, sans-serif";
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let k = 0; k < N; k++) ctx.fillText(String(k + 1), 64 * k + 32, 35);
+  const tex = canvasTexture(c);
+  tex.anisotropy = 8;
+  const npos: number[] = [];
+  const nuv: number[] = [];
+  for (const { d, lat, n } of nums) {
+    const before = nuv.length;
+    paintQuad(track, npos, nuv, d, lat, 0.85, 0.85);
+    // o número lê-se de quem chega à grelha: u ao longo da linha do atlas
+    for (let j = before; j < nuv.length; j += 2) {
+      const u = nuv[j], v = nuv[j + 1];
+      nuv[j] = (n - 1 + (1 - u)) / N;
+      nuv[j + 1] = v;
+    }
+  }
+  const nm = paintMesh(npos, nuv, roadPaint(tex));
+  g.add(nm);
+  return g;
 }
 
 /**

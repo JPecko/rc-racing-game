@@ -49,6 +49,16 @@ export class CameraRig {
     this.track = track;
     const c = track.disc.camera;
     this.camera = new THREE.PerspectiveCamera(55, aspect, c.near, c.far);
+    this.mode = this.defaultMode();
+    this.discId = track.disc.id;
+  }
+
+  /** disciplina da pista anterior: ao mudar de disciplina a câmara volta à de origem desta */
+  private discId: string;
+
+  /** câmara inicial: no kart a de bordo (é assim que se vê um kart), no RC a de perseguição */
+  private defaultMode(): CameraMode {
+    return this.track.disc.camera.onboard ? 'onboard' : 'chase';
   }
 
   cycle(): CameraMode {
@@ -99,6 +109,11 @@ export class CameraRig {
       this.camera.near = c.near;
       this.camera.far = c.far;
       this.camera.updateProjectionMatrix();
+    }
+    // outra disciplina: a câmara inicial desta (kart a bordo); dentro da mesma fica a escolhida com C
+    if (track.disc.id !== this.discId) {
+      this.discId = track.disc.id;
+      this.mode = this.defaultMode();
     }
     // a câmara de bordo não existe nesta disciplina: volta à de perseguição
     if (!this.modes.includes(this.mode)) this.mode = 'chase';

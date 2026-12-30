@@ -288,10 +288,65 @@ body:has(#editor:not([hidden])) #hud {
   display: none;
 }
 #hud-big .delta {
-  font-size: 22px;
+  font-size: 20px;
 }
-#hud-big-pos {
+/* competição: posição (emblema à esquerda) e volta (à direita) no próprio cronómetro */
+#hud-big .main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+#hud-big .pos {
+  display: flex;
+  align-items: baseline;
+  padding: 3px 10px 4px;
+  border-radius: 6px;
+  background: #ffb02e;
+  color: #15161a;
+  line-height: 1;
+  font-weight: 800;
+}
+#hud-big .pos.p1 {
+  background: var(--good);
+}
+#hud-big .pos span {
+  font-size: 18px;
+}
+#hud-big .pos b {
+  font-size: 32px;
+}
+#hud-big .pos small {
+  margin-left: 2px;
+  font-size: 16px;
+  opacity: 0.65;
+}
+#hud-big .lap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1;
+}
+#hud-big .lap label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+#hud-big .lap span {
+  font-size: 26px;
+  font-weight: 800;
+}
+#hud-big .lap small {
+  font-size: 16px;
+  opacity: 0.6;
+}
+#hud-big .lap.last b {
   color: #ffb02e;
+}
+#hud-big .pos[hidden],
+#hud-big .lap[hidden] {
+  display: none;
 }
 /* o tempo e a diferença estão no cronómetro grande: o painel da esquerda fica com o detalhe */
 .timing .row.big {
@@ -365,7 +420,7 @@ body:has(#editor:not([hidden])) #hud {
   opacity: 0.7;
 }
 
-/* competição: canto em cima à direita — posição na manga e volta em grande, e a geral provisória */
+/* competição: a classificação geral provisória, em cima à direita (posição e volta estão no cronómetro) */
 #hud-right {
   position: absolute;
   top: 12px;
@@ -385,60 +440,6 @@ body:has(#editor:not([hidden])) #hud {
   #hud-right {
     top: 120px;
   }
-}
-#hud-corner {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-#hud-corner .tile {
-  padding: 6px 12px 8px;
-  background: var(--panel);
-  border-radius: 8px;
-  backdrop-filter: blur(4px);
-  border-top: 3px solid transparent;
-}
-#hud-corner .tile.pos {
-  border-top-color: #ffb02e;
-}
-#hud-right.p1 #hud-corner .tile.pos {
-  border-top-color: var(--good);
-}
-#hud-right.last-lap #hud-corner .tile.laps {
-  border-top-color: #f5f5f5;
-}
-#hud-corner label {
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.65;
-}
-#hud-corner .tile > div {
-  line-height: 1;
-  white-space: nowrap;
-}
-#hud-corner .tile > div span {
-  font-size: 46px;
-  font-weight: 800;
-}
-#hud-corner .tile.pos > div span {
-  color: #ffb02e;
-}
-#hud-right.p1 #hud-corner .tile.pos > div span {
-  color: var(--good);
-}
-#hud-corner .tile > div small {
-  font-size: 22px;
-  font-weight: 700;
-  opacity: 0.7;
-}
-#hud-corner .tile .sub {
-  display: block;
-  min-height: 1.2em;
-  font-size: 11px;
-  opacity: 0.65;
 }
 #hud-standings {
   padding: 6px 12px 8px;
@@ -516,10 +517,6 @@ body:has(#editor:not([hidden])) #hud {
 }
 #hud-standings li.me i {
   box-shadow: 0 0 0 2px #fff;
-}
-/* a velocidade (em baixo, à direita) não muda; na competição o "P2/4" junto ao cronómetro fica só no canto */
-#hud.race #hud-big-pos {
-  display: none;
 }
 
 /* competição: título da tentativa (manga · piloto) com a cor do carro */
