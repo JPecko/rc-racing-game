@@ -318,6 +318,7 @@ Níveis medidos no `master` (AnalyserNode no browser, nível "Médio"): kart ao 
 
 - seletor RC / Kart no menu principal, guardado em `rc.discipline`;
 - pistas, contrarrelógio e competição filtrados pela disciplina;
+  - **já feito (2026-12-30):** o kart entra no contrarrelógio e na competição — as pistas de kart vêm no grupo "Kart 125" (já sem "protótipo") e a configuração da competição tem um seletor **Veículo** (Carro RC / Kart 125) que filtra as pistas de todas as mangas (uma competição corre-se toda com o mesmo veículo; `src/ui/setup.ts`, `TrackOption.kart`).
 - editor com os limites do kart, modelos de kart e a ferramenta de escapatórias;
 - `CustomTrackFile` com `discipline`;
 - os testes do kart no CI e a atualização da memória e do README.

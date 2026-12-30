@@ -23,17 +23,30 @@ export interface TrackOption {
   name: string;
   /** pontos a multiplicar nas mangas desta pista (Grand Slam: 2) */
   pointsMultiplier?: number;
+  /** pista de kart (a competição corre-se toda com o mesmo veículo) */
+  kart?: boolean;
 }
+
+/** veículo de uma competição: carro RC ou kart 125 */
+export type Vehicle = 'rc' | 'kart';
+export const VEHICLE_LABELS: Record<Vehicle, string> = { rc: 'Carro RC', kart: 'Kart 125' };
+export const vehicleOf = (t: TrackOption | undefined): Vehicle => (t?.kart ? 'kart' : 'rc');
 
 /**
  * `<option>`s das pistas: as do jogo primeiro, as do editor num
- * `<optgroup label="Pistas personalizadas">` (nomes escapados: vêm do utilizador).
+ * `<optgroup label="Pistas personalizadas">` (nomes escapados: vêm do utilizador)
+ * e as de kart num `<optgroup label="Kart 125">`.
  */
 export function trackOptionsHtml(tracks: TrackOption[]): string {
   const opt = (t: TrackOption) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`;
-  const custom = tracks.filter((t) => isCustomId(t.id));
-  const builtIn = tracks.filter((t) => !isCustomId(t.id));
-  return builtIn.map(opt).join('') + (custom.length ? `<optgroup label="Pistas personalizadas">${custom.map(opt).join('')}</optgroup>` : '');
+  const group = (label: string, list: TrackOption[]) => (list.length ? `<optgroup label="${label}">${list.map(opt).join('')}</optgroup>` : '');
+  const rc = tracks.filter((t) => !t.kart);
+  const custom = rc.filter((t) => isCustomId(t.id));
+  const builtIn = rc.filter((t) => !isCustomId(t.id));
+  const kart = tracks.filter((t) => t.kart);
+  // só pistas de kart (competição de kart): sem grupo
+  if (!rc.length) return kart.map(opt).join('');
+  return builtIn.map(opt).join('') + group('Pistas personalizadas', custom) + group('Kart 125', kart);
 }
 
 /** o que o ecrã de configuração edita; guarda-se para a próxima competição */
@@ -100,11 +113,14 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
   });
   const known = (id: unknown): id is string => typeof id === 'string' && tracks.some((t) => t.id === id);
   const trackId = known(raw.trackId) ? raw.trackId : d.trackId;
+  // a competição é toda com o mesmo veículo: o da pista da 1.ª manga
+  const vehicle = vehicleOf(tracks.find((t) => t.id === trackId));
+  const fits = (id: unknown): id is string => known(id) && vehicleOf(tracks.find((t) => t.id === id)) === vehicle;
   // configurações gravadas antes da pista por manga: todas na pista que havia
   const heatTracks: string[] = [];
   for (let h = 0; h < MAX_HEATS; h++) {
     const t = raw.tracks?.[h];
-    heatTracks.push(known(t) ? t : h === 0 || !raw.tracks ? trackId : heatTracks[h - 1]);
+    heatTracks.push(fits(t) ? t : h === 0 || !raw.tracks ? trackId : heatTracks[h - 1]);
   }
   return {
     trackId: heatTracks[0],
@@ -201,7 +217,10 @@ export function renderSetup(
   tracks: TrackOption[],
   on: { start: (s: SetupState) => void; back: () => void },
 ): void {
-  const trackOptions = trackOptionsHtml(tracks);
+  const vehicleTracks = (v: Vehicle) => tracks.filter((t) => vehicleOf(t) === v);
+  const vehicles = (Object.keys(VEHICLE_LABELS) as Vehicle[]).filter((v) => vehicleTracks(v).length > 0);
+  const vehicleNow = () => vehicleOf(tracks.find((t) => t.id === state.tracks[0]));
+  let trackOptions = trackOptionsHtml(vehicleTracks(vehicleNow()));
   root.innerHTML = `
     <form class="setup" novalidate>
       <header class="screen-head">
@@ -209,6 +228,9 @@ export function renderSetup(
         <h2>Competição</h2>
       </header>
       <div class="setup-grid">
+        <label title="Carro RC ou kart 125: todas as mangas com o mesmo veículo">Veículo <select name="vehicle">${vehicles
+          .map((v) => `<option value="${v}">${esc(VEHICLE_LABELS[v])}</option>`)
+          .join('')}</select></label>
         <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>
         <label>Fantasmas <select name="ghosts">${(Object.keys(GHOST_MODE_LABELS) as GhostMode[])
           .map((g) => `<option value="${g}">${esc(GHOST_MODE_LABELS[g])}</option>`)
@@ -236,6 +258,15 @@ export function renderSetup(
 
   const form = root.querySelector('form') as HTMLFormElement;
   const trackSel = form.elements.namedItem('track') as HTMLSelectElement;
+  const vehicleSel = form.elements.namedItem('vehicle') as HTMLSelectElement;
+  vehicleSel.value = vehicleNow();
+  vehicleSel.disabled = vehicles.length < 2;
+  /** as listas de pistas mostram só as do veículo escolhido */
+  const fillTrackSel = () => {
+    trackOptions = trackOptionsHtml(vehicleTracks(vehicleNow()));
+    trackSel.innerHTML = `<option value="" disabled>Várias pistas</option>${trackOptions}`;
+    trackSel.disabled = vehicleTracks(vehicleNow()).length < 2;
+  };
   const ghostSel = form.elements.namedItem('ghosts') as HTMLSelectElement;
   const playersEl = form.querySelector('.players') as HTMLElement;
   const summary = form.querySelector('.summary') as HTMLElement;
@@ -245,8 +276,8 @@ export function renderSetup(
     const used = state.tracks.slice(0, state.heats);
     trackSel.value = used.every((id) => id === used[0]) ? used[0] : '';
   };
+  fillTrackSel();
   syncTrackSel();
-  trackSel.disabled = tracks.length < 2;
   ghostSel.value = state.ghosts;
   const orderSel = form.elements.namedItem('startOrder') as HTMLSelectElement;
   orderSel.value = state.startOrder;
@@ -311,7 +342,7 @@ export function renderSetup(
             : `Manga ${h + 1}: sentido ${rev ? 'invertido' : 'normal'}`;
           return `<div class="heat-row">
           <span class="num">${h + 1}</span>
-          <select data-heat="${h}" aria-label="Pista da manga ${h + 1}"${tracks.length < 2 ? ' disabled' : ''}>${trackOptions}</select>
+          <select data-heat="${h}" aria-label="Pista da manga ${h + 1}"${vehicleTracks(vehicleNow()).length < 2 ? ' disabled' : ''}>${trackOptions}</select>
           <span class="mult" title="Pontos a dobrar nesta manga"></span>
           <button type="button" class="dir-chip${rev || flip ? ' rev' : ''}${flip ? ' flip' : ''}" data-h="${h}" aria-pressed="${rev || flip}" title="${title} (clica para trocar)">${label}</button>
         </div>`;
@@ -379,7 +410,13 @@ export function renderSetup(
   });
   form.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
-    if (t === trackSel && trackSel.value) {
+    if (t === vehicleSel) {
+      // outro veículo: todas as mangas na primeira pista dele
+      const first = vehicleTracks(vehicleSel.value as Vehicle)[0];
+      if (first) state.tracks.fill(first.id);
+      fillTrackSel();
+      renderHeats();
+    } else if (t === trackSel && trackSel.value) {
       state.tracks.fill(trackSel.value);
       renderHeats();
     } else if (t instanceof HTMLSelectElement && t.dataset.heat != null) {

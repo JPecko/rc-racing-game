@@ -14,7 +14,7 @@ import { createTrackEditor, type EditorHost } from './editor/editor';
 import { audio, SOUND_LEVEL_LABELS, type SoundLevel } from './audio/audio';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
-import { blurActive, esc } from './ui/html';
+import { blurActive } from './ui/html';
 import { enhanceSelects } from './ui/select';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
 import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
@@ -27,7 +27,10 @@ const params = new URLSearchParams(location.search);
 enhanceSelects();
 
 /** pistas que se podem escolher: as do jogo e as do editor (lidas de cada vez: podem mudar) */
-const trackOptions = (): TrackOption[] => allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
+const trackOptions = (): TrackOption[] => [
+  ...allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier })),
+  ...KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true })),
+];
 
 const menu = $('menu');
 const nameInput = $<HTMLInputElement>('menu-name');
@@ -76,9 +79,8 @@ const trackSel = $<HTMLSelectElement>('menu-track-select');
 const taTrack = () => trackById(trackSel.value) ?? SAMPLE_TRACK;
 /** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
 function fillTrackSelect(want: string | null): void {
-  // kart (protótipo, fase 2 do docs/plano-kart.md): só no contra-relógio, num grupo à parte
-  const kart = KART_TRACKS.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
-  trackSel.innerHTML = trackOptionsHtml(trackOptions()) + `<optgroup label="Kart 125 (protótipo)">${kart}</optgroup>`;
+  // as pistas de kart vêm no grupo "Kart 125"
+  trackSel.innerHTML = trackOptionsHtml(trackOptions());
   trackSel.value = (trackById(want) ?? SAMPLE_TRACK).id;
   $('menu-track').textContent = taTrack().name;
 }
