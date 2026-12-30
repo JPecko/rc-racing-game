@@ -6,7 +6,7 @@ import { L } from './kit';
  * Texturas procedimentais do kart v2, geradas uma vez (cache do módulo) e
  * partilhadas por todos os karts (jogador e fantasma):
  *
- * - **mecânica**: duas texturas em camadas (DataArrayTexture 256² × 16), uma
+ * - **mecânica**: duas texturas em camadas (DataArrayTexture 256² × 17), uma
  *   camada por classe de material (ver `L` em kit.ts):
  *     A = (albedo/1.5, rugosidade [0.5 = a do vértice], metal [0.5 = × 1], máscara de desgaste)
  *     B = (normal x, normal y, altura/cavidade, 1)
@@ -22,7 +22,7 @@ import { L } from './kit';
  */
 
 const S = 256;
-const LAYERS = 16;
+const LAYERS = 17;
 
 interface LayerMaps {
   lum: Float32Array;
@@ -363,6 +363,28 @@ function buildLayer(l: number, b: Base): LayerMaps {
         lum[i] = 1 + (n - 0.5) * 0.12;
       });
       bump = 0.7;
+      break;
+    }
+    case L.SUEDE: {
+      // camurça: pelo fino e curto deitado ao longo de u, borbotos, e a costura
+      // a meio (v = 0,5: o punho põe-na do lado de dentro do aro) com os furos
+      // da agulha dos dois lados; a máscara marca o pelo gasto pela palma
+      const holes = blank();
+      for (let x = 0; x < S; x += 9) for (const dy of [-7, 7]) blob(holes, x + (dy > 0 ? 4 : 0), S / 2 + dy, 1.3, 1);
+      const pill = blank();
+      for (let k = 0; k < 220; k++) blob(pill, rnd() * S, rnd() * S, 0.6 + rnd() * 1.2, 0.4 + rnd() * 0.6);
+      each((i, x, y) => {
+        const fib = at(b.fine, x >> 1, y, o, 0) * 0.6 + at(b.fine, x, y, o + 5, 3) * 0.4;
+        const nap = at(b.f32, x >> 2, y, o, 7);
+        const dy = Math.abs(y - S / 2);
+        const seam = Math.max(0, 1 - dy / 3.5);
+        height[i] = 0.5 + (fib - 0.5) * 0.45 + pill[i] * 0.12 - seam * 0.5 - holes[i] * 0.3;
+        rough[i] = 0.5 + (nap - 0.5) * 0.12 - pill[i] * 0.04;
+        lum[i] = 1 + (fib - 0.5) * 0.22 + (nap - 0.5) * 0.18 - seam * 0.35 - holes[i] * 0.4;
+        metal[i] = 0;
+        mask[i] = Math.min(1, Math.max(0, at(b.med, x, y, o, 11) - 0.5) * 0.9 + pill[i] * 0.2);
+      });
+      bump = 1.1;
       break;
     }
     case L.GRIME: {

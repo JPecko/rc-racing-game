@@ -6,11 +6,15 @@ import { ghostify } from './car/materials';
 import { HIP_PIVOT } from './kart/driver';
 import { KartDriverRig } from './kart/driverRig';
 import { createDecalAtlas } from './kart/kartDecals';
-import { createBodyworkMaterial, createMechMaterial, createTwistDepthMaterial, createTyreMaterial, newTwist, type TwistUniform, type TyreUniforms } from './kart/kartMaterials';
+import { createBodyworkMaterial, createMechMaterial, createTwistDepthMaterial, createTyreMaterial, newFrontShake, newTwist, type FrontShake, type TwistUniform, type TyreUniforms } from './kart/kartMaterials';
+import { CockpitShake } from './kart/dash/cockpitShake';
+import { DashDisplay } from './kart/dash/dashDisplay';
+import { tune } from './kart/tuning';
 import { KINGPIN_Z, RIM_R, TYRE_GROW, buildKart, kingpinAxis, type ChainPath } from './kart/kartModel';
 import type { DriverFrame, DriverRig, KartAnchors } from './kart/rig';
 import type { FollowContext } from './vehicleMesh';
 import type { DashData } from '../game/dashData';
+import { FACE_X, FACE_Y } from './kart/dash/spec';
 
 /** o volante roda este múltiplo do ângulo das rodas (≈ 75° a fundo) */
 const STEER_RATIO = 3;
@@ -47,6 +51,8 @@ const MAX_RPM = 16000;
 const PEDAL_TRAVEL = 0.35;
 /** x onde fica o volante/coluna para a torção (a coluna é rígida) */
 const STEER_TWIST_X = 0.45;
+/** painel: inclinação no suporte (rad, + = o vidro olha mais para cima) */
+const DASH_TILT = tune('painel: montagem', 'inclinação (rad)', 0.06, -0.4, 0.5, 0.005);
 
 /** ?lift=0|1|both força a roda de trás no ar (esquerda, direita) — capturas de ecrã */
 const LIFT_DEBUG = ((): number | null => {
@@ -108,6 +114,15 @@ export class KartMesh {
   private readonly steerFront = new THREE.Group();
   private readonly pedalFront = new THREE.Group();
   private readonly steerRot = new THREE.Group();
+  /** vibração do volante (entre a base da coluna e a rotação: as mãos seguem-na pelos anchors) */
+  private readonly wheelShake = new THREE.Group();
+  /** painel no suporte (vibra em relação ao volante) */
+  private readonly dashGroup = new THREE.Group();
+  private readonly dashPivot: THREE.Vector3;
+  private readonly colPivot: THREE.Vector3;
+  readonly dashDisplay: DashDisplay;
+  private readonly shake: CockpitShake;
+  private readonly frontShake: FrontShake | null;
   private readonly pedalGroups: THREE.Group[] = [];
   private readonly tieRods: THREE.InstancedMesh;
   private readonly engineGroup = new THREE.Group();
@@ -166,7 +181,7 @@ export class KartMesh {
     this.params = p;
     const eye = new THREE.Vector3(onboard.x, onboard.y, onboard.z);
     const geo = buildKart(p);
-    this.geometries.push(geo.chassis, geo.bodywork, geo.fastener, geo.engine, geo.drive, geo.clutch, geo.chainLink, geo.axleSpin, geo.steering, geo.tieRod, geo.spindle, geo.tyreFront, geo.tyreRear, geo.rimFront, geo.rimRear);
+    this.geometries.push(geo.chassis, geo.bodywork, geo.fastener, geo.engine, geo.drive, geo.clutch, geo.chainLink, geo.axleSpin, geo.steering, geo.dash, geo.tieRod, geo.spindle, geo.tyreFront, geo.tyreRear, geo.rimFront, geo.rimRear);
     for (const pd of geo.pedals) this.geometries.push(pd.geo);
     this.engineOrigin = geo.engineOrigin.clone();
     this.hubRest = geo.wheelHub.clone();
@@ -179,14 +194,16 @@ export class KartMesh {
     this.chain = geo.chain;
     this.chainPath = new ChainSampler(geo.chain);
     this.driveRatio = geo.chain.r2 / geo.chain.r1;
-    const r = geo.wheelRadius * 0.98;
+    this.dashPivot = geo.dashPivot.clone();
+    this.colPivot = new THREE.Vector3(-geo.columnLength, 0, 0);
     this.anchors = {
       hip: HIP_PIVOT.clone(),
       steeringHub: geo.wheelHub.clone(),
       steeringBasis: geo.wheelBasis.clone(),
       steeringRadius: geo.wheelRadius,
-      // mãos a "9 e 3" no aro (o +Z do volante é a esquerda do piloto)
-      grips: [new THREE.Vector3(0, 0.03, r), new THREE.Vector3(0, 0.03, -r)],
+      steeringRimThickness: geo.wheelThickness,
+      // mãos a "9 e 3" nos punhos, ao centro do tubo (o +Z do volante é a esquerda do piloto)
+      grips: [geo.wheelGrips[0].clone(), geo.wheelGrips[1].clone()],
       brakePedal: geo.pedals[0].contact.clone(),
       throttlePedal: geo.pedals[1].contact.clone(),
       pedalTravel: PEDAL_TRAVEL,
@@ -202,11 +219,12 @@ export class KartMesh {
       return m;
     };
     this.twist = newTwist();
-    const mechBody = keep(createMechMaterial(this.twist), true);
+    this.frontShake = ghost ? null : newFrontShake();
+    const mechBody = keep(createMechMaterial(this.twist, this.frontShake), true);
     const mech = keep(createMechMaterial(null), true);
     const decals = createDecalAtlas(number);
     this.textures.push(decals.texture);
-    const bodywork = keep(createBodyworkMaterial(color, this.twist, decals), true, true);
+    const bodywork = keep(createBodyworkMaterial(color, this.twist, decals, this.frontShake), true, true);
     const depth = ghost ? null : createTwistDepthMaterial(this.twist);
     if (depth) this.materials.push(depth);
 
@@ -247,15 +265,27 @@ export class KartMesh {
     this.chainMesh.frustumCulled = false;
     this.body.add(this.chainMesh);
 
-    // direção: frente do chassis (torcida) → base (orientação da coluna) → rotação à volta da coluna
+    // direção: frente do chassis (torcida) → base (orientação da coluna) → vibração → rotação à volta da coluna
     this.steerFront.matrixAutoUpdate = false;
     this.body.add(this.steerFront);
     const steer = new THREE.Group();
     steer.position.copy(geo.wheelHub);
     steer.quaternion.setFromRotationMatrix(geo.wheelBasis);
-    steer.add(this.steerRot);
+    this.wheelShake.matrixAutoUpdate = false;
+    steer.add(this.wheelShake);
+    this.wheelShake.add(this.steerRot);
     this.steerFront.add(steer);
     mesh(geo.steering, mech, this.steerRot);
+    // painel (registador de dados) no suporte do volante: caixa + vidro/ecrã (dash/)
+    this.dashGroup.matrixAutoUpdate = false;
+    this.steerRot.add(this.dashGroup);
+    mesh(geo.dash, mech, this.dashGroup);
+    this.dashDisplay = new DashDisplay(ghost, p.maxRpm);
+    keep(this.dashDisplay.material, true);
+    this.dashDisplay.mesh.position.x = FACE_X;
+    this.dashDisplay.mesh.position.y = FACE_Y;
+    this.dashGroup.add(this.dashDisplay.mesh);
+    this.shake = new CockpitShake(hashString(number + 'shake'));
     this.tieRods = new THREE.InstancedMesh(geo.tieRod, mech, 2);
     this.tieRods.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.tieRods.frustumCulled = false;
@@ -326,7 +356,7 @@ export class KartMesh {
 
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = !ghost;
+        o.castShadow = !ghost && o !== this.dashDisplay.mesh;
         o.receiveShadow = !ghost;
       }
     });
@@ -558,11 +588,7 @@ export class KartMesh {
       const out = k === 0 ? this.anchors.brakePedal : this.anchors.throttlePedal;
       out.copy(this.pedalContact[k]).sub(this.pedalPivot[k]).applyAxisAngle(AXIS_Z, ang).add(this.pedalPivot[k]).applyMatrix4(this.pedalFront.matrix);
     }
-    // volante na frente torcida
-    this.anchors.steeringHub.copy(this.hubRest).applyMatrix4(this.steerFront.matrix);
-    this.anchors.steeringBasis.extractRotation(this.steerFront.matrix).multiply(this.basisRest);
-
-    // ---------------------------------------------------------------- piloto: o estado da condução (no fantasma só a pose)
+    // ---------------------------------------------------------------- estado da condução (no fantasma só a pose)
     const f = this.frame;
     f.steer = steer;
     f.steeringAngle = this.steerRot.rotation.x;
@@ -571,6 +597,37 @@ export class KartMesh {
     f.chassisTwist = tw.x;
     f.bodyPitch = bodyPitch;
     f.bodyRoll = bodyRoll;
+
+    // ---------------------------------------------------------------- cockpit: vibrações, painel
+    if (!f.ghost && dt > 0) {
+      this.shake.update(f, dt, this.dash != null);
+      this.dashDisplay.update(dt, rpm, f.throttle, f.speed, this.dash);
+    }
+    const sh = this.shake;
+    // volante: flexão à volta da chumaceira de baixo da coluna, depois rotação à volta da coluna
+    const S = this.wheelShake.matrix;
+    const pv = this.colPivot;
+    S.makeTranslation(pv.x, pv.y, pv.z)
+      .multiply(this.mA.makeRotationZ(sh.wheelRz))
+      .multiply(this.mA.makeRotationY(sh.wheelRy))
+      .multiply(this.mA.makeTranslation(-pv.x, -pv.y, -pv.z))
+      .multiply(this.mA.makeRotationX(sh.wheelRx));
+    this.wheelShake.matrixWorldNeedsUpdate = true;
+    const D = this.dashGroup.matrix;
+    D.makeTranslation(this.dashPivot.x, this.dashPivot.y + sh.dashTy, this.dashPivot.z)
+      .multiply(this.mA.makeRotationZ(DASH_TILT.value + sh.dashRz))
+      .multiply(this.mA.makeRotationX(sh.dashRx));
+    this.dashGroup.matrixWorldNeedsUpdate = true;
+    if (this.frontShake) {
+      this.frontShake.uShakeFrame.value.copy(sh.frame);
+      this.frontShake.uShakeNose.value.copy(sh.nose);
+      this.frontShake.uShakePanel.value.copy(sh.panel);
+    }
+    // volante na frente torcida, com a vibração (as mãos agarram-no onde ele está)
+    const Mh = this.mB.compose(this.hubRest, this.qA.setFromRotationMatrix(this.basisRest), this.sA.set(1, 1, 1)).multiply(S).premultiply(this.steerFront.matrix);
+    this.anchors.steeringHub.setFromMatrixPosition(Mh);
+    this.anchors.steeringBasis.extractRotation(Mh);
+
     if (this.frame.ghost) f.dt = 1 / 60;
     this.driver.update(f, this.anchors);
     f.dt = 0;
@@ -585,6 +642,8 @@ export class KartMesh {
 
   dispose(): void {
     this.driver.dispose();
+    this.dashDisplay.dispose();
+    this.shake.dispose();
     this.materials.forEach((m) => m.dispose());
     this.geometries.forEach((g) => g.dispose());
     this.textures.forEach((t) => t.dispose());
