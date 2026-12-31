@@ -441,3 +441,16 @@ Briefing (tu): "recriar o kartódromo do Oeste (KIRO) no Bombarral… decide tu 
 - **Bancadas descobertas:** o `planOpenStands` põe até três bancadas de alumínio (`buildOpenStand`) do lado de fora das curvas mais fechadas, só onde cabem.
 - **Custo:** ~4 ms por imagem junto à bancada principal (Chrome sem janela), dos quais 1,5 ms são sombras.
 - **Em aberto:** caras e roupa sem textura; as reações seguem só o kart do jogador.
+
+**Dois jogos: Karting e RC Racing (2026-12-31, e93c663, 099b817).** O jogo abre num ecrã de entrada onde se escolhe um dos dois; o Karting aparece primeiro e vem selecionado da primeira vez. Teclas: ←/→ e Enter, ou 1 (Karting) e 2 (RC).
+- **Cada jogo tem o seu:** logótipo e cor (laranja no Karting, amarelo no RC), pistas, menus e competição gravada.
+- **Código:** `src/game/gameKind.ts`. `gameKey()` dá as chaves de gravação: o RC fica com as `rc.…` antigas, o Karting usa `kart.…`. A competição que estava gravada passa sozinha para o jogo certo.
+- **Só num dos jogos:** o editor existe só no RC; as opções da câmara de bordo só no Karting.
+- **No menu:** o botão "Trocar de jogo" volta ao ecrã de entrada.
+- **Ligações diretas** (`?track=`, `?game=`, `?editor`, `?autostart`, `?race`) saltam o ecrã de entrada.
+
+**Menus só com o teclado (2026-12-31, 104085a)**, em `src/ui/keynav.ts`:
+- **Setas:** o foco passa ao controlo mais próximo nessa direção, pelo que se vê no ecrã. Funciona no menu, na configuração e nos ecrãs da competição.
+- **Separadores:** abrem-se ao chegar lá.
+- **Listas fechadas:** ←/→ mudam a opção. Nas marcadas com `data-nocycle` (os gráficos, que recarregam) não mudam. As listas abrem-se com Enter ou Espaço; ↑/↓ já não as abrem.
+- **Esc:** na configuração volta atrás; no menu continua a sessão em pausa ou, sem pausa, volta ao ecrã de entrada.
