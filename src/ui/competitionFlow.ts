@@ -69,6 +69,16 @@ export class CompetitionFlow {
   constructor(private readonly deps: FlowDeps) {
     this.comp = loadCompetition();
     this.ghosts = this.comp ? loadRaceGhosts() : emptyGhosts();
+    this.listen(deps);
+  }
+
+  /** trocou-se de jogo (RC Racing / Karting): a competição gravada é a desse jogo */
+  reload(): void {
+    this.comp = loadCompetition();
+    this.ghosts = this.comp ? loadRaceGhosts() : emptyGhosts();
+  }
+
+  private listen(deps: FlowDeps): void {
 
     deps.card.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');

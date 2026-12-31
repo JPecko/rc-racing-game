@@ -55,6 +55,7 @@ body {
 }
 /* com um menu aberto, o HUD sai de cena (não espreita por trás do painel) */
 body:has(#menu:not([hidden])) #hud,
+body:has(#picker:not([hidden])) #hud,
 body:has(#comp:not([hidden])) #hud,
 body:has(#editor:not([hidden])) #hud {
   opacity: 0;
@@ -627,6 +628,163 @@ body:has(#editor:not([hidden])) #hud {
 }
 
 /* ---------- menu principal: painel à esquerda, a pista fica à vista ---------- */
+
+/* Karting: laranja de bandeira de kartódromo em vez do amarelo das placas do RC */
+body[data-game='kart'] {
+  --accent: #ff7a2e;
+  --on-accent: #15181c;
+}
+
+/* ---------- ecrã de entrada: escolher o jogo ---------- */
+.picker-overlay {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(8, 11, 15, 0.35), rgba(8, 11, 15, 0.82) 75%),
+    rgba(8, 11, 15, 0.25);
+  padding: 24px;
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(900px, 100%);
+}
+.picker-eyebrow {
+  margin: 0;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.picker-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  width: 100%;
+}
+@media (max-width: 680px) {
+  .picker-cards {
+    grid-template-columns: 1fr;
+  }
+}
+.game-card {
+  --c: #ffd21f;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 26px 24px;
+  overflow: hidden;
+  text-align: left;
+  color: var(--fg);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(1.2);
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.game-card[data-game='kart'] {
+  --c: #ff7a2e;
+}
+.game-card.focus {
+  transform: translateY(-4px);
+  border-color: var(--c);
+  box-shadow:
+    0 0 0 1px var(--c),
+    0 28px 70px rgba(0, 0, 0, 0.55);
+}
+.game-card:focus-visible {
+  outline: none;
+}
+/* faixa de cima: xadrez e placa no RC, corretor vermelho e branco no kart */
+.game-art {
+  align-self: stretch;
+  height: 64px;
+  margin: 0 -26px 6px;
+  background:
+    linear-gradient(180deg, transparent 60%, rgba(0, 0, 0, 0.35)),
+    repeating-conic-gradient(#f2f2ee 0 25%, #15181c 0 50%) 0 0 / 22px 22px;
+  opacity: 0.9;
+}
+.game-card[data-game='rc'] .game-art {
+  background:
+    linear-gradient(100deg, var(--c) 0 38%, transparent 38.2%),
+    repeating-conic-gradient(#f2f2ee 0 25%, #15181c 0 50%) 0 0 / 22px 22px;
+}
+.game-card[data-game='kart'] .game-art {
+  background:
+    linear-gradient(100deg, var(--c) 0 38%, transparent 38.2%),
+    repeating-linear-gradient(115deg, #d8322a 0 26px, #f2f2ee 26px 52px);
+}
+.game-card .brand {
+  margin: 0;
+}
+.game-card .plate {
+  background: var(--c);
+  color: #15181c;
+}
+.game-tag {
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.game-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--mute);
+  font-size: 13.5px;
+}
+.game-card li::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 9px 1px 0;
+  background: var(--c);
+  transform: skewX(-14deg);
+}
+.game-go {
+  margin-top: 6px;
+  padding: 9px 18px;
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--fg);
+  font-weight: 700;
+  font-size: 14px;
+}
+.game-card.focus .game-go {
+  background: var(--c);
+  color: #15181c;
+}
+.picker-hint {
+  color: var(--mute);
+  font-size: 12.5px;
+}
+
+/* cabeçalho do menu: logótipo e "Trocar de jogo" */
+.brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.switch-game {
+  font-size: 12.5px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
 
 .menu-overlay {
   place-items: center start;
@@ -2349,4 +2507,11 @@ button:focus-visible {
   margin-top: 4px;
   font-size: 11px;
   color: var(--mute);
+}
+.game-card:hover {
+  background: var(--sheet);
+}
+/* campos escondidos (o veículo, quando o jogo só tem um) */
+.card label[hidden] {
+  display: none;
 }

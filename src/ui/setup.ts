@@ -17,6 +17,7 @@ import {
 } from '../game/competition';
 import { esc, safeColor } from './html';
 import { isCustomId } from '../track/customFormat';
+import { GAME_INFO, gameKey, gameKind } from '../game/gameKind';
 
 /** pista que se pode escolher na competição */
 export interface TrackOption {
@@ -76,7 +77,8 @@ export interface SetupState {
   points: PointsSystem;
 }
 
-const KEY = 'rc.competition.setup';
+/** a última configuração, uma por jogo (RC Racing / Karting) */
+const KEY_BASE = 'rc.competition.setup';
 
 const clamp = (v: unknown, lo: number, hi: number, def: number): number => {
   const n = Math.round(Number(v));
@@ -149,7 +151,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
 
 export function loadSetup(tracks: TrackOption[]): SetupState {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(gameKey(KEY_BASE));
     return normalize(raw ? (JSON.parse(raw) as Partial<SetupState>) : null, tracks);
   } catch {
     return normalize(null, tracks);
@@ -158,7 +160,7 @@ export function loadSetup(tracks: TrackOption[]): SetupState {
 
 export function saveSetup(s: SetupState): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(gameKey(KEY_BASE), JSON.stringify(s));
   } catch {
     /* sem espaço: ignora */
   }
@@ -233,11 +235,11 @@ export function renderSetup(
   root.innerHTML = `
     <form class="setup" novalidate>
       <header class="screen-head">
-        <p class="eyebrow">Nova competição</p>
+        <p class="eyebrow">Nova competição · ${esc(GAME_INFO[gameKind()].title)}</p>
         <h2>Competição</h2>
       </header>
       <div class="setup-grid">
-        <label title="Carro RC ou kart 125: todas as mangas com o mesmo veículo">Veículo <select name="vehicle">${vehicles
+        <label title="Carro RC ou kart 125: todas as mangas com o mesmo veículo"${vehicles.length < 2 ? ' hidden' : ''}>Veículo <select name="vehicle">${vehicles
           .map((v) => `<option value="${v}">${esc(VEHICLE_LABELS[v])}</option>`)
           .join('')}</select></label>
         <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>

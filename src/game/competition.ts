@@ -1,3 +1,4 @@
+import { gameKey } from './gameKind';
 import type { GhostLap } from './ghost';
 import { courseId, flipLap } from '../track/direction';
 
@@ -404,12 +405,37 @@ export function provisionalStandings(c: Competition, time: number | null): { row
 
 /* ---------- gravação (localStorage) ---------- */
 
-const KEY = 'rc.competition';
-const GHOSTS_KEY = 'rc.competition.ghosts';
+// uma competição gravada por jogo (RC Racing / Karting): ver gameKind.ts
+const KEY_BASE = 'rc.competition';
+const GHOSTS_BASE = 'rc.competition.ghosts';
+const keyNow = () => gameKey(KEY_BASE);
+const ghostsKeyNow = () => gameKey(GHOSTS_BASE);
+
+/**
+ * Antes de haver dois jogos havia uma só competição gravada (em `rc.…`). Se for de
+ * kart, passa para o lugar do Karting (com os fantasmas). Uma vez, à entrada.
+ */
+export function migrateCompetitionSlot(isKartTrack: (id: string) => boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(KEY_BASE);
+    const kartKey = KEY_BASE.replace(/^rc\./, 'kart.');
+    if (!raw || localStorage.getItem(kartKey)) return;
+    const c = JSON.parse(raw) as Competition;
+    if (c?.version !== 1 || !isKartTrack(heatTrack(c, 0).id)) return;
+    localStorage.setItem(kartKey, raw);
+    const g = localStorage.getItem(GHOSTS_BASE);
+    if (g) localStorage.setItem(GHOSTS_BASE.replace(/^rc\./, 'kart.'), g);
+    localStorage.removeItem(KEY_BASE);
+    localStorage.removeItem(GHOSTS_BASE);
+  } catch {
+    /* gravação ilegível: fica onde está */
+  }
+}
 
 export function saveCompetition(c: Competition): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(c));
+    localStorage.setItem(keyNow(), JSON.stringify(c));
   } catch {
     /* sem espaço: ignora */
   }
@@ -417,7 +443,7 @@ export function saveCompetition(c: Competition): void {
 
 export function loadCompetition(): Competition | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(keyNow());
     const c = raw ? (JSON.parse(raw) as Competition) : null;
     return c?.version === 1 ? c : null;
   } catch {
@@ -440,8 +466,8 @@ export function tracksInUse(): Set<string> {
 }
 
 export function clearCompetition(): void {
-  localStorage.removeItem(KEY);
-  localStorage.removeItem(GHOSTS_KEY);
+  localStorage.removeItem(keyNow());
+  localStorage.removeItem(ghostsKeyNow());
 }
 
 /**
@@ -466,7 +492,7 @@ const latestKey = (playerId: number, course: string) => `${playerId}@${course}`;
 
 export function loadRaceGhosts(): RaceGhosts {
   try {
-    const raw = localStorage.getItem(GHOSTS_KEY);
+    const raw = localStorage.getItem(ghostsKeyNow());
     return raw ? migrateGhosts(JSON.parse(raw)) : emptyGhosts();
   } catch {
     return emptyGhosts();
@@ -485,7 +511,7 @@ export function migrateGhosts(raw: { latest?: Record<string, GhostLap>; best?: G
 
 export function saveRaceGhosts(g: RaceGhosts): void {
   try {
-    localStorage.setItem(GHOSTS_KEY, JSON.stringify(g, (_k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
+    localStorage.setItem(ghostsKeyNow(), JSON.stringify(g, (_k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
   } catch {
     /* sem espaço: os fantasmas ficam só nesta sessão */
   }

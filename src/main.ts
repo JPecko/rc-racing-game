@@ -1,7 +1,8 @@
 import '@fontsource-variable/archivo/wdth.css';
 import '@fontsource-variable/archivo/wdth-italic.css';
 import { Game } from './game/game';
-import { isFinished, tracksInUse } from './game/competition';
+import { isFinished, migrateCompetitionSlot, tracksInUse } from './game/competition';
+import { GAME_INFO, gameKey, gameKind, setGameKind, type GameKind } from './game/gameKind';
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
@@ -26,11 +27,38 @@ const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 enhanceSelects();
 
-/** pistas que se podem escolher: as do jogo e as do editor (lidas de cada vez: podem mudar) */
-const trackOptions = (): TrackOption[] => [
-  ...allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier })),
-  ...KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true })),
-];
+/* ---------- os dois jogos: RC Racing e Karting ---------- */
+
+const GAME_KEY = 'app.game';
+const isKartTrack = (id: string | null) => !!id && KART_TRACKS.some((t) => t.id === id);
+// antes havia uma só competição gravada e uma só pista do contra-relógio: passam para o jogo certo
+migrateCompetitionSlot(isKartTrack);
+{
+  const old = localStorage.getItem('rc.timeAttack.track');
+  if (isKartTrack(old)) {
+    if (!localStorage.getItem('kart.timeAttack.track')) localStorage.setItem('kart.timeAttack.track', old as string);
+    localStorage.removeItem('rc.timeAttack.track');
+  }
+}
+/** o jogo de entrada: ?game=rc|kart, o de ?track=, o RC com ?editor, senão o último */
+const askedGame = params.get('game');
+const initialGame: GameKind =
+  askedGame === 'kart' || askedGame === 'rc'
+    ? askedGame
+    : params.get('track')
+      ? isKartTrack(params.get('track')) ? 'kart' : 'rc'
+      : params.has('editor')
+        ? 'rc'
+        : localStorage.getItem(GAME_KEY) === 'kart'
+          ? 'kart'
+          : 'rc';
+setGameKind(initialGame);
+
+/** pistas do jogo atual: no RC as do jogo e as do editor (lidas de cada vez: podem mudar); no Karting os kartódromos */
+const trackOptions = (): TrackOption[] =>
+  gameKind() === 'kart'
+    ? KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true }))
+    : allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');
 const nameInput = $<HTMLInputElement>('menu-name');
@@ -71,20 +99,23 @@ mountOnboardSettings($('menu-onboard-fields'));
 
 /** sentido do contra-relógio (melhor volta e fantasma são de cada sentido) */
 const DIR_KEY = 'rc.timeAttack.direction';
+/** pista do contra-relógio: uma por jogo */
+const trackKey = () => gameKey('rc.timeAttack.track');
+const firstTrack = () => (gameKind() === 'kart' ? KART_TRACKS[0] : SAMPLE_TRACK);
+const inGame = (id: string | null | undefined) => !!id && trackOptions().some((t) => t.id === id);
 directionSel.value = localStorage.getItem(DIR_KEY) === 'reversed' ? 'reversed' : 'normal';
 
 /** pista do contra-relógio: ?track=<id>, ou a última escolhida */
-const TRACK_KEY = 'rc.timeAttack.track';
 const trackSel = $<HTMLSelectElement>('menu-track-select');
-const taTrack = () => trackById(trackSel.value) ?? SAMPLE_TRACK;
+const taTrack = () => (inGame(trackSel.value) ? trackById(trackSel.value) : null) ?? firstTrack();
 /** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
 function fillTrackSelect(want: string | null): void {
   // as pistas de kart vêm no grupo "Kart 125"
   trackSel.innerHTML = trackOptionsHtml(trackOptions());
-  trackSel.value = (trackById(want) ?? SAMPLE_TRACK).id;
+  trackSel.value = (inGame(want) ? trackById(want) : null)?.id ?? firstTrack().id;
   $('menu-track').textContent = taTrack().name;
 }
-fillTrackSelect(trackById(params.get('track'))?.id ?? localStorage.getItem(TRACK_KEY));
+fillTrackSelect(trackById(params.get('track'))?.id ?? localStorage.getItem(trackKey()));
 nameInput.value = settings.name;
 colorInput.value = settings.color;
 
@@ -99,12 +130,13 @@ document.addEventListener('keydown', (e) => {
 /* ---------- menu principal: separadores Contra-relógio / Competição ---------- */
 
 type MenuMode = 'timeAttack' | 'competition';
-const MODE_KEY = 'rc.menu.mode';
-let mode: MenuMode = localStorage.getItem(MODE_KEY) === 'competition' ? 'competition' : 'timeAttack';
+const modeKey = () => gameKey('rc.menu.mode');
+const savedMode = (): MenuMode => (localStorage.getItem(modeKey()) === 'competition' ? 'competition' : 'timeAttack');
+let mode: MenuMode = savedMode();
 
 function setMode(m: MenuMode): void {
   mode = m;
-  localStorage.setItem(MODE_KEY, m);
+  localStorage.setItem(modeKey(), m);
   for (const k of ['timeAttack', 'competition'] as MenuMode[]) {
     $(`tab-${k}`).classList.toggle('active', k === m);
     $(`tab-${k}`).setAttribute('aria-selected', String(k === m));
@@ -163,8 +195,100 @@ compAbandonBtn.addEventListener('click', () => {
 function showMenu(): void {
   if (game) $('menu-best').textContent = formatTime(game.bestTime);
   setMode(mode);
+  picker.hidden = true;
   menu.hidden = false;
 }
+
+/** menus, pistas, competição gravada e cores do jogo `k` */
+function applyGame(k: GameKind): void {
+  setGameKind(k);
+  localStorage.setItem(GAME_KEY, k);
+  const info = GAME_INFO[k];
+  document.body.dataset.game = k;
+  document.title = info.title;
+  $('menu-plate').textContent = info.plate;
+  $('menu-word').textContent = info.word;
+  $('menu-brand').setAttribute('aria-label', info.title);
+  $('menu-ta-sub').textContent = info.timeAttack;
+  $('menu-comp-sub').textContent = info.competition;
+  // o editor desenha pistas de RC; a câmara de bordo é do kart
+  $('menu-editor').hidden = k === 'kart';
+  $('menu-onboard').hidden = k !== 'kart';
+  fillTrackSelect(localStorage.getItem(trackKey()));
+  mode = savedMode();
+  flow.reload();
+  const g = game;
+  if (g) {
+    if (g.trackDef !== taTrack()) g.loadTrack(taTrack(), true);
+    $('menu-best').textContent = formatTime(g.bestTime);
+  }
+  startBtn.textContent = 'Correr';
+  restartBtn.hidden = true;
+}
+
+/* ---------- ecrã de entrada ---------- */
+
+const picker = $('picker');
+const pickerCards = $('picker').querySelector('.picker-cards') as HTMLElement;
+const GAMES: GameKind[] = ['rc', 'kart'];
+pickerCards.innerHTML = GAMES.map((k) => {
+  const i = GAME_INFO[k];
+  return `<button type="button" class="game-card" data-game="${k}" role="radio">
+    <span class="game-art" aria-hidden="true"></span>
+    <span class="brand"><span class="plate">${i.plate}</span><span class="brand-word">${i.word}</span></span>
+    <span class="game-tag">${i.tagline}</span>
+    <ul>${i.features.map((f) => `<li>${f}</li>`).join('')}</ul>
+    <span class="game-go">Entrar</span>
+  </button>`;
+}).join('');
+let pickerFocus: GameKind = gameKind();
+const markPicker = () => {
+  for (const c of pickerCards.querySelectorAll<HTMLButtonElement>('.game-card')) {
+    const on = c.dataset.game === pickerFocus;
+    c.classList.toggle('focus', on);
+    c.setAttribute('aria-checked', String(on));
+  }
+  document.body.dataset.game = pickerFocus;
+};
+function showPicker(): void {
+  menu.hidden = true;
+  flow.hide();
+  pickerFocus = gameKind();
+  markPicker();
+  picker.hidden = false;
+  (pickerCards.querySelector(`[data-game="${pickerFocus}"]`) as HTMLButtonElement)?.focus({ preventScroll: true });
+}
+function choose(k: GameKind): void {
+  applyGame(k);
+  blurActive();
+  showMenu();
+}
+pickerCards.addEventListener('click', (e) => {
+  const c = (e.target as HTMLElement).closest<HTMLButtonElement>('.game-card');
+  if (c) choose(c.dataset.game as GameKind);
+});
+pickerCards.addEventListener('mouseover', (e) => {
+  const c = (e.target as HTMLElement).closest<HTMLButtonElement>('.game-card');
+  if (c && c.dataset.game !== pickerFocus) {
+    pickerFocus = c.dataset.game as GameKind;
+    markPicker();
+  }
+});
+window.addEventListener('keydown', (e) => {
+  if (picker.hidden || e.repeat) return;
+  if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Digit1' || e.code === 'Digit2') {
+    pickerFocus = e.code === 'Digit1' ? 'rc' : e.code === 'Digit2' ? 'kart' : pickerFocus === 'rc' ? 'kart' : 'rc';
+    markPicker();
+    (pickerCards.querySelector(`[data-game="${pickerFocus}"]`) as HTMLButtonElement)?.focus({ preventScroll: true });
+    e.preventDefault();
+  } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    // o mesmo Enter não pode chegar ao menu que se abre (arrancaria logo a corrida)
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    choose(pickerFocus);
+  }
+});
+$('menu-switch').addEventListener('click', showPicker);
 
 window.addEventListener('keydown', (e) => {
   if (menu.hidden || e.repeat || (e.code !== 'Enter' && e.code !== 'NumpadEnter')) return;
@@ -248,7 +372,10 @@ onCustomTracksChanged(() => fillTrackSelect(trackSel.value));
 
 /* ---------- ecrãs de depuração / capturas: ?screen=setup|handover|heat|final ---------- */
 
+applyGame(initialGame);
 const screen = params.get('screen');
+// à entrada escolhe-se o jogo, salvo nas ligações diretas (testes, capturas, ?track=, ?game=, ?editor)
+const direct = ['autostart', 'race', 'editor', 'game', 'track'].some((k) => params.has(k));
 if (screen) {
   menu.hidden = true;
   flow.persist = false;
@@ -272,10 +399,10 @@ if (screen) {
       flow.debugPause();
     } else flow.showSample(c, screen === 'final' ? 'final' : screen === 'heat' ? 'result' : 'handover', last);
   }
-} else {
+} else if (direct) {
   menu.hidden = false;
   setMode(mode);
-}
+} else showPicker();
 
 /**
  * Antes de construir a cena carregam-se os modelos digitalizados (árvores, pedras).
@@ -303,7 +430,7 @@ async function init(): Promise<void> {
   // o editor pode ter sido aberto enquanto o cenário carregava
   if (editor.isOpen) g.setSuspended(true);
   trackSel.addEventListener('change', () => {
-    localStorage.setItem(TRACK_KEY, trackSel.value);
+    localStorage.setItem(trackKey(), trackSel.value);
     g.loadTrack(taTrack());
     $('menu-track').textContent = taTrack().name;
     startBtn.textContent = 'Correr';
