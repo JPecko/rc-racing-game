@@ -8,6 +8,8 @@ export interface GhostLap {
   trackId: string;
   carName: string;
   color: string;
+  /** cores extra da pintura (kart: até 2, além de `color`) */
+  livery?: string[];
   time: number;
   sectors: number[];
   /** x, z, yaw, steer intercalados */
@@ -38,8 +40,8 @@ export class GhostRecorder {
     }
   }
 
-  finish(trackId: string, carName: string, color: string, time: number, sectors: number[]): GhostLap {
-    return { trackId, carName, color, time, sectors, frames: this.frames };
+  finish(trackId: string, carName: string, color: string, time: number, sectors: number[], livery?: string[]): GhostLap {
+    return { trackId, carName, color, ...(livery?.length ? { livery: [...livery] } : {}), time, sectors, frames: this.frames };
   }
 }
 

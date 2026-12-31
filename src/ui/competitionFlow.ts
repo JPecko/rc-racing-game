@@ -262,7 +262,7 @@ export class CompetitionFlow {
     try {
       game.startRun(
         {
-          player: { name: p.name, color: p.color },
+          player: { name: p.name, color: p.color, livery: p.livery ?? [] },
           laps: c.config.laps,
           ghosts: ghostsForRun(c, this.ghosts, p.id),
           rivals: ghostsForRun(c, this.ghosts, p.id, 'all'),

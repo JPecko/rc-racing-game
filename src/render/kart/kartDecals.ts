@@ -53,28 +53,108 @@ const FONT = 'system-ui, "Segoe UI", sans-serif';
 export interface KartDecals extends DecalAtlas {
   /** escreve o nome do piloto (ou da equipa) na carenagem; '' = só as marcas */
   setName(name: string): void;
+  /** cores extra da pintura (0 a 2; a principal é a do plástico) */
+  setLivery(colors: readonly string[]): void;
 }
 
-export function createDecalAtlas(number: string, name = ''): KartDecals {
+export function createDecalAtlas(number: string, name = '', livery: readonly string[] = []): KartDecals {
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d')!;
   const tex = canvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = 8;
   const rects = REGIONS.map((r) => new THREE.Vector4(r.px[0] / W, 1 - (r.px[1] + r.px[3]) / H, r.px[2] / W, r.px[3] / H));
-  let shown: string | null = null;
-  const setName = (n: string) => {
-    const clean = n.trim().toUpperCase().slice(0, 24);
-    if (clean === shown) return;
-    shown = clean;
-    drawAtlas(ctx, number, clean);
+  let shownName = name.trim().toUpperCase().slice(0, 24);
+  let shownLivery = livery.slice(0, 2);
+  let drawn = '';
+  const redraw = () => {
+    const key = shownName + '|' + shownLivery.join(',');
+    if (key === drawn) return;
+    drawn = key;
+    drawAtlas(ctx, number, shownName, shownLivery);
     tex.needsUpdate = true;
   };
-  setName(name);
-  return { texture: tex, rects, setName };
+  const setName = (n: string) => {
+    shownName = n.trim().toUpperCase().slice(0, 24);
+    redraw();
+  };
+  const setLivery = (colors: readonly string[]) => {
+    shownLivery = colors.slice(0, 2);
+    redraw();
+  };
+  redraw();
+  return { texture: tex, rects, setName, setLivery };
 }
 
-function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string): void {
+/**
+ * Pintura com as cores extra (por baixo dos autocolantes), desenhada em cada região
+ * em metros: com uma cor, faixas largas; com duas, a segunda faz os filetes e as pontas.
+ *  - pontões: uma onda larga que sobe de trás para a frente, com filete
+ *  - para-choques de trás: as pontas na cor 2 e um "V" ao centro
+ *  - nariz (frente e cima): uma flecha que aponta para a frente, com filetes
+ *  - painel frontal: a metade de baixo e uma faixa oblíqua
+ */
+function drawLivery(region: (i: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) => void, livery: readonly string[]): void {
+  if (!livery.length) return;
+  const c2 = livery[0];
+  const c3 = livery[1] ?? null;
+  const fillPath = (ctx: CanvasRenderingContext2D, pts: [number, number][], color: string) => {
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  /** faixa entre duas curvas y = f(x) (amostradas) */
+  const band = (ctx: CanvasRenderingContext2D, w: number, lo: (x: number) => number, hi: (x: number) => number, color: string) => {
+    const N = 40;
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= N; i++) pts.push([(w * i) / N, hi((w * i) / N)]);
+    for (let i = N; i >= 0; i--) pts.push([(w * i) / N, lo((w * i) / N)]);
+    fillPath(ctx, pts, color);
+  };
+  for (const side of [DECAL.POD_R, DECAL.POD_L]) {
+    region(side, (ctx, w, h) => {
+      // u = 0 é a traseira no pontão direito e a frente no esquerdo: s = 0 atrás, 1 à frente
+      const s = (x: number) => (side === DECAL.POD_R ? x / w : 1 - x / w);
+      // onda: baixa atrás, sobe à frente (a frente do pontão fica toda na cor 2)
+      const top = (x: number) => h * (0.42 + 0.5 * Math.pow(s(x), 1.6) + 0.05 * Math.sin(s(x) * Math.PI * 2));
+      band(ctx, w, () => -0.01, top, c2);
+      if (c3) band(ctx, w, (x) => top(x) + 0.008, (x) => top(x) + 0.022, c3);
+      else band(ctx, w, (x) => top(x) + 0.008, (x) => top(x) + 0.014, c2);
+    });
+  }
+  region(DECAL.REAR, (ctx, w, h) => {
+    const tip = 0.36;
+    fillPath(ctx, [[-0.01, -0.01], [tip, -0.01], [tip - 0.08, h + 0.01], [-0.01, h + 0.01]], c2);
+    fillPath(ctx, [[w + 0.01, -0.01], [w - tip, -0.01], [w - tip + 0.08, h + 0.01], [w + 0.01, h + 0.01]], c2);
+    const mid = w / 2;
+    fillPath(ctx, [[mid - 0.3, h + 0.01], [mid, 0.035], [mid + 0.3, h + 0.01], [mid + 0.22, h + 0.01], [mid, 0.075], [mid - 0.22, h + 0.01]], c3 ?? c2);
+    if (c3) {
+      fillPath(ctx, [[tip + 0.01, -0.01], [tip + 0.03, -0.01], [tip - 0.05, h + 0.01], [tip - 0.07, h + 0.01]], c3);
+      fillPath(ctx, [[w - tip - 0.01, -0.01], [w - tip - 0.03, -0.01], [w - tip + 0.05, h + 0.01], [w - tip + 0.07, h + 0.01]], c3);
+    }
+  });
+  region(DECAL.NOSE_TOP, (ctx, w, h) => {
+    // v = 0 à frente: flecha com a ponta à frente e os braços para trás, até aos pés
+    const mid = w / 2;
+    fillPath(ctx, [[mid, -0.02], [w + 0.01, h * 0.7], [w + 0.01, h + 0.01], [w - 0.12, h + 0.01], [mid, h * 0.32], [0.12, h + 0.01], [-0.01, h + 0.01], [-0.01, h * 0.7]], c2);
+    if (c3) {
+      fillPath(ctx, [[mid, h * 0.32], [w - 0.12, h + 0.01], [w - 0.16, h + 0.01], [mid, h * 0.4], [0.16, h + 0.01], [0.12, h + 0.01]], c3);
+    }
+  });
+  region(DECAL.NOSE_FRONT, (ctx, w, h) => {
+    const mid = w / 2;
+    fillPath(ctx, [[-0.01, -0.01], [w + 0.01, -0.01], [w + 0.01, h * 0.42], [mid + 0.14, h * 0.42], [mid, h * 0.95], [mid - 0.14, h * 0.42], [-0.01, h * 0.42]], c2);
+    if (c3) fillPath(ctx, [[-0.01, h * 0.42], [mid - 0.14, h * 0.42], [mid, h * 0.95], [mid + 0.14, h * 0.42], [w + 0.01, h * 0.42], [w + 0.01, h * 0.52], [mid + 0.17, h * 0.52], [mid, h * 1.08], [mid - 0.17, h * 0.52], [-0.01, h * 0.52]], c3);
+  });
+  region(DECAL.PANEL, (ctx, w, h) => {
+    fillPath(ctx, [[-0.01, -0.01], [w + 0.01, -0.01], [w + 0.01, h * 0.25], [-0.01, h * 0.5]], c2);
+    fillPath(ctx, [[-0.01, h * 0.58], [w + 0.01, h * 0.33], [w + 0.01, h * 0.4], [-0.01, h * 0.65]], c3 ?? c2);
+  });
+}
+
+function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string, livery: readonly string[] = []): void {
   ctx.clearRect(0, 0, W, H);
   const region = (i: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) => {
     const r = REGIONS[i];
@@ -135,6 +215,8 @@ function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string):
   };
   const logo = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number, align: CanvasTextAlign = 'left', color = '#fff') =>
     text(ctx, 'VELOX', x, y, size, { color, weight: 900, italic: true, align, stroke: 'rgba(0,0,0,0.75)' });
+
+  drawLivery(region, livery);
 
   // pontões: número na parte de trás, marca à frente, faixas em baixo
   for (const side of [DECAL.POD_R, DECAL.POD_L]) {

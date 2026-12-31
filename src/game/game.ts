@@ -342,8 +342,9 @@ export class Game {
     this.car = this.track.disc.createVehicle();
     this.carMesh.root.removeFromParent();
     this.carMesh.dispose();
-    this.carMesh = createVehicleMesh(this.track.disc, this.settings.color);
+    this.carMesh = createVehicleMesh(this.track.disc, this.race && this.runSpec ? this.runSpec.player.color : this.settings.color);
     this.carMesh.setName?.(this.race && this.runSpec ? this.runSpec.player.name : this.settings.name);
+    this.carMesh.setLivery?.(this.race && this.runSpec ? (this.runSpec.player.livery ?? []) : []);
     this.carMesh.setDash?.(this.hud.dash);
     this.vehicleHolder.add(this.carMesh.root);
     hideFromReflections(this.vehicleHolder);
@@ -394,6 +395,7 @@ export class Game {
     this.settings = settings;
     this.carMesh.setColor(settings.color);
     this.carMesh.setName?.(settings.name);
+    this.carMesh.setLivery?.([]);
     this.paused = false;
     this.lastFrame = performance.now();
     this.rig.cut();
@@ -427,6 +429,7 @@ export class Game {
     this.raceLaps.length = 0;
     this.carMesh.setColor(spec.player.color);
     this.carMesh.setName?.(spec.player.name);
+    this.carMesh.setLivery?.(spec.player.livery ?? []);
     this.addRaceGhosts(spec.ghosts, spec.rivals);
 
     this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
@@ -469,6 +472,7 @@ export class Game {
     for (const lap of all) {
       const mesh = createVehicleMesh(this.track.disc, lap.color, true);
       mesh.setName?.(lap.carName);
+      mesh.setLivery?.(lap.livery ?? []);
       // (os fantasmas ficam com o ambiente global: a sonda está no carro do jogador)
       hideFromReflections(mesh.root);
       mesh.setVisible(false);
@@ -504,6 +508,7 @@ export class Game {
     this.hud.setRaceMode(false);
     this.carMesh.setColor(this.settings.color);
     this.carMesh.setName?.(this.settings.name);
+    this.carMesh.setLivery?.([]);
     this.hud.setLaps(this.laps);
     this.hud.setLast(this.laps.at(-1)?.time ?? null);
     // fantasma e melhor volta do contra-relógio (o sentido pode ter mudado entretanto)
@@ -828,7 +833,7 @@ export class Game {
       }
       case 'finish': {
         const total = e.result.time ?? race.time;
-        this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.startReversed, race.flipAt > 0), spec.player.name, spec.player.color, total, [...e.result.laps]);
+        this.raceGhost = this.raceRecorder.finish(courseId(this.track.def.id, race.startReversed, race.flipAt > 0), spec.player.name, spec.player.color, total, [...e.result.laps], spec.player.livery);
         this.hud.toast(`Meta! Tempo total ${formatTime(total)}`, 2600);
         audio.cue('finish');
         break;

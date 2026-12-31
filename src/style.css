@@ -1673,6 +1673,48 @@ button:focus-visible {
   height: 36px;
   padding: 3px;
 }
+.player-row .livery {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  /* largura fixa (duas amostras): os nomes ficam alinhados com 1, 2 ou 3 cores */
+  width: 60px;
+}
+.player-row .lv-chip {
+  position: relative;
+  display: inline-flex;
+}
+.card .player-row .lv-chip input[type='color'] {
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+}
+.player-row .lv-rm {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 14px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.player-row .lv-chip:hover .lv-rm,
+.player-row .lv-rm:focus-visible {
+  opacity: 1;
+}
+.player-row .lv-add {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  border-style: dashed;
+}
 .heat-row .csel {
   flex: 1;
   min-width: 0;

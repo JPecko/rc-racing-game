@@ -1,6 +1,8 @@
 export interface PlayerSettings {
   name: string;
   color: string;
+  /** cores extra da pintura do kart (competição; 0 a 2) */
+  livery?: string[];
 }
 
 const KEY = 'rc.settings';

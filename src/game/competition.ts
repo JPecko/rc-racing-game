@@ -77,6 +77,13 @@ export interface Player {
   id: number;
   name: string;
   color: string;
+  /** cores extra da pintura do kart (0 a 2, além de `color`) */
+  livery?: string[];
+}
+
+/** cores extra da pintura: só cores #rrggbb, no máximo 2 */
+export function cleanLivery(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 2) : [];
 }
 
 /** pista de uma manga (o nome vai junto, para os ecrãs não dependerem do registo de pistas) */
@@ -164,6 +171,7 @@ export function createCompetition(config: CompetitionConfig, rng: Rng = Math.ran
     id,
     name: p.name.trim() || `Piloto ${id + 1}`,
     color: p.color || PLAYER_COLORS[id % PLAYER_COLORS.length],
+    livery: cleanLivery(p.livery),
   }));
   if (players.length === 0) throw new Error('A competição precisa de pelo menos um piloto');
   const cfg: CompetitionConfig = {

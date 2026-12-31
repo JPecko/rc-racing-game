@@ -13,6 +13,7 @@ import {
   type GhostMode,
   type StartOrder,
   heatTrack,
+  cleanLivery,
 } from '../game/competition';
 import { esc, safeColor } from './html';
 import { isCustomId } from '../track/customFormat';
@@ -58,7 +59,8 @@ export interface SetupState {
   /** quantos pilotos entram */
   count: number;
   /** sempre MAX_PLAYERS entradas: quem baixa de 4 para 2 pilotos e volta a 4 não perde os nomes */
-  players: { name: string; color: string }[];
+  /** `livery`: cores extra da pintura do kart (0 a 2, além de `color`) */
+  players: { name: string; color: string; livery: string[] }[];
   laps: number;
   heats: number;
   ghosts: GhostMode;
@@ -83,12 +85,18 @@ const clamp = (v: unknown, lo: number, hi: number, def: number): number => {
 
 const defaultName = (i: number) => `Piloto ${i + 1}`;
 
+/** luminância aproximada (0..1) de uma cor #rrggbb */
+const lum = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+};
+
 export function defaultSetup(trackId: string): SetupState {
   return {
     trackId,
     tracks: Array.from({ length: MAX_HEATS }, () => trackId),
     count: 2,
-    players: Array.from({ length: MAX_PLAYERS }, (_, i) => ({ name: defaultName(i), color: PLAYER_COLORS[i % PLAYER_COLORS.length] })),
+    players: Array.from({ length: MAX_PLAYERS }, (_, i) => ({ name: defaultName(i), color: PLAYER_COLORS[i % PLAYER_COLORS.length], livery: [] as string[] })),
     laps: 3,
     heats: 3,
     ghosts: 'all',
@@ -109,6 +117,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     return {
       name: typeof r?.name === 'string' ? r.name.slice(0, 16) : p.name,
       color: r?.color && safeColor(r.color) === r.color ? r.color : p.color,
+      livery: cleanLivery(r?.livery),
     };
   });
   const known = (id: unknown): id is string => typeof id === 'string' && tracks.some((t) => t.id === id);
@@ -157,7 +166,7 @@ export function saveSetup(s: SetupState): void {
 
 /** configuração com os mesmos pilotos e regras de uma competição (para "Nova competição") */
 export function setupFromCompetition(c: Competition, tracks: TrackOption[], base: SetupState): SetupState {
-  const players = base.players.map((p, i) => c.config.players[i] ?? p);
+  const players = base.players.map((p, i) => ({ ...p, ...c.config.players[i], livery: cleanLivery(c.config.players[i]?.livery ?? p.livery) }));
   return normalize(
     {
       trackId: c.config.trackId,
@@ -189,7 +198,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     trackId: heatTracks[0].id,
     trackName: heatTracks[0].name,
     heatTracks,
-    players: s.players.slice(0, s.count).map((p, id) => ({ id, name: p.name.trim() || defaultName(id), color: p.color })),
+    players: s.players.slice(0, s.count).map((p, id) => ({ id, name: p.name.trim() || defaultName(id), color: p.color, livery: [...p.livery] })),
     laps: s.laps,
     heats: s.heats,
     ghosts: s.ghosts,
@@ -354,14 +363,30 @@ export function renderSetup(
     syncTrackSel();
   };
 
+  /** cores extra da pintura (só no kart): uma amostra por cor, com ×, e um + enquanto houver lugar */
+  const liveryHtml = (i: number) => {
+    const lv = state.players[i].livery;
+    const chips = lv
+      .map(
+        (_, j) => `<span class="lv-chip">
+          <input type="color" data-i="${i}" data-l="${j}" aria-label="Cor ${j + 2} da pintura do piloto ${i + 1}" />
+          <button type="button" class="lv-rm" data-rm="${i}" data-l="${j}" title="Tirar a cor ${j + 2}" aria-label="Tirar a cor ${j + 2} da pintura do piloto ${i + 1}">×</button>
+        </span>`,
+      )
+      .join('');
+    const add = lv.length < 2 ? `<button type="button" class="lv-add" data-add="${i}" title="Juntar uma cor à pintura do kart (até 3)" aria-label="Juntar uma cor à pintura do piloto ${i + 1}">+</button>` : '';
+    return `<span class="livery">${chips}${add}</span>`;
+  };
   const renderPlayers = () => {
-    playersEl.classList.toggle('two-cols', state.count > 4);
+    const kart = vehicleNow() === 'kart';
+    playersEl.classList.toggle('two-cols', state.count > 4 && !kart);
     playersEl.innerHTML = state.players
       .slice(0, state.count)
       .map(
         (_, i) => `<div class="player-row">
           <span class="num">${i + 1}</span>
-          <input type="color" data-i="${i}" aria-label="Cor do piloto ${i + 1}" />
+          <input type="color" data-i="${i}" aria-label="Cor ${kart ? 'principal do kart' : 'do piloto'} ${i + 1}" />
+          ${kart ? liveryHtml(i) : ''}
           <input type="text" data-i="${i}" maxlength="16" placeholder="${defaultName(i)}" aria-label="Nome do piloto ${i + 1}" />
         </div>`,
       )
@@ -369,7 +394,8 @@ export function renderSetup(
     // valores pela propriedade: não passam por HTML
     for (const input of playersEl.querySelectorAll<HTMLInputElement>('input')) {
       const p = state.players[Number(input.dataset.i)];
-      input.value = input.type === 'color' ? p.color : p.name;
+      if (input.dataset.l != null) input.value = p.livery[Number(input.dataset.l)];
+      else input.value = input.type === 'color' ? p.color : p.name;
     }
   };
 
@@ -377,6 +403,18 @@ export function renderSetup(
     const btn = (e.target as HTMLElement).closest('button');
     if (!btn) return;
     if (btn.dataset.act === 'back') return on.back();
+    if (btn.dataset.add != null) {
+      const p = state.players[Number(btn.dataset.add)];
+      // a cor nova parte do branco ou do preto, o que contrastar com a principal
+      if (p.livery.length < 2) p.livery.push(p.livery.length === 0 ? (lum(p.color) > 0.6 ? '#141414' : '#f5f5f5') : lum(p.livery[0]) > 0.6 ? '#141414' : '#f5f5f5');
+      renderPlayers();
+      return;
+    }
+    if (btn.dataset.rm != null) {
+      state.players[Number(btn.dataset.rm)].livery.splice(Number(btn.dataset.l), 1);
+      renderPlayers();
+      return;
+    }
     if (btn.dataset.h != null) {
       const h = Number(btn.dataset.h);
       // normal → invertido → normal⇄invertido → invertido⇄normal → normal (sem inversão a meio com 1 volta)
@@ -404,7 +442,8 @@ export function renderSetup(
     const t = e.target as HTMLInputElement;
     if (t.dataset.i != null) {
       const p = state.players[Number(t.dataset.i)];
-      if (t.type === 'color') p.color = t.value;
+      if (t.dataset.l != null) p.livery[Number(t.dataset.l)] = t.value;
+      else if (t.type === 'color') p.color = t.value;
       else p.name = t.value;
     }
   });
@@ -416,6 +455,7 @@ export function renderSetup(
       if (first) state.tracks.fill(first.id);
       fillTrackSel();
       renderHeats();
+      renderPlayers();
     } else if (t === trackSel && trackSel.value) {
       state.tracks.fill(trackSel.value);
       renderHeats();

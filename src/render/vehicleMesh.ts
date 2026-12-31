@@ -23,6 +23,8 @@ export interface VehicleMesh {
   setColor(color: string): void;
   /** nome do piloto/equipa na carenagem (kart) */
   setName?(name: string): void;
+  /** cores extra da pintura (kart; 0 a 2, a principal é a de `setColor`) */
+  setLivery?(colors: readonly string[]): void;
   setVisible(v: boolean): void;
   setEnvMap(texture: THREE.Texture | null, intensity?: number): void;
   update(x: number, z: number, yaw: number, steer: number, wheelSpin: number[] | null, bodyPitch?: number, bodyRoll?: number, bodyHeave?: number): void;

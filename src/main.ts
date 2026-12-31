@@ -369,7 +369,7 @@ async function init(): Promise<void> {
     s.trackId = taTrack().id;
     s.tracks.fill(s.trackId);
     s.count = 1;
-    s.players[0] = { name: settings.name, color: settings.color };
+    s.players[0] = { name: settings.name, color: settings.color, livery: [] };
     s.laps = Number(race) || 3;
     s.heats = 1;
     s.ghosts = 'off';

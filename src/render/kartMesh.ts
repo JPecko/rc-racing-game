@@ -378,6 +378,10 @@ export class KartMesh {
     this.decals.setName(name);
   }
 
+  setLivery(colors: readonly string[]): void {
+    this.decals.setLivery(colors);
+  }
+
   setVisible(v: boolean): void {
     this.root.visible = v;
   }
