@@ -403,3 +403,14 @@ Briefing (tu): "recriar o kartódromo do Oeste (KIRO) no Bombarral… decide tu 
 - **Vento:** a altura da erva e das árvores para o balanço passou a contar a partir da base de cada objeto, e não de y = 0. Em encosta, os tufos subiam por cima do asfalto.
 - **Partida em rampa:** na contagem, o declive não empurra o kart (o piloto segura-o).
 - **Testes:** o `kart-test` faz a volta ao teclado também no KIRO (mediana 1:07,4, sem toques). `check-track` dá a pista válida, com um aviso aceite: a reta junto à meta tem 34 m, como no real.
+
+**Palmela com relevo (2026-12-31).** O piloto conhece a pista e lembrava-se de um "ligeiro desnível", sobretudo a descer entre as curvas 16 e 17. Essas curvas são as do mapa numerado e correspondem a T17–T18 no `check-track`.
+- **Dados:** EU-DEM 25 m, comparado com SRTM e ASTER; os três concordam na tendência.
+- **Perfil:** 6 chaves de `elevation` e cerca de 5 m de desnível, com rampas até 2,6 %.
+  - O ponto alto são as curvas 1–6.
+  - Da 8 à 15 desce aos poucos.
+  - A descida mais forte da segunda metade é da 16 para a 17.
+  - Da 17 à 21 fica plano em baixo.
+  - Sobe devagar pela reta da meta.
+- **Gancho norte:** o modelo mostra ali um buraco de 4–5 m, que deve ser copas de árvores ou erro do modelo. Foi tirado do perfil e do chão em volta (`venue.relief`, suavizado 3×3).
+- **Tempos:** a volta ao teclado no `kart-test` continua em 1:23,6.
