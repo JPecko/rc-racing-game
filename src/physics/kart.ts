@@ -62,6 +62,13 @@ export interface KartParams {
    */
   steerHeavyFactor: number;
   steerHeavySpeed: number; // m/s
+  /**
+   * Suavização do volante devagar (s): o ângulo pedido passa por um filtro com
+   * esta constante de tempo parado, a desaparecer até steerHeavySpeed; com a
+   * rampa do comando dá um movimento em "S" (arranca e chega com suavidade) em
+   * vez de uma rampa seca. Só ao virar: o regresso ao centro fica rápido.
+   */
+  steerLowSmooth: number;
 
   // --- motor e transmissão ---
   /** binário na cambota (N·m) por rpm, por ordem crescente de rpm */
@@ -154,8 +161,11 @@ export const KART_125: KartParams = {
   steerReturnRate: 10,
   steerReturnServo: 6,
   steerReleaseDelay: 0.07,
-  steerHeavyFactor: 0.55,
-  steerHeavySpeed: 12,
+  // devagar há muita brecagem: a mão leva ~0,65 s até ao batente parado (era ~0,33 s, nervoso),
+  // ~0,5 s a 10 km/h, ~0,34 s a 20 km/h; de 36 km/h para cima igual a antes
+  steerHeavyFactor: 0.4,
+  steerHeavySpeed: 10,
+  steerLowSmooth: 0.14,
 
   torqueCurve: [
     [2000, 7],
@@ -230,6 +240,8 @@ export class Kart implements Vehicle {
   yawRate = 0;
   steer = 0;
   steerCmd = 0;
+  /** ângulo pedido depois da suavização de baixa velocidade (rad) */
+  private steerTarget = 0;
   throttle = 0;
   brake = 0;
   bodyPitch = 0;
@@ -304,7 +316,7 @@ export class Kart implements Vehicle {
     this.z = z;
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = 0;
-    this.steer = this.steerCmd = this.throttle = this.brake = 0;
+    this.steer = this.steerCmd = this.steerTarget = this.throttle = this.brake = 0;
     this.handsOff = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
@@ -358,7 +370,12 @@ export class Kart implements Vehicle {
     const heavy = p.steerHeavyFactor + (1 - p.steerHeavyFactor) * smoothstep(0, p.steerHeavySpeed, Math.abs(u0));
     const inRate = (baseRate * (returning ? 1 : heavy)) / (1 + Math.abs(u0) / p.steerInputFalloff);
     this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
-    const target = clamp(this.steerCmd * steerMax, -p.maxSteer, p.maxSteer);
+    const raw = clamp(this.steerCmd * steerMax, -p.maxSteer, p.maxSteer);
+    // devagar, ao virar: filtro de 1.ª ordem por cima da rampa (movimento em "S"); a voltar ao centro, direto
+    const tau = p.steerLowSmooth * (1 - smoothstep(0, p.steerHeavySpeed, Math.abs(u0)));
+    const away = Math.abs(raw) > Math.abs(this.steerTarget) && raw * this.steerTarget >= 0;
+    this.steerTarget = away && tau > 1e-4 ? this.steerTarget + (raw - this.steerTarget) * (1 - Math.exp(-dt / tau)) : raw;
+    const target = this.steerTarget;
     const ds = target - this.steer;
     const toCentre = ds * this.steer < 0;
     const maxDs = (toCentre ? p.steerRate + (p.steerReturnServo - p.steerRate) * released : p.steerRate) * dt;
