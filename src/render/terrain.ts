@@ -263,6 +263,8 @@ function reliefBase(track: Track, plan: EnvPlan, R: Relief, x0: number, z0: numb
   }
   const R2 = 2 * track.disc.track.barrierRadius;
   const out = new Float32Array(B);
+  // núcleo da faixa da pista (até às barreiras e 4 m por fora): aí só manda a pista
+  const core = new Float32Array(N * N);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const x = x0 + i * CELL, z = z0 + j * CELL;
@@ -279,8 +281,9 @@ function reliefBase(track: Track, plan: EnvPlan, R: Relief, x0: number, z0: numb
       const edge = Math.max(track.barrierAt(bs, 1), track.barrierAt(bs, -1)) + R2;
       // à altura do piso até 4 m por fora das barreiras, e transição de ~14 m até ao relevo
       const w = 1 - smoothstep(edge + 4, edge + 18, d);
-      // uns centímetros abaixo do piso: a grelha do chão (4 m) não fura o asfalto onde a pista sobe e curva
-      if (w > 0) out[j * N + i] = B[j * N + i] * (1 - w) + (track.py[bs] - 0.04) * w;
+      core[j * N + i] = 1 - smoothstep(edge, edge + 4, d);
+      // uns centímetros abaixo do piso (mais nas rampas): a grelha do chão (4 m) não fura o asfalto onde a pista sobe e curva
+      if (w > 0) out[j * N + i] = B[j * N + i] * (1 - w) + (track.py[bs] - 0.04 - 0.6 * Math.abs(track.grade[bs])) * w;
     }
   }
   // plataformas: edifícios, pavimentos, tendas e bancada à altura média do chão por baixo
@@ -307,7 +310,8 @@ function reliefBase(track: Track, plan: EnvPlan, R: Relief, x0: number, z0: numb
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const x = x0 + i * CELL, z = z0 + j * CELL;
       const d = polyDistance(p.pts, x, z);
-      const w = 1 - smoothstep(0, p.m, d);
+      // uma plataforma junto à pista (paddock, boxes) não sobe o chão por cima do asfalto
+      const w = (1 - smoothstep(0, p.m, d)) * (1 - core[j * N + i]);
       if (w > 0) out[j * N + i] = out[j * N + i] * (1 - w) + level * w;
     }
   }
