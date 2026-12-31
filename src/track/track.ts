@@ -64,9 +64,9 @@ export interface TrackDef {
  */
 export interface TrackVenue {
   /** edifícios: planta (polígono), altura (m) e cor do telhado */
-  buildings?: { pts: [number, number][]; height: number; roof?: string; wall?: string }[];
+  buildings?: { pts: [number, number][]; height: number; roof?: string; wall?: string; kind?: BuildingKind; tower?: boolean; name?: string }[];
   /** áreas pavimentadas pintadas no chão (paddock, parques): polígono e cor */
-  paved?: { pts: [number, number][]; color: string }[];
+  paved?: { pts: [number, number][]; color: string; kind?: PavedKind }[];
   /** faixas pavimentadas pintadas no chão (outras pistas, ligações, caminhos): linha, largura e cor; `closed` fecha a linha */
   lanes?: { pts: [number, number][]; width: number; color: string; closed?: boolean }[];
   /** bancada de espetadores: centro, comprimento (m) e o ponto para onde está virada */
@@ -96,6 +96,16 @@ export interface TrackVenue {
    */
   relief?: { x0: number; z0: number; step: number; n: number; h: number[] };
 }
+
+/**
+ * Arquitetura de um edifício do recinto (render/facility): boxes com portas de enrolar,
+ * secretariado, direção de prova (último piso envidraçado), torre, bar, pavilhão de
+ * chapa, armazém, alpendre aberto, casa de campo. Sem ele adivinha-se pela planta.
+ */
+export type BuildingKind = 'boxes' | 'office' | 'control' | 'tower' | 'restaurant' | 'pavilion' | 'shed' | 'canopy' | 'house';
+
+/** uso de uma área pavimentada: parque de estacionamento (lugares pintados, carros) ou paddock (reboques, carrinhas) */
+export type PavedKind = 'parking' | 'paddock';
 
 /** usos do solo do recinto: seara (restolho), vinha, pomar (filas de árvores de fruto), montado (relva seca com sobreiros), prado, central solar */
 export type VenueAreaKind = 'farmland' | 'vineyard' | 'orchard' | 'grassland' | 'meadow' | 'solar';

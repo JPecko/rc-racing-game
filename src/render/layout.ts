@@ -1,5 +1,5 @@
 import { raceSpeed } from './trackWear';
-import { type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
+import { type BuildingKind, type PavedKind, type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -119,9 +119,9 @@ export interface EnvPlan {
   /** kart: tendas das equipas no paddock */
   kartPits: (Frame & { color: string })[];
   /** edifícios do recinto (TrackDef.venue) */
-  buildings: { pts: [number, number][]; height: number; roof: string; wall: string }[];
+  buildings: { pts: [number, number][]; height: number; roof: string; wall: string; kind?: BuildingKind; tower?: boolean; name?: string }[];
   /** áreas pavimentadas pintadas no chão */
-  paved: { pts: [number, number][]; color: string }[];
+  paved: { pts: [number, number][]; color: string; kind?: PavedKind }[];
   /** faixas pavimentadas pintadas no chão, já cortadas onde entram na escapatória da pista */
   lanes: { pts: [number, number][]; width: number; color: string }[];
   /** kart: zona pintada com mais detalhe no chão (pista, paddock e edifícios encostados) */
@@ -135,6 +135,8 @@ export interface EnvPlan {
   /** filas de cepas das vinhas (centro, comprimento, rotação em Y) */
   /** filas das vinhas (e dos pomares, `orchard`) */
   vineRows: { x: number; z: number; len: number; rot: number; orchard?: boolean }[];
+  /** kart: portões onde as vias cruzam a vedação (centro, direção da vedação, largura) */
+  gates: { x: number; z: number; rot: number; w: number }[];
 }
 
 const CANOPY_COLORS = ['#2b5fd9', '#e8e8e8', '#d8342c', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c'];
@@ -215,6 +217,7 @@ export function planEnvironment(track: Track): EnvPlan {
     areas: [],
     solarRows: [],
     vineRows: [],
+    gates: [],
   };
 
   // --- ponte e túnel: nada de cenário por baixo ou encostado; sombra pintada no chão
@@ -526,6 +529,78 @@ const KART_VENUE = {
 
 const TENT_COLORS = ['#c8302a', '#1d4f91', '#e8e8e8', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c', '#7a2a8c'];
 
+/**
+ * Recinto padrão de um kartódromo sem planta real: direção de prova com o último
+ * piso envidraçado ao lado da bancada, secretariado do outro lado, fila de boxes
+ * atrás do paddock, oficina, parque de estacionamento e paddock pavimentados, e o
+ * caminho de acesso. Cada peça só entra se ficar longe da pista.
+ */
+function planDefaultFacility(plan: EnvPlan, stand: Frame, standLen: number, edgeDist: (x: number, z: number) => number): void {
+  const rect = (cx: number, cz: number, w: number, d: number): [number, number][] =>
+    [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => toWorld(stand, cx + x, cz + z));
+  const clear = (pts: [number, number][], m: number) => pts.every(([x, z]) => edgeDist(x, z) > m) && edgeDist(...centre(pts)) > m;
+  const side = standLen / 2;
+  const add = (pts: [number, number][], height: number, kind: BuildingKind, name?: string, roof = '#d6d6d2', wall = '#ebe8e1') => {
+    if (!clear(pts, 6)) return false;
+    plan.buildings.push({ pts, height, roof, wall, kind, name });
+    return true;
+  };
+  const pave = (pts: [number, number][], color: string, kind?: PavedKind) => {
+    if (clear(pts, 4)) plan.paved.push({ pts, color, kind });
+  };
+  // pisos primeiro (pintados no chão, por baixo dos edifícios)
+  pave(rect(6, -24, 64, 22), '#86847e', 'paddock');
+  pave(rect(-side - 40, -24, 26, 32), '#5f6061', 'parking');
+  pave(rect(side + 12, -8, 22, 14), '#8f8d87');
+  pave(rect(-side - 16, -6, 28, 13), '#8f8d87');
+  add(rect(side + 12, -8, 15, 9), 7.6, 'control', 'DIREÇÃO DE PROVA');
+  add(rect(-side - 11, -6, 12, 8), 4.2, 'office', 'SECRETARIADO');
+  add(rect(-side - 21, -6, 9, 6.5), 3.6, 'restaurant', 'BAR');
+  add(rect(2, -40.5, 50, 7.5), 4.6, 'boxes', undefined, '#c9c9c4', '#e9e6de');
+  add(rect(side + 42, -26, 16, 22), 7.2, 'pavilion', 'OFICINA', '#c4c8cc', '#e4e2dc');
+  // acesso: do parque para fora do recinto
+  const a = toWorld(stand, -side - 40, -40);
+  const b = toWorld(stand, -side - 40, -110);
+  if (edgeDist(...b) > 6) plan.lanes.push({ pts: [a, b], width: 6, color: '#55555a' });
+}
+
+/** portões: cada cruzamento de uma via com a vedação abre a rede (com folga) e leva um portão de correr */
+function planGates(plan: EnvPlan): void {
+  const f = plan.fence;
+  const poly: [number, number][] = plan.fencePoly ?? [[f.minX, f.minZ], [f.maxX, f.minZ], [f.maxX, f.maxZ], [f.minX, f.maxZ]];
+  for (const l of plan.lanes) {
+    for (let i = 0; i + 1 < l.pts.length; i++) {
+      const [ax, az] = l.pts[i];
+      const [bx, bz] = l.pts[i + 1];
+      for (let k = 0; k < poly.length; k++) {
+        const [cx, cz] = poly[k];
+        const [dx, dz] = poly[(k + 1) % poly.length];
+        const den = (bx - ax) * (dz - cz) - (bz - az) * (dx - cx);
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((cx - ax) * (dz - cz) - (cz - az) * (dx - cx)) / den;
+        const u = ((cx - ax) * (bz - az) - (cz - az) * (bx - ax)) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+        const x = ax + (bx - ax) * t;
+        const z = az + (bz - az) * t;
+        if (plan.gates.some((g) => Math.hypot(g.x - x, g.z - z) < 8)) continue;
+        // largura medida ao longo da vedação (a via pode cruzá-la de esguelha)
+        const fx = dx - cx, fz = dz - cz;
+        const fl = Math.hypot(fx, fz) || 1;
+        const lx = bx - ax, lz = bz - az;
+        const ll = Math.hypot(lx, lz) || 1;
+        const sin = Math.abs((fx * lz - fz * lx) / (fl * ll));
+        const w = Math.min(14, l.width / Math.max(0.35, sin) + 1);
+        plan.gates.push({ x, z, rot: Math.atan2(-fz, fx), w });
+        f.gaps.push({ x, z, r: w / 2 + 0.6 });
+      }
+    }
+  }
+}
+
+function centre(pts: [number, number][]): [number, number] {
+  return [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+}
+
 /** ponto dentro de um polígono (par-ímpar) */
 export function inPolygon(x: number, z: number, pts: [number, number][]): boolean {
   let c = false;
@@ -589,9 +664,9 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
 
   // --- recinto real: edifícios, pisos e faixas (cortadas onde entram na escapatória)
   for (const b of venue?.buildings ?? []) {
-    plan.buildings.push({ pts: b.pts, height: b.height, roof: b.roof ?? '#d8d8d4', wall: b.wall ?? '#e4e1da' });
+    plan.buildings.push({ pts: b.pts, height: b.height, roof: b.roof ?? '#d8d8d4', wall: b.wall ?? '#e4e1da', kind: b.kind, tower: b.tower, name: b.name });
   }
-  for (const p of venue?.paved ?? []) plan.paved.push({ pts: p.pts, color: p.color });
+  for (const p of venue?.paved ?? []) plan.paved.push({ pts: p.pts, color: p.color, kind: p.kind });
   const outside = (x: number, z: number) => {
     track.query(x, z, -1, q);
     return Math.abs(q.lateral) > track.barrierAt(q.index, q.lateral > 0 ? 1 : -1) + 0.4;
@@ -651,6 +726,9 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
     plan.blobs.push({ x: x + bx, z: z + bz, rx: V.tent * 0.55, rz: V.tent * 0.55, rot: pf.rot, alpha: 0.45 });
   }
 
+  // --- pista sem recinto real (pista de teste): um recinto padrão à volta da bancada
+  if (!venue) planDefaultFacility(plan, stand, g.length, edgeDist);
+
   // --- vedação: as barreiras + o paddock, a bancada e os edifícios encostados à pista
   let fx0 = plan.minX, fx1 = plan.maxX, fz0 = plan.minZ, fz1 = plan.maxZ;
   const grow = (x: number, z: number) => {
@@ -676,6 +754,7 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
       gaps: [],
     };
   }
+  planGates(plan);
   planSurroundings(track, plan);
   // o centro do recinto passa a ser o da vedação: as colinas e a mata do horizonte ficam para lá dela
   plan.cx = (plan.fence.minX + plan.fence.maxX) / 2;
