@@ -414,3 +414,30 @@ Briefing (tu): "recriar o kartódromo do Oeste (KIRO) no Bombarral… decide tu 
   - Sobe devagar pela reta da meta.
 - **Gancho norte:** o modelo mostra ali um buraco de 4–5 m, que deve ser copas de árvores ou erro do modelo. Foi tirado do perfil e do chão em volta (`venue.relief`, suavizado 3×3).
 - **Tempos:** a volta ao teclado no `kart-test` continua em 1:23,6.
+
+**Palmela, relevo v2 (2026-12-31, 4af46d9).** O piloto diz que, dentro do kart, vê o troço 11–12 a partir do 8–9; no jogo parecia um desnível grande. Os dois troços correm paralelos a ~26 m e estavam a 1,6–1,8 m de altura um do outro: o EU-DEM exagera.
+- **Perfil:** ~2,6 m no total, em vez de ~5 m. Da 1 à 16 é quase plano: todos os troços vizinhos ficam a ≤ 0,31 m.
+- **Descida da 16 para a 17:** continua a principal, entre os 715 e os 815 m, com 2,9 % no máximo.
+- **Chão do recinto:** `venue.relief` com metade da amplitude.
+- **Tempos:** a volta ao teclado dá 1:24,4.
+
+**Recinto do kart (2026-12-31, 1795a31).** Tudo está em `src/render/facility/`.
+- **Materiais** (`materials.ts`): PBR gerados por código e repetíveis (reboco, chapa, bloco, tijolo, telha, betão, lona, vidro…), com desgaste no mundo: escorrências e sujidade junto ao chão.
+- **Edifícios** (`buildings.ts`): gerados pelo `kind` do edifício (`boxes`, `office`, `control`, `tower`, `restaurant`, `pavilion`, `shed`, `canopy`, `house`). Os do Palmela e do KIRO estão etiquetados nos `defs`; sem etiqueta decide o `guessKind`.
+- **Resto do recinto:**
+  - bancada nova (`grandstand.ts`);
+  - tendas das equipas (`tent.ts`);
+  - adereços instanciados (`props.ts`): carros, carrinhas, reboques, postes, mobiliário; os pequenos deixam de se desenhar a mais de 140 m;
+  - placas (`signs.ts`);
+  - portões, onde as vias cruzam a vedação (`planGates`).
+- **Pista de teste:** sem `venue`, o `planDefaultFacility` monta direção de prova, secretariado, bar, boxes, oficina, parque e acesso.
+
+**Público e bancadas descobertas (2026-12-31, 716d1b8).**
+- **Pessoas** (`crowd.ts`): articuladas e instanciadas.
+  - A pose é feita no vertex shader. A cabeça segue o kart; quando ele passa perto e depressa, há palmas, acenos, braços no ar ou telemóvel. As sombras usam a mesma pose.
+  - Roupa, pele, cabelo, boné e óculos variam por instância. Há crianças.
+  - Dois níveis de pormenor por bancada: ~2 mil triângulos até 40 m, ~460 depois.
+  - `updateCrowd` corre no `game.ts`. `?crowd=festa` força as reações.
+- **Bancadas descobertas:** o `planOpenStands` põe até três bancadas de alumínio (`buildOpenStand`) do lado de fora das curvas mais fechadas, só onde cabem.
+- **Custo:** ~4 ms por imagem junto à bancada principal (Chrome sem janela), dos quais 1,5 ms são sombras.
+- **Em aberto:** caras e roupa sem textura; as reações seguem só o kart do jogador.
