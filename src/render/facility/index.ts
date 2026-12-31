@@ -4,7 +4,8 @@ import { type EnvPlan, type Frame, inPolygon, toWorld } from '../layout';
 import { mulberry32 } from '../textures';
 import { FacBuilder, type V3 } from './builder';
 import { type BuildCtx, buildFacBuilding, guessKind } from './buildings';
-import { buildGrandstandFac } from './grandstand';
+import { buildCrowd, type Spectator } from './crowd';
+import { buildGrandstandFac, buildOpenStand } from './grandstand';
 import { buildProps, CAR_COLORS, propDef, type PropSpot, type PropType } from './props';
 import { SignAtlas } from './signs';
 import { buildTent } from './tent';
@@ -42,8 +43,22 @@ export function buildFacility(track: Track, plan: EnvPlan): THREE.Group {
     const kind = bd.kind ?? guessKind(bd.pts, bd.height, bd.roof, near);
     buildFacBuilding({ ...bd, kind }, ctx);
   }
+  // público: um grupo por bancada (o nível de pormenor troca-se por bancada)
+  const crowdRnd = mulberry32(517);
   if (plan.grandstand) {
-    for (const o of buildGrandstandFac(b, signs, plan.grandstand, plan.grandstand.length, rnd, track.def.name)) g.add(o);
+    const crowd: Spectator[] = [];
+    for (const o of buildGrandstandFac(b, signs, plan.grandstand, plan.grandstand.length, rnd, track.def.name, crowd)) g.add(o);
+    g.add(buildCrowd(crowd, crowdRnd));
+  }
+  const STAND_ADS: [string, string, string][] = [
+    ['PNEUS PITÃO', '#f2b705', '#151515'],
+    ['VELOX KARTING', '#c8302a', '#ffffff'],
+    ['ÓLEOS APEX', '#151515', '#f2b705'],
+  ];
+  for (const st of plan.stands) {
+    const crowd: Spectator[] = [];
+    buildOpenStand(b, signs, st, st.length, rnd, STAND_ADS[st.ad % STAND_ADS.length], crowd);
+    g.add(buildCrowd(crowd, crowdRnd));
   }
 
   const tentProps: PropSpot[] = [];

@@ -116,6 +116,8 @@ export interface EnvPlan {
   fenceHeight: number;
   /** kart: bancada de espetadores (o +Z local aponta para a pista) e comprimento (m) */
   grandstand: (Frame & { length: number }) | null;
+  /** kart: bancadas descobertas de alumínio junto às curvas (o +Z local aponta para a pista) */
+  stands: (Frame & { length: number; ad: number })[];
   /** kart: tendas das equipas no paddock */
   kartPits: (Frame & { color: string })[];
   /** edifícios do recinto (TrackDef.venue) */
@@ -208,6 +210,7 @@ export function planEnvironment(track: Track): EnvPlan {
     keepOut: [],
     fenceHeight: 1.0,
     grandstand: null,
+    stands: [],
     kartPits: [],
     buildings: [],
     paved: [],
@@ -564,6 +567,73 @@ function planDefaultFacility(plan: EnvPlan, stand: Frame, standLen: number, edge
   if (edgeDist(...b) > 6) plan.lanes.push({ pts: [a, b], width: 6, color: '#55555a' });
 }
 
+/**
+ * Bancadas descobertas junto às curvas mais fechadas, do lado de fora, viradas para o
+ * vértice: só onde cabem (longe de qualquer troço, dentro da vedação, fora de edifícios,
+ * pisos, vias, campos e de outras bancadas). Até três, das curvas com mais ângulo.
+ */
+function planOpenStands(track: Track, plan: EnvPlan, edgeDist: (x: number, z: number) => number): void {
+  const n = track.count;
+  const ds = track.length / n;
+  const win = Math.max(1, Math.round(12 / ds));
+  // ângulo de curva numa janela de ±12 m
+  const turn = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let a = 0;
+    for (let k = -win; k <= win; k++) a += track.curvature[(i + k + n) % n] * ds;
+    turn[i] = a;
+  }
+  const cand: number[] = [];
+  const step = Math.max(1, Math.round(4 / ds));
+  for (let i = 0; i < n; i += step) {
+    if (Math.abs(turn[i]) < 1.0) continue;
+    let best = true;
+    for (let k = -win * 2; k <= win * 2; k += step) if (Math.abs(turn[(i + k + n) % n]) > Math.abs(turn[i])) best = false;
+    if (best) cand.push(i);
+  }
+  cand.sort((a, b) => Math.abs(turn[b]) - Math.abs(turn[a]));
+  const f = plan.fence;
+  const inFence = (x: number, z: number) =>
+    plan.fencePoly ? inPolygon(x, z, plan.fencePoly) : x > f.minX + 3 && x < f.maxX - 3 && z > f.minZ + 3 && z < f.maxZ - 3;
+  const fields = (track.def.venue?.areas ?? []).filter((a) => a.kind !== 'grassland' && a.kind !== 'meadow');
+  const others: [number, number][] = plan.grandstand ? [[plan.grandstand.x, plan.grandstand.z]] : [];
+  const DEPTH = 3.75;
+  for (const i of cand) {
+    if (plan.stands.length >= 3) break;
+    const side = turn[i] > 0 ? -1 : 1;
+    let placed = false;
+    for (const len of [14, 10]) {
+      for (const gap of [6, 9, 13]) {
+        const off = track.barrierAt(i, side) + gap + DEPTH / 2;
+        const x = track.px[i] + track.leftX(i) * off * side;
+        const z = track.pz[i] + track.leftZ(i) * off * side;
+        const fr: Frame = { x, z, rot: Math.atan2(track.px[i] - x, track.pz[i] - z) };
+        if (others.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 45)) continue;
+        let ok = true;
+        for (let lx = -len / 2 - 1; lx <= len / 2 + 1.01 && ok; lx += 1.5) {
+          for (let lz = -DEPTH / 2 - 1.5; lz <= DEPTH / 2 + 0.51 && ok; lz += 1.25) {
+            const [wx, wz] = toWorld(fr, lx, lz);
+            if (edgeDist(wx, wz) < 4 || !inFence(wx, wz) || onVenue(plan, wx, wz, 2)) ok = false;
+            else if (plan.keepOut.some((k) => Math.hypot(wx - k.x, wz - k.z) < k.r + 0.5)) ok = false;
+            else if (plan.lanes.some((l) => polylineDist(wx, wz, l.pts) < l.width / 2 + 1)) ok = false;
+            else if (fields.some((a) => inPolygon(wx, wz, a.pts))) ok = false;
+          }
+        }
+        if (!ok) continue;
+        plan.stands.push({ ...fr, length: len, ad: plan.stands.length });
+        others.push([x, z]);
+        plan.keepOut.push({ x, z, r: len / 2 + 1.5 });
+        const [bx, bz] = shadowOffset(2);
+        plan.blobs.push({ x: x + bx, z: z + bz, rx: len / 2 + 0.3, rz: 2.2, rot: fr.rot, alpha: 0.35 });
+        plan.pads.push({ x, z, w: len + 2.5, d: DEPTH + 2.5, rot: fr.rot, color: '#8f8a7c', alpha: 0.45 });
+        placed = true;
+        break;
+      }
+      if (placed) break;
+    }
+  }
+}
+
 /** portões: cada cruzamento de uma via com a vedação abre a rede (com folga) e leva um portão de correr */
 function planGates(plan: EnvPlan): void {
   const f = plan.fence;
@@ -754,6 +824,7 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
       gaps: [],
     };
   }
+  planOpenStands(track, plan, edgeDist);
   planGates(plan);
   planSurroundings(track, plan);
   // o centro do recinto passa a ser o da vedação: as colinas e a mata do horizonte ficam para lá dela
