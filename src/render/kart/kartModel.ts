@@ -4,8 +4,9 @@ import { hexZ, hole, latheZ as latheZFull, plate, rbox, shape } from '../car/par
 import { DECAL, DECAL_SIZE } from './kartDecals';
 import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
-import { AXES, loft, orientOutward, superRing } from './shapes';
+import { AXES, loft, orientOutward } from './shapes';
 import { buildSteeringWheel } from './dash/wheelModel';
+import { nassauPanel, noseShell, podShell, rearBumperShell } from './bodywork';
 
 /**
  * Modelo procedimental de um kart 125 cc de competição moderno (genérico, ao
@@ -220,9 +221,10 @@ const bodyFx: FxFn = (p) => {
   const rear = p.x < -0.78 ? 0.6 + 0.4 * smooth(0.45, 0.75, az) : 0;
   // projeção das rodas da frente nos pontões e no nariz
   const spray = (p.x > 0.3 && p.x < 0.55 && az > 0.38) || (p.x > 0.74 && p.x < 0.9 && az > 0.36) ? 0.45 : 0;
-  const dirt = 0.12 + 0.6 * low + spray * 0.6 + (p.x < -0.75 ? 0.25 : 0);
-  const rub = Math.min(1, 0.55 * podSide + 0.3 * noseFront + 0.55 * rear + spray * 0.5);
-  const wear = Math.min(1, 0.2 + 0.5 * podSide + 0.35 * noseFront + 0.5 * rear + 0.3 * low);
+  // kart de competição tratado: pó leve em baixo e marcas só onde há contacto
+  const dirt = 0.04 + 0.32 * low + spray * 0.3 + (p.x < -0.75 ? 0.12 : 0);
+  const rub = Math.min(1, 0.3 * podSide + 0.18 * noseFront + 0.3 * rear + spray * 0.25);
+  const wear = Math.min(1, 0.12 + 0.35 * podSide + 0.25 * noseFront + 0.35 * rear + 0.2 * low);
   return [dirt, rub, wear];
 };
 
@@ -564,7 +566,8 @@ export function buildKart(p: KartParams): KartGeometry {
   const bw = new KitBuilder(bodyFx, true);
   const [nfW, nfH] = DECAL_SIZE.noseFront;
   const [ntW, ntH] = DECAL_SIZE.noseTop;
-  bw.add(noseGeometry(), BODY, undefined, {
+  bw.add(noseShell(), BODY, undefined, {
+    uv: 'keep',
     decalA: (_q, _nl, pp, n) => [(ntW / 2 - pp.z) / ntW, (1.02 - pp.x) / ntH, DECAL.NOSE_TOP, (n.y - 0.55) * 2.5],
     decalB: (_q, _nl, pp, n) => [(nfW / 2 - pp.z) / nfW, (pp.y - 0.045) / nfH, DECAL.NOSE_FRONT, (n.x - 0.3) * 2],
   });
@@ -575,18 +578,19 @@ export function buildKart(p: KartParams): KartGeometry {
   }
   const [pW, pH] = DECAL_SIZE.pod;
   for (const s of [-1, 1]) {
-    bw.add(podGeometry(s), BODY, undefined, {
-      decalA: (_q, _nl, pp, n) => [s > 0 ? (pp.x + 0.24) / pW : (0.44 - pp.x) / pW, (pp.y - 0.075) / pH, s > 0 ? DECAL.POD_R : DECAL.POD_L, n.z * s],
+    bw.add(podShell(s), BODY, undefined, {
+      uv: 'keep',
+      decalA: (_q, _nl, pp, n) => [s > 0 ? (pp.x + 0.24) / pW : (0.44 - pp.x) / pW, (pp.y - 0.075) / pH, s > 0 ? DECAL.POD_R : DECAL.POD_L, (n.z * s - 0.3) * 2.5],
     });
-    bw.add(rb(0.66, 0.012, 0.26, 0.005), BODY_DARK, M(0.1, 0.07, s * 0.5));
   }
   const [rW, rH] = DECAL_SIZE.rear;
-  bw.add(rearBumperGeometry(tR), BODY, undefined, {
-    decalA: (_q, _nl, pp, n) => [(pp.z + rW / 2) / rW, (pp.y - 0.05) / rH, DECAL.REAR, -n.x],
+  bw.add(rearBumperShell(), BODY, undefined, {
+    uv: 'keep',
+    decalA: (_q, _nl, pp, n) => [(pp.z + rW / 2) / rW, (pp.y - 0.035) / rH, DECAL.REAR, (-n.x - 0.35) * 2.5],
   });
-  bw.add(rb(0.17, 0.012, 1.5, 0.005), BODY_DARK, M(-0.775, 0.056, 0));
   const [paW, paH] = DECAL_SIZE.panel;
-  bw.add(frontPanelGeometry(), BODY, panelMatrix(), {
+  bw.add(nassauPanel(), BODY, panelMatrix(), {
+    uv: 'keep',
     decalA: (q, nl) => [(q.x + paW / 2) / paW, q.y / paH, DECAL.PANEL, nl.z],
   });
   const bodywork = bw.build();
@@ -975,170 +979,6 @@ function panelMatrix(): THREE.Matrix4 {
 
 // ---------------------------------------------------------------------------
 // carenagem
-
-/**
- * Meia secção (z ≥ 0) de uma carenagem moderna, de baixo ao centro até ao
- * canal de cima ao centro: fundo plano, lábio de spoiler em baixo, ilharga,
- * ombro redondo, crista da "bochecha" e a descida suave para o canal central.
- */
-function bodySection(hw: number, bot: number, crest: number, chan: number, lip = 0.01): THREE.Vector3[] {
-  const pts = [
-    V3(0, bot, 0),
-    V3(hw * 0.5, bot, 0),
-    V3(hw - 0.035, bot + 0.002, 0),
-    V3(hw + lip, bot + 0.022, 0),
-    V3(hw - 0.004, bot + 0.05, 0),
-    V3(hw - 0.012, crest - 0.05, 0),
-    V3(hw - 0.04, crest - 0.008, 0),
-    V3(hw * 0.74, crest + 0.004, 0),
-    V3(hw * 0.5, (crest + chan) / 2 + 0.006, 0),
-    V3(hw * 0.24, chan + 0.004, 0),
-    V3(0, chan, 0),
-  ];
-  return smoothPath(pts, 60, 0.5);
-}
-
-/** anel fechado (simétrico em z) com n pontos espaçados pelo comprimento, em x */
-function sectionRing(half: THREE.Vector3[], x: number, n: number): THREE.Vector3[] {
-  // de cima ao centro → lado −z → fundo → lado +z → cima (sentido único em todos os anéis)
-  const full = [...half.map((p) => V3(p.x, p.y, -p.x)).reverse(), ...half.slice(1).map((p) => V3(p.x, p.y, p.x))];
-  // half guarda (z, y) em (x, y): troca para (x, y, z)
-  const pts = full.map((p) => V3(x, p.y, p.z));
-  pts.pop();
-  const acc = [0];
-  for (let i = 1; i <= pts.length; i++) acc.push(acc[i - 1] + pts[i % pts.length].distanceTo(pts[i - 1]));
-  const L = acc[acc.length - 1];
-  const out: THREE.Vector3[] = [];
-  let j = 0;
-  for (let k = 0; k < n; k++) {
-    const sk = (L * k) / n;
-    while (j < acc.length - 2 && acc[j + 1] < sk) j++;
-    const f = (sk - acc[j]) / (acc[j + 1] - acc[j] || 1);
-    out.push(pts[j].clone().lerp(pts[(j + 1) % pts.length], f));
-  }
-  return out;
-}
-
-/**
- * Nariz CIK moderno: estreito atrás (junto ao painel), alarga-se até à frente
- * das rodas; bochechas levantadas dos lados, canal ao centro para os pés, lábio
- * de spoiler em baixo e a frente arredondada e inclinada. Muitos anéis e pontos
- * (normais suaves: sem facetas vistas do banco).
- */
-function noseGeometry(): THREE.BufferGeometry {
-  const rings: THREE.Vector3[][] = [];
-  const N = 40;
-  const P = 96;
-  for (let k = 0; k <= N; k++) {
-    const u = k / N;
-    const t = Math.sin((u * Math.PI) / 2) ** 0.85; // anéis mais juntos na frente redonda
-    const x = 0.72 + 0.33 * t;
-    const front = t > 0.78 ? Math.sqrt(Math.max(0, 1 - ((t - 0.78) / 0.22) ** 2)) : 1;
-    const back = t < 0.05 ? 0.8 + 0.2 * Math.sqrt(t / 0.05) : 1;
-    const e = Math.max(0.05, front * back);
-    const hw = (0.3 + 0.2 * smooth(0.0, 0.42, t)) * (0.62 + 0.38 * e);
-    const bot = 0.045;
-    const crest = bot + (0.165 - 0.05 * t) * (0.3 + 0.7 * e);
-    const chan = bot + (0.1 - 0.025 * t) * (0.3 + 0.7 * e);
-    const half = bodySection(hw, bot, crest, chan, 0.012 * e).map((p) => V3(p.x, p.y, 0));
-    // a frente inclina para trás em cima (como um bico de spoiler)
-    const ring = sectionRing(half, x, P);
-    for (const q of ring) q.x -= 0.035 * smooth(0.6, 1, t) * ((q.y - bot) / 0.12);
-    rings.push(ring);
-  }
-  return orientOutward(loft(rings, true, true));
-}
-
-/** pontão lateral: mais baixo e redondo à frente, alto e direito atrás */
-function podGeometry(s: number): THREE.BufferGeometry {
-  const rings: THREE.Vector3[][] = [];
-  const N = 26;
-  for (let k = 0; k <= N; k++) {
-    const t = k / N; // 0 = atrás, 1 = frente
-    const x = -0.24 + 0.68 * t;
-    const front = t > 0.75 ? Math.sqrt(Math.max(0, 1 - ((t - 0.75) / 0.25) ** 2)) : 1;
-    const back = t < 0.05 ? 0.75 + 0.25 * Math.sqrt(t / 0.05) : 1;
-    const e = Math.max(0.12, front * back);
-    const top = 0.275 - 0.08 * t;
-    const bottom = 0.078;
-    const b = ((top - bottom) / 2) * (0.3 + 0.7 * e);
-    const a = 0.125 * (0.45 + 0.55 * e);
-    rings.push(
-      superRing(V3(x, bottom + b, s * 0.5), AXES.Z, AXES.Y, a, b, 4.5, 56, (cu, cv) => {
-        // friso (linha de molde) a meia altura do lado de fora
-        if (cu * s > 0.9 && Math.abs(cv) < 0.35) cu *= 1.012;
-        return [cu, cv];
-      }),
-    );
-  }
-  return orientOutward(loft(rings, true, true));
-}
-
-/** para-choques traseiro: plástico a toda a largura, por trás das rodas */
-function rearBumperGeometry(tR: number): THREE.BufferGeometry {
-  const rings: THREE.Vector3[][] = [];
-  const half = tR + 0.075;
-  const N = 22;
-  for (let k = 0; k <= N; k++) {
-    const t = k / N;
-    const z = -half + 2 * half * t;
-    const e = Math.min(1, Math.sqrt(Math.max(0, 1 - ((Math.abs(z) - (half - 0.06)) / 0.06) ** 2)) + (Math.abs(z) < half - 0.06 ? 1 : 0));
-    const ee = Math.max(0.15, e);
-    const top = 0.225 + 0.03 * (1 - smooth(0.25, 0.5, Math.abs(z)));
-    const bottom = 0.055;
-    const b = ((top - bottom) / 2) * (0.4 + 0.6 * ee);
-    rings.push(superRing(V3(-0.775, bottom + b, z), AXES.X, AXES.Y, 0.08 * (0.5 + 0.5 * ee), b, 5, 40));
-  }
-  return orientOutward(loft(rings, true, true));
-}
-
-/** painel frontal (no referencial da chapa: x à largura, y à altura, z = espessura) */
-function frontPanelGeometry(): THREE.BufferGeometry {
-  // contorno com cantos redondos (o plástico injetado não tem arestas vivas)
-  const corners: [number, number, number][] = [
-    [-0.1, 0, 0.02],
-    [0.1, 0, 0.02],
-    [0.172, 0.2, 0.03],
-    [0.13, 0.252, 0.045],
-    [-0.13, 0.252, 0.045],
-    [-0.172, 0.2, 0.03],
-  ];
-  const s = new THREE.Shape();
-  const n = corners.length;
-  for (let i = 0; i < n; i++) {
-    const [px, py] = corners[(i + n - 1) % n];
-    const [cx, cy, r] = corners[i];
-    const [nx, ny] = corners[(i + 1) % n];
-    const d0 = Math.hypot(px - cx, py - cy);
-    const d1 = Math.hypot(nx - cx, ny - cy);
-    const ax = cx + ((px - cx) / d0) * r;
-    const ay = cy + ((py - cy) / d0) * r;
-    const bx = cx + ((nx - cx) / d1) * r;
-    const by = cy + ((ny - cy) / d1) * r;
-    if (i === 0) s.moveTo(ax, ay);
-    else s.lineTo(ax, ay);
-    s.quadraticCurveTo(cx, cy, bx, by);
-  }
-  s.closePath();
-  const g = new THREE.ExtrudeGeometry(s, {
-    depth: 0.004,
-    curveSegments: 10,
-    bevelEnabled: true,
-    bevelThickness: 0.0025,
-    bevelSize: 0.0025,
-    bevelSegments: 3,
-  });
-  // curvada à volta do eixo vertical (convexa para a frente, +z da chapa) e uma ponta de "lábio" em cima
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    pos.setZ(i, pos.getZ(i) - 1.6 * x * x + 0.05 * smooth(0.2, 0.26, y) * (y - 0.2));
-  }
-  g.deleteAttribute('normal');
-  g.computeVertexNormals();
-  return g;
-}
 
 // ---------------------------------------------------------------------------
 // banco, peças da transmissão
