@@ -58,7 +58,8 @@ export function makePersona(variant: number, color: string): Persona {
   return {
     scale: r(0.97, 1.03),
     recline: r(0.33, 0.39),
-    gripAngle: rnd() < 0.6 ? r(0, 0.12) : r(0.25, 0.4),
+    // pega dos profissionais: "9h15" (polegares por cima dos braços do volante); o rnd() extra mantém a sequência das outras variações
+    gripAngle: rnd() < 0.6 ? r(0, 0.1) : r(0.06, 0.16),
     handRoll: r(1.78, 2.05),
     elbowOut: r(0.35, 0.85),
     kneeOut: r(0.45, 0.8),

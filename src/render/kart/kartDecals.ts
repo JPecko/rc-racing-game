@@ -256,7 +256,7 @@ function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string, 
   });
   // nariz: marca à frente e em cima
   region(DECAL.NOSE_FRONT, (ctx, w) => {
-    logo(ctx, w / 2, 0.068, 0.06, 'center');
+    logo(ctx, w / 2, 0.058, 0.05, 'center');
     stripes(ctx, 0.12, 0.03, 0.22, 0.03, ['rgba(255,255,255,0.85)', 'rgba(20,20,22,0.8)'], 0.7);
     stripes(ctx, w - 0.34, 0.03, 0.22, 0.03, ['rgba(20,20,22,0.8)', 'rgba(255,255,255,0.85)'], -0.7);
   });

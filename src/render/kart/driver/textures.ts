@@ -529,7 +529,8 @@ export function suitTextures(): MapSet {
     for (let x = 0; x < S; x++) {
       const i = y * S + x;
       // trama de sarja (fios a 45°, período de 3 px ≈ 1,5 mm) e ondulação do tecido
-      const weave = ((x + y) % 3 === 0 ? 5 : 0) + ((x - y + 3000) % 6 < 2 ? 3 : 0);
+      // (amplitude baixa: a 1024² um píxel do atlas tem 2–3 mm e a sarja forte lia-se como uma grelha a meio metro)
+      const weave = ((x + y) % 3 === 0 ? 1.4 : 0) + ((x - y + 3000) % 6 < 2 ? 0.9 : 0);
       h[i] += weave + (soft[i] - 0.5) * 70 + (fine[i] - 0.5) * 10;
       const shade = 1 + (soft[i] - 0.5) * 0.1 + (fine[i] - 0.5) * 0.06;
       map[i * 4] = Math.min(255, albedo[i * 4] * shade);

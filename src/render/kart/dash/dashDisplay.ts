@@ -148,7 +148,8 @@ const FRAGMENT_COLOR = /* glsl */ `
   float gap = 1.0 - smoothstep( 0.0, 0.14, g.x ) * smoothstep( 1.0, 0.86, g.x ) * smoothstep( 0.0, 0.14, g.y ) * smoothstep( 1.0, 0.86, g.y );
   ink *= 1.0 - gap * vis * 0.85;
   float c = smoothstep( uAngle.x, uAngle.y, vNdv );
-  vec3 bg = vec3( 0.23, 0.265, 0.225 ) * ( 1.0 - gap * vis * 0.12 );
+  // transflectivo ao sol: fundo cinzento-esverdeado claro (contraste alto com a tinta quase preta)
+  vec3 bg = vec3( 0.34, 0.385, 0.33 ) * ( 1.0 - gap * vis * 0.12 );
   vec3 inkCol = mix( vec3( 0.16, 0.13, 0.2 ), vec3( 0.012, 0.014, 0.016 ), c );
   float k = ink * uLcdP.x * mix( 0.3, 1.0, c );
   vec3 lcd = mix( bg, inkCol, k );

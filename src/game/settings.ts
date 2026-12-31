@@ -39,13 +39,14 @@ export interface OnboardSettings {
 }
 
 export const ONBOARD_LIMITS: Record<keyof OnboardSettings, { min: number; max: number; step: number; def: number }> = {
-  fov: { min: 55, max: 100, step: 1, def: 75 },
+  fov: { min: 55, max: 100, step: 1, def: 70 },
   eyeHeight: { min: -8, max: 8, step: 0.5, def: 0 },
   eyeForward: { min: -10, max: 10, step: 0.5, def: 0 },
   headMotion: { min: 0, max: 150, step: 5, def: 100 },
 };
 
 const ONBOARD_KEY = 'rc.onboard';
+const ONBOARD_VERSION = 2;
 
 function readOnboard(): OnboardSettings {
   const out = {} as OnboardSettings;
@@ -55,6 +56,8 @@ function readOnboard(): OnboardSettings {
   } catch {
     /* sem armazenamento ou estragado: valores de série */
   }
+  // v2 (cockpit v4): o FOV de série passou de 75 a 70 com a cabeça mais inclinada; um 75 gravado antes era o de série
+  if (saved && (saved as { v?: unknown }).v !== ONBOARD_VERSION && saved.fov === 75) delete saved.fov;
   for (const k of Object.keys(ONBOARD_LIMITS) as (keyof OnboardSettings)[]) {
     const l = ONBOARD_LIMITS[k];
     const v = saved?.[k];
@@ -72,7 +75,7 @@ function readDefaults(): OnboardSettings {
 
 export function saveOnboardSettings(): void {
   try {
-    localStorage.setItem(ONBOARD_KEY, JSON.stringify(onboardSettings));
+    localStorage.setItem(ONBOARD_KEY, JSON.stringify({ ...onboardSettings, v: ONBOARD_VERSION }));
   } catch {
     /* sem espaço: fica só nesta sessão */
   }

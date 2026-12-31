@@ -394,7 +394,7 @@ export function buildGloveGeometry(pose: DriverPose, persona: Persona): THREE.Bu
       const qh = pose.restRot[arm.hand];
       const dors = V3(0, 1, 0).applyQuaternion(qh);
       const palmSide = dors.clone().negate();
-      const cuffPts = roundedPath([Wr.clone().addScaledVector(fd, -0.078), Wr.clone().addScaledVector(fd, -0.04), Wr.clone().addScaledVector(fd, 0.006)], 0.01, 0.006);
+      const cuffPts = roundedPath([Wr.clone().addScaledVector(fd, -0.06), Wr.clone().addScaledVector(fd, -0.03), Wr.clone().addScaledVector(fd, 0.006)], 0.01, 0.006);
       const cl = (p: THREE.Vector3) => p.clone().sub(Wr).dot(fd);
       const rings = limbRings(
         cuffPts,
@@ -403,24 +403,24 @@ export function buildGloveGeometry(pose: DriverPose, persona: Persona): THREE.Bu
         (l, L) => {
           // boca do punho mais larga (gola), a apertar no pulso
           const t = l / L;
-          const rr = lerp(0.0445, 0.0345, smoothstep(0.05, 0.85, t)) + 0.0025 * (1 - smoothstep(0, 0.12, t));
+          const rr = lerp(0.04, 0.0338, smoothstep(0.05, 0.8, t)) + 0.0018 * (1 - smoothstep(0, 0.12, t));
           return [rr * 0.84, rr, 2.4];
         },
-        (l, th) => 1 + 0.012 * Math.sin(th * 5 + l * 140) * smoothstep(0.03, 0.06, l) * (1 - smoothstep(0.07, 0.084, l)),
+        (l, th) => 1 + 0.01 * Math.sin(th * 5 + l * 140) * smoothstep(0.02, 0.045, l) * (1 - smoothstep(0.054, 0.066, l)),
         V3(0, 0, k === 0 ? 1 : -1),
       );
       const g = loftUV(rings, { rect: GLOVE_ATLAS.cuff, caps: [false, false] });
       const skin = (p: THREE.Vector3): Skin3 => [arm.twist, handBone, smoothstep(-0.03, 0.006, cl(p))];
-      const attr = (p: THREE.Vector3): Attr => ({ crease: 0.6 * Math.exp(-(((cl(p) + 0.006) / 0.008) ** 2)), ao: lerp(0.75, 1, smoothstep(-0.075, -0.068, cl(p))) });
+      const attr = (p: THREE.Vector3): Attr => ({ crease: 0.6 * Math.exp(-(((cl(p) + 0.006) / 0.008) ** 2)), ao: lerp(0.75, 1, smoothstep(-0.058, -0.05, cl(p))) });
       b.add(g, k, skin, attr, '#ffffff');
       // tira (ligeiramente por fora do punho)
-      const sPts = [Wr.clone().addScaledVector(fd, -0.06), Wr.clone().addScaledVector(fd, -0.047), Wr.clone().addScaledVector(fd, -0.034)];
+      const sPts = [Wr.clone().addScaledVector(fd, -0.046), Wr.clone().addScaledVector(fd, -0.036), Wr.clone().addScaledVector(fd, -0.026)];
       const sRings = limbRings(
         sPts,
         palmSide.clone().addScaledVector(fd, -palmSide.dot(fd)).normalize(),
         22,
         (l) => {
-          const rr = 0.0397 + 0.0017 * Math.sin((l / 0.026) * Math.PI);
+          const rr = 0.0366 + 0.0014 * Math.sin((l / 0.02) * Math.PI);
           return [rr * 0.84, rr, 2.4];
         },
         undefined,

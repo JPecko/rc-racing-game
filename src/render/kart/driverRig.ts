@@ -45,7 +45,7 @@ const T = {
   eyeYaw: tune('piloto · olhar', 'olho segue a cabeça (yaw)', 0.8, 0, 1.2),
   eyeYawMax: tune('piloto · olhar', 'yaw máx. (rad)', 0.4, 0, 1),
   eyeRollMax: tune('piloto · olhar', 'inclinação máx. (rad)', 0.14, 0, 0.4),
-  eyePitch: tune('piloto · olhar', 'olhar para baixo em repouso (rad)', 0.155, -0.2, 0.5),
+  eyePitch: tune('piloto · olhar', 'olhar para baixo em repouso (rad)', 0.27, -0.2, 0.5),
   eyeTrans: tune('piloto · olhar', 'olho segue o corpo (posição)', 0.6, 0, 1.5),
   eyeFreq: tune('piloto · olhar', 'filtro do olho (Hz)', 3.2, 0.5, 15),
   // ombros, cotovelos, pulsos

@@ -137,7 +137,8 @@ LAYER_PARAMS[L.ZINC] = [20, 0.8, 0, METAL];
 LAYER_PARAMS[L.CAST] = [10, 1, 0, METAL];
 LAYER_PARAMS[L.MACHINED] = [25, 1, 0, METAL];
 LAYER_PARAMS[L.ANOD] = [12, 1, 0, METAL];
-LAYER_PARAMS[L.PLASTIC] = [16, 1, 1, DIEL];
+// plástico rotomoldado: grão fino e baixo (a 16 ciclos/m e força 1 parecia couro visto do banco)
+LAYER_PARAMS[L.PLASTIC] = [34, 0.4, 1, DIEL];
 LAYER_PARAMS[L.RUBBER] = [20, 1, 1, DIEL];
 LAYER_PARAMS[L.EXHAUST] = [6.7, 1, 0, METAL];
 LAYER_PARAMS[L.DISC] = [16, 1, 0, METAL];

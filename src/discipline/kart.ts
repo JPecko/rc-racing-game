@@ -77,7 +77,7 @@ export const KART: Discipline = {
   camera: {
     chase: { dist: 3.4, distPerSpeed: 0.035, height: 1.25, heightPerSpeed: 0.006, ahead: 3, lookY: 0.55, fov: 62 },
     // olho dentro do capacete (a malha do capacete fica de costas para a câmara e não se vê)
-    onboard: { x: -0.24, y: 0.83, z: 0, ahead: 5, lookY: 0.05, fov: 75, headYaw: 0.5 },
+    onboard: { x: -0.24, y: 0.83, z: 0, ahead: 5, lookY: 0.05, fov: 70, headYaw: 0.5 },
     // câmara "TV": o kart é 4× maior do que o buggy, o zoom fica mais largo
     stand: { height: 3.65, zoomGain: 1100, zoomOffset: 10, fovMin: 8, fovMax: 55, lookY: 0.3 },
     topHeight: 60,
