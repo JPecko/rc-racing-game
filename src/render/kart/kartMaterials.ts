@@ -329,8 +329,10 @@ const BODY_FRAGMENT = /* glsl */ `
   vec3 kAlb = physPaint( diffuseColor.rgb * vColor.rgb ) * ( pA.r + 0.06 );
   // zonas de plástico preto (não pintado, kpbr.w por vértice): linha nítida a meio do valor interpolado
   float kBlack = smoothstep( 0.42, 0.58, vBlack );
-  kAlb = mix( kAlb, vec3( 0.018, 0.019, 0.02 ) * ( pA.r + 0.06 ) * 1.6, kBlack );
+  kAlb = mix( kAlb, vec3( 0.014, 0.0145, 0.015 ) * ( pA.r + 0.06 ) * 1.6, kBlack );
   float kRough = clamp( uBodyRough + ( pA.g - 0.5 ) * 0.3, 0.12, 1.0 );
+  // preto acetinado: mais liso e regular (um rugoso largo espalha o céu num véu cinzento)
+  kRough = mix( kRough, 0.34 + ( pA.g - 0.5 ) * 0.1, kBlack );
   // autocolantes (vinil: mais liso)
   vec4 d1 = kDecal( vDA );
   vec4 d2 = kDecal( vDB );
@@ -341,8 +343,9 @@ const BODY_FRAGMENT = /* glsl */ `
   // riscos e raspões (esbranquiçado do polietileno; nos autocolantes destapam o plástico)
   float kScr = pA.a * vKfx.z;
   float kScuff = pA.b * vKfx.z;
-  vec3 kWhite = kAlb * 0.55 + vec3( 0.2 );
-  kAlb = mix( kAlb, kWhite, clamp( kScr * 0.9 + kScuff * 0.6, 0.0, 1.0 ) );
+  // no plástico preto os riscos quase não clareiam (o preto vai na massa) e ficam mais finos
+  vec3 kWhite = kAlb * 0.55 + vec3( 0.2 - 0.15 * kBlack );
+  kAlb = mix( kAlb, kWhite, clamp( kScr * 0.9 + kScuff * 0.6, 0.0, 1.0 ) * ( 1.0 - 0.45 * kBlack ) );
   kRough = mix( kRough, 0.7, clamp( kScr + kScuff * 0.8, 0.0, 1.0 ) );
   // marcas de borracha (riscas escuras ao longo do kart)
   float kRub = vKfx.y * smoothstep( 0.42, 0.8, kG.g * 0.75 + kG.b * 0.45 + kG.r * 0.2 );
@@ -350,7 +353,8 @@ const BODY_FRAGMENT = /* glsl */ `
   kRough = mix( kRough, 0.6, kRub );
   // pó
   float kD = vKfx.x * ( 0.4 + 0.9 * kG.r + ( 1.0 - pB.b ) * 0.4 + ( kG.g - 0.5 ) * 0.4 );
-  float kDirt = smoothstep( 0.3, 0.95, kD );
+  // no preto o pó nota-se menos (o pó é claro; fica um véu, não uma camada)
+  float kDirt = smoothstep( 0.3, 0.95, kD ) * ( 1.0 - 0.6 * kBlack );
   kAlb = mix( kAlb, uDirt * ( 0.75 + 0.5 * kG.a ), kDirt * 0.85 );
   kRough = mix( kRough, 0.92, kDirt );
   vec2 kNxy = ( pB.xy * 2.0 - 1.0 ) * ( 1.0 - kVinyl * 0.7 ) * ( 1.0 - kDirt * 0.5 );
@@ -392,7 +396,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake-v3' : 'kart-bodywork-v3');
+  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake-v4' : 'kart-bodywork-v4');
   return mat;
 }
 
