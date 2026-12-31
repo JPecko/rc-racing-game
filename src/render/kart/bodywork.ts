@@ -331,8 +331,6 @@ const sm = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-/** 1 dentro de [a, b], 0 fora, com rampas de largura w */
-const band = (x: number, a: number, b: number, w: number): number => sm(a - w, a, x) * (1 - sm(b, b + w, x));
 
 const mirror = (half: [number, number][]): [number, number][] => {
   // half: de z = 0 à frente, à volta pelo lado +z, até z = 0 atrás (sem os pontos em z = 0 repetidos)
@@ -454,62 +452,70 @@ export const noseSpineBlack: BlackFn = (p) => (p.y < spineH(p.x) - 0.034 ? 1 : 0
 // ---------------------------------------------------------------------------
 // pontões
 
+/** cota do degrau entre a saia preta e o corpo do pontão (m) */
+export const POD_STEP = 0.137;
+
+/** altura do cimo do pontão: cunha a direito da frente baixa à traseira alta, a cair para fora */
+const podH = (x: number, z: number): number => {
+  const az = Math.abs(z);
+  const xn = Math.min(1, Math.max(0, (x + 0.27) / 0.71)); // 0 atrás, 1 à frente
+  const wedge = 0.292 - 0.148 * xn + 0.012 * (1 - sm(0, 0.08, xn));
+  const fall = -0.03 * sm(0.5, 0.72, az);
+  // friso ao longo do cimo (aresta viva da cunha, a 2/3 para fora)
+  const crease = 0.004 * Math.exp(-(((az - 0.6) / 0.014) ** 2)) * sm(0.05, 0.3, xn);
+  return wedge + fall + crease;
+};
+
 /**
- * Pontão lateral (s = +1 esquerda, −1 direita), entre as rodas: baixo e
- * redondo à frente (de frente para o pneu da frente, em ângulo), alto atrás
- * com um "pontapé" à frente do pneu de trás; cimo a descer para fora, com um
- * canal raso, e na face de fora um friso fundo a todo o comprimento.
+ * Pontão lateral em cunha (s = +1 esquerda, −1 direita): bico à frente com a
+ * aresta em diagonal (a fugir do pneu da frente), largo atrás; cimo a subir a
+ * direito até à traseira; saia preta larga em baixo, saliente, com o degrau
+ * sempre à mesma cota (POD_STEP); traseira quase vertical.
  */
 export function podShell(s: number): THREE.BufferGeometry {
   const half: [number, number][] = [
-    // em planta, z positivo (depois espelha-se com s); começa à frente, vai por fora e volta por dentro
-    [0.44, 0.47],
-    [0.42, 0.56],
-    [0.37, 0.65],
-    [0.28, 0.69],
-    [0.0, 0.7],
-    [-0.2, 0.7],
-    [-0.255, 0.685],
-    [-0.272, 0.63],
-    [-0.268, 0.5],
-    [-0.25, 0.43],
-    [-0.16, 0.415],
-    [0.2, 0.415],
-    [0.38, 0.425],
-    [0.43, 0.44],
+    [0.445, 0.435],
+    [0.41, 0.49],
+    [0.33, 0.585],
+    [0.235, 0.69],
+    [0.15, 0.712],
+    [-0.1, 0.718],
+    [-0.235, 0.716],
+    [-0.264, 0.69],
+    [-0.272, 0.56],
+    [-0.264, 0.44],
+    [-0.235, 0.418],
+    [0.1, 0.416],
+    [0.38, 0.418],
+    [0.43, 0.424],
   ];
   const outline = half.map(([x, z]) => [x, s * z] as [number, number]);
-  const g = moldedShell({
-    outline: s > 0 ? outline : outline.reverse(),
-    centre: [0.08, s * 0.555],
-    around: 128,
+  return moldedShell({
+    outline,
+    centre: [0.02, s * 0.57],
+    around: 144,
     rings: 22,
-    height: (x, z) => {
-      const az = Math.abs(z);
-      const xn = (x + 0.27) / 0.71; // 0 atrás, 1 à frente
-      // sobe para trás e dá um pontapé no fim
-      const base = 0.275 - 0.13 * Math.pow(xn, 1.4) + 0.018 * (1 - sm(0.0, 0.12, xn));
-      // cai para fora
-      const fall = -0.035 * sm(0.45, 0.7, az);
-      // canal raso a meio do cimo, a todo o comprimento
-      const chan = -0.007 * band(az, 0.5, 0.6, 0.03) * sm(0.05, 0.25, xn);
-      return base + fall + chan;
-    },
-    edge: (_p, n) => {
-      const out = sm(0.4, 0.9, n.y * s);
+    height: podH,
+    edge: (p, n) => {
+      const out = sm(0.35, 0.85, n.y * s); // face de fora (n.y é o z em planta)
       const front = sm(0.2, 0.8, n.x);
       const back = sm(0.4, 0.9, -n.x);
+      const r = 0.012 + 0.008 * front + 0.006 * out;
+      const yTop = podH(p.x, p.y) - r;
+      const bottom = 0.074;
+      // fração da descida onde fica o degrau (a cota é fixa, a parede muda de altura)
+      const fb = Math.min(0.9, Math.max(0.1, (yTop - POD_STEP) / Math.max(0.02, yTop - bottom - 0.016)));
+      const side = Math.max(out, 0.8 * front);
       return {
-        r: 0.016 + 0.03 * front + 0.008 * out,
-        bottom: 0.074,
-        rake: 0.12 * out,
-        lip: 0.004 + 0.022 * out * (1 - back),
-        // degrau fundo na face de fora: a parte de cima recolhe, a saia preta de baixo sai para fora
-        inset: (f) => 0.024 * out * (1 - back) * sm(0.25, 0.5, f) * (1 - sm(0.72, 0.9, f)),
+        r,
+        bottom,
+        rake: 0.06 * out,
+        lip: 0.004 + 0.008 * side * (1 - back),
+        // a saia (abaixo do degrau) sai para fora: inset negativo
+        inset: (f) => -0.022 * side * (1 - back) * sm(fb - 0.02, fb + 0.1, f),
       };
     },
   });
-  return g;
 }
 
 // ---------------------------------------------------------------------------
@@ -728,6 +734,6 @@ function patchGeometry(grid: THREE.Vector3[][], flip: boolean): THREE.BufferGeom
 /** painel: abas de fora pretas */
 export const panelBlack: BlackFn = (p) => (Math.abs(p.x) > 0.128 && p.y > 0.09 ? 1 : 0);
 /** pontão: saia de baixo e traseira pretas */
-export const podBlack: BlackFn = (p) => (p.y < 0.128 || p.x < -0.235 ? 1 : 0);
+export const podBlack: BlackFn = (p) => (p.y < POD_STEP - 0.004 || p.x < -0.245 ? 1 : 0);
 /** para-choques: metade de baixo preta */
 export const rearBlack: BlackFn = (p) => (p.y < 0.12 ? 1 : 0);

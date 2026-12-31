@@ -117,11 +117,12 @@ function drawLivery(region: (i: number, draw: (ctx: CanvasRenderingContext2D, w:
     region(side, (ctx, w, h) => {
       // u = 0 é a traseira no pontão direito e a frente no esquerdo: s = 0 atrás, 1 à frente
       const s = (x: number) => (side === DECAL.POD_R ? x / w : 1 - x / w);
-      // onda: baixa atrás, sobe à frente (a frente do pontão fica toda na cor 2)
-      const top = (x: number) => h * (0.42 + 0.5 * Math.pow(s(x), 1.6) + 0.05 * Math.sin(s(x) * Math.PI * 2));
-      band(ctx, w, () => -0.01, top, c2);
-      if (c3) band(ctx, w, (x) => top(x) + 0.008, (x) => top(x) + 0.022, c3);
-      else band(ctx, w, (x) => top(x) + 0.008, (x) => top(x) + 0.014, c2);
+      // faixa por cima do degrau da saia preta (6,2 cm), larga atrás e a afinar à frente (segue a cunha)
+      void h;
+      const lo = () => 0.064;
+      const top = (x: number) => 0.064 + 0.03 * Math.pow(1 - s(x), 1.2) + 0.005;
+      band(ctx, w, lo, top, c2);
+      if (c3) band(ctx, w, (x) => top(x) + 0.006, (x) => top(x) + 0.016, c3);
     });
   }
   region(DECAL.REAR, (ctx, w, h) => {
@@ -218,23 +219,23 @@ function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string, 
 
   drawLivery(region, livery);
 
-  // pontões: número na parte de trás, marca à frente, faixas em baixo
+  // pontões em cunha: a parede pintada é alta atrás e some-se à frente; a saia preta (até 6 cm) corre a todo o comprimento.
+  // número na parte alta de trás, marca a meio da parede, nome e faixas na saia preta
   for (const side of [DECAL.POD_R, DECAL.POD_L]) {
     region(side, (ctx, w) => {
-      // u = 0 é a traseira no pontão direito e a frente no esquerdo
-      const back = side === DECAL.POD_R ? 0 : 1;
-      const xb = back === 0 ? 0.04 : w - 0.04 - 0.15;
-      plate(ctx, xb, 0.075, 0.15, 0.11);
-      const xl = back === 0 ? w - 0.05 : 0.05;
-      logo(ctx, xl, 0.115, 0.07, back === 0 ? 'right' : 'left');
-      if (name) text(ctx, name, xl, 0.066, 0.036, { color: '#fff', weight: 900, italic: true, align: back === 0 ? 'right' : 'left', stroke: 'rgba(0,0,0,0.8)', maxW: 0.4 });
-      else text(ctx, 'KART 125 · TWO-STROKE', xl, 0.065, 0.022, { color: '#fff', weight: 700, align: back === 0 ? 'right' : 'left', stroke: 'rgba(0,0,0,0.6)' });
+      // u = 0 é a traseira no pontão direito e a frente no esquerdo; t = metros a partir de trás
+      const rearAtZero = side === DECAL.POD_R;
+      const X = (t: number) => (rearAtZero ? t : w - t);
+      plate(ctx, rearAtZero ? 0.025 : w - 0.025 - 0.12, 0.066, 0.12, 0.076);
+      logo(ctx, X(0.25), 0.094, 0.044, 'center');
+      if (name) text(ctx, name, X(0.31), 0.031, 0.03, { color: '#fff', weight: 900, italic: true, align: 'center', stroke: 'rgba(0,0,0,0.6)', maxW: 0.34 });
+      else text(ctx, 'KART 125 · TWO-STROKE', X(0.31), 0.031, 0.02, { color: '#fff', weight: 700, align: 'center' });
       ctx.save();
-      if (back === 1) {
+      if (!rearAtZero) {
         ctx.translate(w, 0);
         ctx.scale(-1, 1);
       }
-      stripes(ctx, 0.22, 0.012, 0.42, 0.03, ['rgba(255,255,255,0.9)', 'rgba(20,20,22,0.85)', 'rgba(255,255,255,0.9)'], 0.6);
+      stripes(ctx, 0.52, 0.018, 0.13, 0.026, ['rgba(255,255,255,0.9)', 'rgba(150,150,155,0.9)', 'rgba(255,255,255,0.9)'], 0.6);
       ctx.restore();
     });
   }
