@@ -40,7 +40,7 @@ migrateCompetitionSlot(isKartTrack);
     localStorage.removeItem('rc.timeAttack.track');
   }
 }
-/** o jogo de entrada: ?game=rc|kart, o de ?track=, o RC com ?editor, senão o último */
+/** o jogo de entrada: ?game=rc|kart, o de ?track=, o RC com ?editor, senão o último (à primeira vez, o Karting) */
 const askedGame = params.get('game');
 const initialGame: GameKind =
   askedGame === 'kart' || askedGame === 'rc'
@@ -49,9 +49,9 @@ const initialGame: GameKind =
       ? isKartTrack(params.get('track')) ? 'kart' : 'rc'
       : params.has('editor')
         ? 'rc'
-        : localStorage.getItem(GAME_KEY) === 'kart'
-          ? 'kart'
-          : 'rc';
+        : localStorage.getItem(GAME_KEY) === 'rc'
+          ? 'rc'
+          : 'kart';
 setGameKind(initialGame);
 
 /** pistas do jogo atual: no RC as do jogo e as do editor (lidas de cada vez: podem mudar); no Karting os kartódromos */
@@ -230,7 +230,8 @@ function applyGame(k: GameKind): void {
 
 const picker = $('picker');
 const pickerCards = $('picker').querySelector('.picker-cards') as HTMLElement;
-const GAMES: GameKind[] = ['rc', 'kart'];
+// o Karting primeiro
+const GAMES: GameKind[] = ['kart', 'rc'];
 pickerCards.innerHTML = GAMES.map((k) => {
   const i = GAME_INFO[k];
   return `<button type="button" class="game-card" data-game="${k}" role="radio">
@@ -277,7 +278,7 @@ pickerCards.addEventListener('mouseover', (e) => {
 window.addEventListener('keydown', (e) => {
   if (picker.hidden || e.repeat) return;
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Digit1' || e.code === 'Digit2') {
-    pickerFocus = e.code === 'Digit1' ? 'rc' : e.code === 'Digit2' ? 'kart' : pickerFocus === 'rc' ? 'kart' : 'rc';
+    pickerFocus = e.code === 'Digit1' ? 'kart' : e.code === 'Digit2' ? 'rc' : pickerFocus === 'rc' ? 'kart' : 'rc';
     markPicker();
     (pickerCards.querySelector(`[data-game="${pickerFocus}"]`) as HTMLButtonElement)?.focus({ preventScroll: true });
     e.preventDefault();
