@@ -117,11 +117,13 @@ function swayCode(kind: SwayKind): string {
     wM = modelMatrix * instanceMatrix;
     #endif
     vec3 wP = (wM * vec4(transformed, 1.0)).xyz;
-    vec2 org = (wM * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+    vec3 org3 = (wM * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec2 org = org3.xz;
     // fase contínua no espaço: as partes de uma árvore (e os níveis de detalhe, com a
     // origem uns palmos ao lado) ficam quase em fase; árvores a metros umas das outras, não
     float ph = dot(org, vec2(0.61, 0.83));
-    float h = max(0.0, wP.y);
+    // altura acima da base do objeto (não do mundo: em encosta o chão não está em y = 0)
+    float h = max(0.0, wP.y - max(org3.y, 0.0));
     float g = windGust(org);
     vec2 side = vec2(-uWindDir.y, uWindDir.x);
     vec3 d = vec3(0.0);

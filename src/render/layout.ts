@@ -133,7 +133,8 @@ export interface EnvPlan {
   /** filas de painéis solares (centro, comprimento, largura, rotação em Y do eixo comprido) */
   solarRows: { x: number; z: number; len: number; w: number; rot: number }[];
   /** filas de cepas das vinhas (centro, comprimento, rotação em Y) */
-  vineRows: { x: number; z: number; len: number; rot: number }[];
+  /** filas das vinhas (e dos pomares, `orchard`) */
+  vineRows: { x: number; z: number; len: number; rot: number; orchard?: boolean }[];
 }
 
 const CANOPY_COLORS = ['#2b5fd9', '#e8e8e8', '#d8342c', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c'];
@@ -780,7 +781,7 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
         const x = x0 + rnd() * (x1 - x0);
         const z = z0 + rnd() * (z1 - z0);
         if (!inPolygon(x, z, a.pts) || covered(x, z) || onVenue(plan, x, z, 2) || edgeDist(x, z) < 4) continue;
-        if (plan.areas.some((o) => (o.kind === 'vineyard' || o.kind === 'solar') && inPolygon(x, z, o.pts))) continue;
+        if (plan.areas.some((o) => (o.kind === 'vineyard' || o.kind === 'orchard' || o.kind === 'solar') && inPolygon(x, z, o.pts))) continue;
         const t = treeSpot(x, z, 1, false, rnd);
         t.s = 1.1 + rnd() * 0.9;
         trees.push(t);
@@ -856,8 +857,11 @@ function planSurroundings(track: Track, plan: EnvPlan): void {
     for (const [x, z] of r) w = Math.max(w, Math.abs(((x - ax) * (bz - az) - (z - az) * (bx - ax)) / bl));
     plan.solarRows.push({ x: cx, z: cz, len: bl, w: Math.min(6, w * 0.7), rot: Math.atan2(-(bz - az), bx - ax) });
   }
+  // em encosta as filas partem-se em troços curtos, para cada um assentar no terreno
+  const maxRow = track.def.venue?.relief ? 12 : Infinity;
   for (const a of plan.areas) {
-    if (a.kind !== 'vineyard') continue;
+    if (a.kind !== 'vineyard' && a.kind !== 'orchard') continue;
+    const orchard = a.kind === 'orchard';
     const P = a.pts;
     let best = 0, bl = 0;
     for (let i = 0; i < P.length; i++) {
@@ -870,7 +874,8 @@ function planSurroundings(track: Track, plan: EnvPlan): void {
     const us = P.map(([x, z]) => x * dx + z * dz);
     const vs = P.map(([x, z]) => -x * dz + z * dx);
     const v0 = Math.min(...vs), v1 = Math.max(...vs);
-    for (let v = v0 + 1.4; v < v1; v += 2.8) {
+    const step = orchard ? 4.5 : 2.8;
+    for (let v = v0 + step / 2; v < v1; v += step) {
       // interseções da linha v = const com o polígono, aos pares
       const cuts: number[] = [];
       for (let i = 0; i < P.length; i++) {
@@ -882,8 +887,12 @@ function planSurroundings(track: Track, plan: EnvPlan): void {
       for (let k = 0; k + 1 < cuts.length; k += 2) {
         const len = cuts[k + 1] - cuts[k] - 3;
         if (len < 4) continue;
-        const u = (cuts[k] + cuts[k + 1]) / 2;
-        plan.vineRows.push({ x: u * dx - v * dz, z: u * dz + v * dx, len, rot: Math.atan2(-dz, dx) });
+        const parts = Math.ceil(len / maxRow);
+        const pl = len / parts;
+        for (let q = 0; q < parts; q++) {
+          const u = cuts[k] + 1.5 + pl * (q + 0.5);
+          plan.vineRows.push({ x: u * dx - v * dz, z: u * dz + v * dx, len: parts > 1 ? pl - 0.4 : pl, rot: Math.atan2(-dz, dx), orchard });
+        }
       }
     }
   }

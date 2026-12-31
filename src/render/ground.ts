@@ -239,7 +239,7 @@ function bakeFar(track: Track, plan: EnvPlan, x0: number, z0: number, size: numb
  * manchas), central solar (gravilha).
  */
 function paintSurroundings(ctx: CanvasRenderingContext2D, plan: EnvPlan, rnd: () => number): void {
-  const COL: Record<string, string> = { farmland: '#bba66a', vineyard: '#9c8058', grassland: '#a39a62', meadow: '#8f9858', solar: '#a59f8e' };
+  const COL: Record<string, string> = { farmland: '#bba66a', vineyard: '#9c8058', orchard: '#8e8456', grassland: '#a39a62', meadow: '#8f9858', solar: '#a59f8e' };
   for (const a of plan.areas) {
     ctx.save();
     ctx.beginPath();
@@ -259,10 +259,11 @@ function paintSurroundings(ctx: CanvasRenderingContext2D, plan: EnvPlan, rnd: ()
     const dz = (P[(best + 1) % P.length][1] - P[best][1]) / bl;
     let r = 0;
     for (const [x, z] of P) r = Math.max(r, Math.hypot(x - P[0][0], z - P[0][1]));
-    if (a.kind === 'farmland' || a.kind === 'vineyard') {
-      const step = a.kind === 'vineyard' ? 2.8 : 3.5;
-      ctx.strokeStyle = a.kind === 'vineyard' ? rgba('#55672f', 0.75) : rgba('#8e7a4c', 0.35);
-      ctx.lineWidth = a.kind === 'vineyard' ? 1.1 : 1.2;
+    if (a.kind === 'farmland' || a.kind === 'vineyard' || a.kind === 'orchard') {
+      const rows = a.kind !== 'farmland';
+      const step = a.kind === 'orchard' ? 4.5 : rows ? 2.8 : 3.5;
+      ctx.strokeStyle = rows ? rgba(a.kind === 'orchard' ? '#4d6029' : '#55672f', 0.75) : rgba('#8e7a4c', 0.35);
+      ctx.lineWidth = a.kind === 'orchard' ? 2.2 : rows ? 1.1 : 1.2;
       for (let v = -r; v <= r; v += step) {
         const cx = P[0][0] - dz * v, cz = P[0][1] + dx * v;
         ctx.beginPath();

@@ -8,7 +8,7 @@ import { FX } from './fx/settings';
 import { type EnvPlan, type Frame, toWorld } from './layout';
 import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildRocks, buildScannedTrees } from './vegetation';
-import { cachedTerrain, groundY } from './terrain';
+import { cachedTerrain, groundY, liftToTerrain } from './terrain';
 
 /**
  * Recinto do clube: palanque com pilotos, boxes com tendas, contentor, torre de
@@ -23,30 +23,38 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   const g = new THREE.Group();
   const b = new Batch();
   const rnd = mulberry32(17);
+  // pistas em encosta: o que se constrói em chão plano pousa depois no terreno
+  const flat: THREE.Object3D[] = [];
+  const addFlat = (o: THREE.Object3D) => {
+    g.add(o);
+    flat.push(o);
+  };
 
   if (plan.stand) buildStand(b, plan.stand, rnd);
   for (const p of plan.pits) buildPit(b, p, p.color, rnd);
   // kart: bancada, tendas do paddock e edifícios do recinto
   if (plan.grandstand) buildGrandstand(b, plan.grandstand, plan.grandstand.length, rnd);
   for (const p of plan.kartPits) buildKartTent(b, p, p.color, rnd);
-  if (plan.buildings.length) g.add(buildBuildings(plan));
-  if (plan.vineRows.length) g.add(buildVines(plan));
-  if (plan.solarRows.length) g.add(buildSolar(plan));
-  if (plan.container) g.add(buildContainer(plan.container));
-  if (plan.tower) g.add(buildTower(b, plan.tower, track.def.name));
+  if (plan.buildings.length) addFlat(buildBuildings(plan));
+  if (plan.vineRows.length) addFlat(buildVines(plan));
+  if (plan.solarRows.length) addFlat(buildSolar(plan));
+  if (plan.container) addFlat(buildContainer(plan.container));
+  if (plan.tower) addFlat(buildTower(b, plan.tower, track.def.name));
   // tecidos ao vento (flags.ts); os mastros ficam no lote, fixos
   const pole: PoleSink = (x, z, h, d) => b.add(CYL.clone().scale(d, h, d), '#cfcfcf', { x: 0, z: 0, rot: 0 }, x, h / 2, z, 'metal', 0, 0, 0, true);
   const label = track.disc.id === 'kart' ? 'KARTING' : 'RC CLUBE';
-  g.add(buildFeatherFlags(plan.flags, label, pole));
-  g.add(buildFlagPoles(plan.flagPoles, track.def.name.toUpperCase(), pole));
-  g.add(buildWindsock(plan.windsock, pole));
-  if (plan.marshals.length || plan.brakeBoards.length) g.add(buildTrackside(b, plan, rnd));
-  g.add(buildFence(b, plan, rnd, track));
+  addFlat(buildFeatherFlags(plan.flags, label, pole));
+  addFlat(buildFlagPoles(plan.flagPoles, track.def.name.toUpperCase(), pole));
+  addFlat(buildWindsock(plan.windsock, pole));
+  if (plan.marshals.length || plan.brakeBoards.length) addFlat(buildTrackside(b, plan, rnd));
+  addFlat(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
   g.add(buildRocks(plan));
   g.add(buildHills(plan));
-  g.add(b.build());
+  addFlat(b.build());
+  const terr = cachedTerrain(plan);
+  for (const o of flat) liftToTerrain(o, terr);
   return g;
 }
 
@@ -457,9 +465,11 @@ function buildVines(plan: EnvPlan): THREE.InstancedMesh {
   const rnd = mulberry32(57);
   plan.vineRows.forEach((r, i) => {
     q.setFromAxisAngle(up, r.rot);
-    m.compose(new THREE.Vector3(r.x, 0, r.z), q, new THREE.Vector3(r.len, 1.1 + rnd() * 0.2, 0.7));
+    // pomar (pera-rocha): sebes de árvores mais altas e largas, de um verde mais escuro
+    const tall = r.orchard ? 2.4 + rnd() * 0.5 : 1.1 + rnd() * 0.2;
+    m.compose(new THREE.Vector3(r.x, 0, r.z), q, new THREE.Vector3(r.len, tall, r.orchard ? 1.8 : 0.7));
     mesh.setMatrixAt(i, m);
-    mesh.setColorAt(i, col.set('#738f3a').offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.06));
+    mesh.setColorAt(i, col.set(r.orchard ? '#5a7631' : '#738f3a').offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.06));
   });
   mesh.castShadow = true;
   mesh.receiveShadow = true;

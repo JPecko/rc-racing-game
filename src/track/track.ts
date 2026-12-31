@@ -88,10 +88,17 @@ export interface TrackVenue {
   areas?: { kind: VenueAreaKind; pts: [number, number][] }[];
   /** filas de painéis solares: cada uma um retângulo (planta) */
   solarRows?: [number, number][][];
+  /**
+   * Relevo real do terreno (pistas em encosta): grelha quadrada de `n`×`n` alturas (m),
+   * de `step` em `step` m a partir de (`x0`, `z0`), por linhas de z. As alturas são
+   * relativas às da pista (`elevation`); o chão, a relva e o recinto assentam nelas
+   * (render/terrain.ts) e, junto à pista, juntam-se à altura do piso.
+   */
+  relief?: { x0: number; z0: number; step: number; n: number; h: number[] };
 }
 
-/** usos do solo do recinto: seara (restolho), vinha, montado (relva seca com sobreiros), prado, central solar */
-export type VenueAreaKind = 'farmland' | 'vineyard' | 'grassland' | 'meadow' | 'solar';
+/** usos do solo do recinto: seara (restolho), vinha, pomar (filas de árvores de fruto), montado (relva seca com sobreiros), prado, central solar */
+export type VenueAreaKind = 'farmland' | 'vineyard' | 'orchard' | 'grassland' | 'meadow' | 'solar';
 
 export interface ElevationKey {
   /** posição na volta (0..1, como as zonas) */

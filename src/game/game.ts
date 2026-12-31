@@ -759,8 +759,9 @@ export class Game {
     // competição: carro preso na contagem e sem comandos depois da meta
     this.race?.applyInput(input);
     car.step(PHYSICS_DT, input, surface);
-    // rampas: componente do peso ao longo do declive (nada numa pista plana)
-    applySlope(car, this.track, this.carIndex, PHYSICS_DT);
+    // rampas: componente do peso ao longo do declive (nada numa pista plana); na contagem
+    // da partida o piloto segura o carro (numa grelha em encosta não desce sozinho)
+    if (this.race?.phase !== 'countdown') applySlope(car, this.track, this.carIndex, PHYSICS_DT);
     // corretores: pequeno salto do chassis, choque na aresta e roda descarregada
     this.kerbRide.step(PHYSICS_DT, car, this.surfaces.heights);
     const impact = collideWithBarriers(car, this.track, this.carIndex, this.contact);

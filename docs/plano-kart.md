@@ -384,3 +384,22 @@ Decisões: corretores com um salto físico **muito ligeiro**; declives na própr
 | F | Terreno ondulado (`render/terrain.ts`, efeito `terrain`, kart): montes baixos (~1 m) no recinto e colinas (até ~8 m) entre a vedação e o anel de colinas; plano no corredor da pista (até 7 m por fora das paredes), paddock, edifícios, tendas, vinhas, central solar e linha da vedação, com transições de ~8 m; as estradas lá fora acompanham o terreno. Chão em grelha mais fina, árvores, pedras, pneus e relva assentes no terreno. Declives no traçado: nenhuma pista atual os indica (o campo `elevation` já os suporta) | feito |
 
 Vento: `?wind=0` desliga; `?wind=<m/s>` muda a velocidade média (4 m/s por omissão).
+
+## Kartódromo do Oeste (KIRO, Bombarral) — relevo real
+
+Briefing (tu): "recriar o kartódromo do Oeste (KIRO) no Bombarral… decide tu pelo satélite e com relevo real".
+
+**Feito:** a pista `kart-kiro` ("Kartódromo do Oeste (KIRO)", `src/track/defs/kartKiro.ts`, gerada por script a partir de dados abertos).
+
+- **Traçado.** No OSM, a rede de vias `highway=raceway` do KIRO tem 380 voltas possíveis. A escolhida é a configuração grande de ~1100 m (OSM 1104 m). Os regulamentos FMP/FPAK dão 1094–1107 m, no sentido dos ponteiros do relógio, sem a via das boxes. O eixo é um `cantos()` de 40 vértices ajustado ao OSM: desvio médio 0,17 m, máximo 2,3 m. A volta dá 1099 m. A meta fica no fim sul da grelha pintada na reta nascente, junto às boxes (vista na imagem de satélite).
+- **Relevo real.** As alturas vêm do EU-DEM 25 m (OpenTopoData), numa grelha de 49×49 pontos de 15 em 15 m (`venue.relief`).
+  - A pista usa 6 chaves de `elevation`: 10 m de desnível e rampas até 9,9 %. O erro em relação ao DEM é de 1,5 m no máximo e 0,46 m em média.
+  - O chão (`terrain.ts`, `reliefBase`) parte do DEM. Junto à pista funde-se com a altura do asfalto, 4 cm abaixo, para a grelha de 4 m do chão não furar o asfalto nas curvas em rampa.
+  - Edifícios, pisos e tendas ficam em plataformas niveladas. O que o ambiente constrói plano (edifícios, vinha, vedação, bandeiras, palanque…) sobe ao relevo com `liftToTerrain`.
+- **Recinto.**
+  - Edifícios das boxes, edifício principal, edifício redondo e armazéns desenhados sobre a imagem de satélite. As casas vêm do OSM.
+  - Do OSM vêm também os parques e a pista pequena, os caminhos e estradas, e os campos: vinha, pomar (novo tipo `orchard`, filas de 4,5 m) e terra de cultivo.
+  - As 1054 árvores são copas detetadas na imagem de satélite (`venue.trees` e `treesCover`).
+- **Vento:** a altura da erva e das árvores para o balanço passou a contar a partir da base de cada objeto, e não de y = 0. Em encosta, os tufos subiam por cima do asfalto.
+- **Partida em rampa:** na contagem, o declive não empurra o kart (o piloto segura-o).
+- **Testes:** o `kart-test` faz a volta ao teclado também no KIRO (mediana 1:07,4, sem toques). `check-track` dá a pista válida, com um aviso aceite: a reta junto à meta tem 34 m, como no real.
