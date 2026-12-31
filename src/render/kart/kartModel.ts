@@ -6,7 +6,7 @@ import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
 import { AXES, loft, orientOutward } from './shapes';
 import { buildSteeringWheel } from './dash/wheelModel';
-import { nassauPanel, noseShell, podShell, rearBumperShell } from './bodywork';
+import { nassauPanel, noseBaseShell, noseSpineBlack, noseSpineShell, noseWingBlack, noseWingShell, panelBlack, podBlack, podShell, rearBlack, rearBumperShell, type BlackFn } from './bodywork';
 
 /**
  * Modelo procedimental de um kart 125 cc de competição moderno (genérico, ao
@@ -363,7 +363,8 @@ export function buildKart(p: KartParams): KartGeometry {
   }
   // para-choques da frente (zincados): de baixo e de cima, com a barra dos pedais
   ch.add(bent([V3(0.5, y0, -0.2), V3(0.86, 0.068, -0.18), V3(0.86, 0.068, 0.18), V3(0.5, y0, 0.2)], 0.0095, 0.06), CHROME);
-  ch.add(bent([V3(0.6, 0.072, -0.13), V3(0.9, 0.15, -0.11), V3(0.9, 0.15, 0.11), V3(0.6, 0.072, 0.13)], 0.009, 0.05), CHROME);
+  // (o de cima fica dentro da base do nariz: a espinha passa por cima)
+  ch.add(bent([V3(0.6, 0.072, -0.13), V3(0.84, 0.074, -0.11), V3(0.84, 0.074, 0.11), V3(0.6, 0.072, 0.13)], 0.009, 0.05), CHROME);
   ch.add(rod(V3(0.675, 0.04, -0.19), V3(0.675, 0.04, 0.19), 0.0095, 10), FRAME);
   // para-choques de trás (tubos por baixo do plástico)
   ch.add(bent([V3(-0.55, 0.05, -0.2), V3(-0.74, 0.07, -0.25), V3(-0.74, 0.07, 0.25), V3(-0.55, 0.05, 0.2)], 0.0105, 0.05), CHROME);
@@ -565,11 +566,17 @@ export function buildKart(p: KartParams): KartGeometry {
   // ---------------------------------------------------------------- carenagem
   const bw = new KitBuilder(bodyFx, true);
   const [nfW, nfH] = DECAL_SIZE.noseFront;
-  const [ntW, ntH] = DECAL_SIZE.noseTop;
-  bw.add(noseShell(), BODY, undefined, {
+  // nariz em três peças: base preta em seta, duas asas e a espinha central (sobe até ao painel)
+  const black = (f: BlackFn) => (q: THREE.Vector3) => f(q);
+  bw.add(noseBaseShell(), BODY, undefined, {
     uv: 'keep',
-    decalA: (_q, _nl, pp, n) => [(ntW / 2 - pp.z) / ntW, (1.02 - pp.x) / ntH, DECAL.NOSE_TOP, (n.y - 0.55) * 2.5],
-    decalB: (_q, _nl, pp, n) => [(nfW / 2 - pp.z) / nfW, (pp.y - 0.045) / nfH, DECAL.NOSE_FRONT, (n.x - 0.3) * 2],
+    heat: () => 1,
+    decalB: (_q, _nl, pp, n) => [(nfW / 2 - pp.z) / nfW, (pp.y - 0.03) / nfH, DECAL.NOSE_FRONT, (n.x - 0.3) * 2],
+  });
+  for (const s of [-1, 1]) bw.add(noseWingShell(s), BODY, undefined, { uv: 'keep', heat: black(noseWingBlack) });
+  bw.add(noseSpineShell(), BODY, undefined, {
+    uv: 'keep',
+    heat: black(noseSpineBlack),
   });
   bw.add(rb(0.26, 0.014, 0.86, 0.006), BODY_DARK, M(0.85, 0.05, 0));
   // suportes do nariz nas barras do para-choques
@@ -580,17 +587,20 @@ export function buildKart(p: KartParams): KartGeometry {
   for (const s of [-1, 1]) {
     bw.add(podShell(s), BODY, undefined, {
       uv: 'keep',
+      heat: black(podBlack),
       decalA: (_q, _nl, pp, n) => [s > 0 ? (pp.x + 0.24) / pW : (0.44 - pp.x) / pW, (pp.y - 0.075) / pH, s > 0 ? DECAL.POD_R : DECAL.POD_L, (n.z * s - 0.3) * 2.5],
     });
   }
   const [rW, rH] = DECAL_SIZE.rear;
   bw.add(rearBumperShell(), BODY, undefined, {
     uv: 'keep',
+    heat: black(rearBlack),
     decalA: (_q, _nl, pp, n) => [(pp.z + rW / 2) / rW, (pp.y - 0.035) / rH, DECAL.REAR, (-n.x - 0.35) * 2.5],
   });
   const [paW, paH] = DECAL_SIZE.panel;
   bw.add(nassauPanel(), BODY, panelMatrix(), {
     uv: 'keep',
+    heat: black(panelBlack),
     decalA: (q, nl) => [(q.x + paW / 2) / paW, q.y / paH, DECAL.PANEL, nl.z],
   });
   const bodywork = bw.build();

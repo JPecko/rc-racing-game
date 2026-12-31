@@ -287,6 +287,8 @@ const BODY_VERTEX_PARS = /* glsl */ `
 attribute vec3 kfx;
 attribute vec4 dA;
 attribute vec4 dB;
+attribute vec4 kpbr;
+varying float vBlack;
 varying vec3 vKfx;
 varying vec2 vKuv;
 varying vec4 vDA;
@@ -303,6 +305,7 @@ uniform sampler2D uPlB;
 uniform sampler2D uDecals;
 uniform vec4 uDecalRect[ 8 ];
 uniform vec3 uDirt;
+varying float vBlack;
 varying vec3 vKfx;
 varying vec2 vKuv;
 varying vec4 vDA;
@@ -324,6 +327,9 @@ const BODY_FRAGMENT = /* glsl */ `
   vec4 kG = texture( uMechA, vec3( vKuv * 2.2, 15.0 ) );
   // polietileno colorido na massa: albedo limitado (light/materialPhys.ts), F0 0,04
   vec3 kAlb = physPaint( diffuseColor.rgb * vColor.rgb ) * ( pA.r + 0.06 );
+  // zonas de plástico preto (não pintado, kpbr.w por vértice): linha nítida a meio do valor interpolado
+  float kBlack = smoothstep( 0.42, 0.58, vBlack );
+  kAlb = mix( kAlb, vec3( 0.018, 0.019, 0.02 ) * ( pA.r + 0.06 ) * 1.6, kBlack );
   float kRough = clamp( uBodyRough + ( pA.g - 0.5 ) * 0.3, 0.12, 1.0 );
   // autocolantes (vinil: mais liso)
   vec4 d1 = kDecal( vDA );
@@ -378,7 +384,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
     addTwist(shader, twist, shake, true);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${BODY_VERTEX_PARS}`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKfx = kfx; vKuv = uv; vDA = dA; vDB = dB;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKfx = kfx; vKuv = uv; vDA = dA; vDB = dB; vBlack = kpbr.w;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${BODY_FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', BODY_FRAGMENT)
@@ -386,7 +392,7 @@ export function createBodyworkMaterial(color: string, twist: TwistUniform, decal
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize( tbn * vec3( kNxy, 1.0 ) );');
   };
-  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake-v2' : 'kart-bodywork-v2');
+  mat.customProgramCacheKey = () => (shake ? 'kart-bodywork-shake-v3' : 'kart-bodywork-v3');
   return mat;
 }
 

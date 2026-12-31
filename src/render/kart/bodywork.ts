@@ -344,69 +344,112 @@ const mirror = (half: [number, number][]): [number, number][] => {
 };
 
 // ---------------------------------------------------------------------------
-// nariz (spoiler da frente)
+// nariz (spoiler da frente): base preta em chevron, duas asas e a espinha central
+
+/** zona preta de cada peça (1 = plástico preto, 0 = cor do kart), pela posição local */
+export type BlackFn = (p: THREE.Vector3) => number;
+
+/** aresta da frente do nariz em planta (chevron): x da frente em função de |z| */
+const noseFrontX = (az: number): number => 1.05 - 0.29 * az;
 
 /**
- * Nariz: 1,1 m de largura, da frente das rodas (x ≈ 0,77) à ponta (x ≈ 1,06).
- * Capô central alto atrás (cobre as pontas dos pés) e a descer para a frente,
- * asas baixas dos lados com uma orelha levantada no canto de fora, face da
- * frente inclinada com o lábio do spoiler; atrás das asas, a parede recortada
- * em arco à frente de cada pneu.
+ * Base do nariz (preta): lâmina baixa e larga, em seta vista de cima (ponta ao
+ * centro, lados a recuar até aos cantos), face da frente inclinada com lábio.
+ * As asas e a espinha assentam nela.
  */
-export function noseShell(): THREE.BufferGeometry {
+export function noseBaseShell(): THREE.BufferGeometry {
   const half: [number, number][] = [
-    [1.062, 0],
-    [1.058, 0.16],
-    [1.045, 0.32],
-    [1.02, 0.45],
-    [0.985, 0.525],
-    [0.935, 0.553],
-    [0.86, 0.556],
-    [0.8, 0.548],
-    [0.772, 0.525],
-    [0.768, 0.47],
-    [0.775, 0.4],
-    [0.77, 0.33],
-    [0.745, 0.27],
-    [0.712, 0.215],
-    [0.7, 0.12],
-    [0.698, 0],
+    [noseFrontX(0), 0],
+    [noseFrontX(0.2), 0.2],
+    [noseFrontX(0.4), 0.4],
+    [noseFrontX(0.55) - 0.006, 0.553],
+    [0.875, 0.578],
+    [0.81, 0.583],
+    [0.782, 0.56],
+    [0.777, 0.45],
+    [0.778, 0.3],
+    [0.768, 0.18],
+    [0.752, 0],
   ];
   return moldedShell({
     outline: mirror(half),
-    centre: [0.89, 0],
+    centre: [0.88, 0],
     around: 176,
-    rings: 26,
-    height: (x, z) => {
-      const az = Math.abs(z);
-      const xn = (x - 0.7) / 0.36; // 0 atrás, 1 à frente
-      // asas: plano baixo a descer para a frente
-      const wing = 0.118 - 0.018 * xn;
-      // capô: alto atrás, desce para a frente; ombros redondos
-      const hood = 0.238 - 0.085 * Math.pow(Math.max(0, xn), 1.25);
-      const hm = 1 - sm(0.12, 0.27, az + 0.04 * xn);
-      // canal entre o capô e a orelha (ligeiramente côncavo)
-      const chan = -0.006 * band(az, 0.3, 0.42, 0.05);
-      // orelha: bordo de fora levantado, mais alto a meio do comprimento
-      const ear = 0.058 * sm(0.42, 0.54, az) * band(xn, 0.1, 0.8, 0.16);
-      // nervura ao longo do capô (friso da moldagem)
-      const rib = 0.003 * Math.exp(-(((az - 0.2) / 0.012) ** 2)) * sm(0.05, 0.3, xn);
-      return wing + (hood - wing) * hm + chan + ear + rib;
-    },
+    rings: 18,
+    height: (x, z) => 0.086 + 0.006 * sm(0.9, 0.78, x) - 0.004 * sm(0.45, 0.58, Math.abs(z)),
     edge: (_p, n) => {
-      const front = sm(0.3, 0.85, n.x); // face da frente
-      const rear = sm(0.3, 0.85, -n.x); // parede de trás (pés e pneus)
-      return {
-        r: 0.012 + 0.03 * front + 0.004 * rear,
-        bottom: 0.042 + 0.012 * rear,
-        rake: 0.32 * front,
-        lip: 0.004 + 0.012 * front,
-        // friso a meio da face da frente
-        inset: (f) => 0.004 * front * band(f, 0.4, 0.55, 0.08),
-      };
+      const front = sm(0.2, 0.7, n.x);
+      return { r: 0.008 + 0.014 * front, bottom: 0.04, rake: 0.3 * front, lip: 0.004 + 0.01 * front };
     },
   });
 }
+
+/** asa do nariz (s = +1 esquerda), à frente da roda: cimo a subir para fora e para trás, placa de fora preta */
+export function noseWingShell(s: number): THREE.BufferGeometry {
+  const fx = (az: number) => noseFrontX(az) - 0.04;
+  const half: [number, number][] = [
+    [fx(0.24), 0.24],
+    [fx(0.4), 0.4],
+    [fx(0.548) - 0.004, 0.548],
+    [0.85, 0.562],
+    [0.8, 0.566],
+    [0.786, 0.545],
+    [0.785, 0.45],
+    [0.79, 0.32],
+    [0.8, 0.252],
+    [0.83, 0.236],
+  ];
+  const outline = half.map(([x, z]) => [x, s * z] as [number, number]);
+  return moldedShell({
+    outline,
+    centre: [0.85, s * 0.42],
+    around: 120,
+    rings: 18,
+    height: (x, z) => {
+      const az = Math.abs(z);
+      const zz = (az - 0.24) / 0.32;
+      const xn = (x - 0.785) / 0.17;
+      // cimo inclinado: sobe para fora e para trás; aresta de fora levantada (placa)
+      return 0.118 + 0.045 * zz + 0.022 * (1 - Math.min(1, Math.max(0, xn))) + 0.012 * sm(0.5, 0.56, az);
+    },
+    edge: (_p, n) => {
+      const front = sm(0.2, 0.75, n.x);
+      return { r: 0.007 + 0.006 * front, bottom: 0.07, rake: 0.18 * front, lip: 0.003 };
+    },
+  });
+}
+export const noseWingBlack: BlackFn = (p) => (Math.abs(p.z) > 0.546 || p.y < 0.098 ? 1 : 0);
+
+/** meia largura da espinha em x */
+const spineHW = (x: number): number => 0.028 + 0.05 * Math.min(1, Math.max(0, (1.08 - x) / 0.54)) ** 0.9;
+/** altura da crista da espinha em x: baixa na ponta, sobe até ao painel */
+const spineH = (x: number): number => 0.09 + 0.17 * Math.min(1, Math.max(0, (1.08 - x) / 0.56)) ** 0.8;
+
+/**
+ * Espinha central: estreita em V, da ponta do nariz até à base do painel
+ * frontal (sobe por cima das pontas dos pés); crista redonda, flancos pretos.
+ */
+export function noseSpineShell(): THREE.BufferGeometry {
+  const xs = [1.08, 1.04, 0.98, 0.9, 0.8, 0.7, 0.62, 0.56];
+  const half: [number, number][] = [[1.095, 0], ...xs.slice(1).map((x) => [x, spineHW(x)] as [number, number]), [0.53, spineHW(0.56) * 0.85], [0.515, 0]];
+  return moldedShell({
+    outline: mirror(half),
+    centre: [0.8, 0],
+    around: 128,
+    rings: 18,
+    height: (x, z) => {
+      const hw = spineHW(Math.min(1.08, Math.max(0.53, x)));
+      const u = Math.min(1, Math.abs(z) / hw);
+      return spineH(x) - 0.022 * u * u;
+    },
+    edge: (p) => {
+      // à frente assenta na base; atrás fica no ar (os pés passam por baixo)
+      const bottom = 0.075 + 0.1 * sm(0.8, 0.6, p.x);
+      return { r: 0.012, bottom, rake: -0.05, lip: 0.002 };
+    },
+  });
+}
+export const noseSpineBlack: BlackFn = (p) => (p.y < spineH(p.x) - 0.034 ? 1 : 0);
 
 // ---------------------------------------------------------------------------
 // pontões
@@ -460,9 +503,9 @@ export function podShell(s: number): THREE.BufferGeometry {
         r: 0.016 + 0.03 * front + 0.008 * out,
         bottom: 0.074,
         rake: 0.12 * out,
-        lip: 0.004 + 0.006 * out,
-        // friso fundo na face de fora (degrau da moldagem)
-        inset: (f) => 0.014 * out * (1 - back) * band(f, 0.3, 0.55, 0.12),
+        lip: 0.004 + 0.022 * out * (1 - back),
+        // degrau fundo na face de fora: a parte de cima recolhe, a saia preta de baixo sai para fora
+        inset: (f) => 0.024 * out * (1 - back) * sm(0.25, 0.5, f) * (1 - sm(0.72, 0.9, f)),
       };
     },
   });
@@ -681,3 +724,10 @@ function patchGeometry(grid: THREE.Vector3[][], flip: boolean): THREE.BufferGeom
   }
   return g;
 }
+
+/** painel: abas de fora pretas */
+export const panelBlack: BlackFn = (p) => (Math.abs(p.x) > 0.128 && p.y > 0.09 ? 1 : 0);
+/** pontão: saia de baixo e traseira pretas */
+export const podBlack: BlackFn = (p) => (p.y < 0.128 || p.x < -0.235 ? 1 : 0);
+/** para-choques: metade de baixo preta */
+export const rearBlack: BlackFn = (p) => (p.y < 0.12 ? 1 : 0);
