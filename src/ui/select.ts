@@ -6,7 +6,10 @@
  *
  * - `enhanceSelects()` uma vez no arranque: trata dos selects que já existem e
  *   dos que aparecem depois (ecrãs da competição, editor de pistas).
- * - Teclado: setas, Home/End, Enter/Espaço, Esc e procura pela primeira letra.
+ * - Teclado: fechada, Enter/Espaço/F4/Alt+↓ abrem e ←/→ passam à opção anterior/seguinte
+ *   (↑/↓ ficam para andar entre os controlos do menu, ver keynav.ts; `data-nocycle` tira
+ *   o ←/→ às listas caras de mudar, como os gráficos, que recarregam); aberta, setas,
+ *   Home/End, Enter/Espaço, Esc e procura pela primeira letra.
  *   As teclas são apanhadas na fase de captura da janela antes do jogo e do
  *   editor (que também ouvem na captura), por isso não mexem no carro.
  */
@@ -274,13 +277,25 @@ function onKey(ev: KeyboardEvent): void {
   if (!open && !trigger) return;
   const e = open?.e ?? (trigger ? registry.get(trigger.parentElement!.querySelector('select')!) : undefined);
   if (!e) return;
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const k = ev.key;
+  if (ev.ctrlKey || ev.metaKey || (ev.altKey && k !== 'ArrowDown' && k !== 'ArrowUp')) return;
   if (!open) {
-    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === ' ' || k === 'F4') {
+    if (k === 'Enter' || k === ' ' || k === 'F4' || (ev.altKey && (k === 'ArrowDown' || k === 'ArrowUp'))) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       show(e);
+    } else if ((k === 'ArrowLeft' || k === 'ArrowRight') && !e.select.disabled && e.select.dataset.nocycle === undefined) {
+      // a opção anterior/seguinte sem abrir a lista (salta as desativadas)
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      const opts = [...e.select.options];
+      let i = e.select.selectedIndex;
+      do i += k === 'ArrowRight' ? 1 : -1;
+      while (i >= 0 && i < opts.length && opts[i].disabled);
+      if (i >= 0 && i < opts.length) {
+        e.select.selectedIndex = i;
+        e.select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
     }
     // as outras teclas (Tab, Esc, atalhos do jogo/editor) seguem o caminho normal
     return;

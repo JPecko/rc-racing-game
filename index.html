@@ -91,7 +91,7 @@
             <button id="menu-restart" hidden>Recomeçar sessão</button>
             <button id="menu-clear" class="quiet">Apagar melhor volta</button>
           </div>
-          <p class="hint"><kbd>Enter</kbd> para correr</p>
+          <p class="hint"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> navegar · <kbd>Enter</kbd> correr · <kbd>Esc</kbd> trocar de jogo</p>
         </div>
 
         <div id="menu-competition" class="tab-panel" role="tabpanel" hidden>
@@ -110,7 +110,7 @@
 
         <footer class="menu-foot">
           <label class="field inline graphics" title="Efeitos gráficos (Baixo = sem efeitos extra). Mudar recarrega o jogo."><span>Gráficos</span>
-            <select id="menu-graphics"></select>
+            <select id="menu-graphics" data-nocycle></select>
           </label>
           <label class="field inline graphics" title="Volume do som (N liga e desliga durante o jogo)"><span>Som</span>
             <select id="menu-sound"></select>

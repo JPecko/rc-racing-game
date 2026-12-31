@@ -17,6 +17,7 @@ import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type Graph
 import { CompetitionFlow } from './ui/competitionFlow';
 import { blurActive } from './ui/html';
 import { enhanceSelects } from './ui/select';
+import { installKeyNav } from './ui/keynav';
 import { sampleCompetition, SAMPLE_NAMES } from './ui/sample';
 import { defaultSetup, loadSetup, trackOptionsHtml, type TrackOption } from './ui/setup';
 import { mountOnboardSettings } from './ui/onboardSettings';
@@ -290,6 +291,12 @@ window.addEventListener('keydown', (e) => {
   }
 });
 $('menu-switch').addEventListener('click', showPicker);
+
+/* ---------- menus só com o teclado (setas, Enter, Esc) ---------- */
+installKeyNav({
+  // Esc no menu: continua a sessão em pausa, ou volta ao ecrã de entrada
+  menuEscape: () => (!restartBtn.hidden && !startBtn.disabled ? startBtn.click() : showPicker()),
+});
 
 window.addEventListener('keydown', (e) => {
   if (menu.hidden || e.repeat || (e.code !== 'Enter' && e.code !== 'NumpadEnter')) return;
