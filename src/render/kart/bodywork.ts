@@ -421,7 +421,7 @@ export const noseWingBlack: BlackFn = (p) => (Math.abs(p.z) > 0.546 || p.y < 0.0
 /** meia largura da espinha em x */
 const spineHW = (x: number): number => 0.028 + 0.05 * Math.min(1, Math.max(0, (1.08 - x) / 0.54)) ** 0.9;
 /** altura da crista da espinha em x: baixa na ponta, sobe até ao painel */
-const spineH = (x: number): number => 0.09 + 0.17 * Math.min(1, Math.max(0, (1.08 - x) / 0.56)) ** 0.8;
+const spineH = (x: number): number => 0.09 + 0.152 * Math.min(1, Math.max(0, (1.08 - x) / 0.56)) ** 0.8;
 
 /**
  * Espinha central: estreita em V, da ponta do nariz até à base do painel
@@ -429,14 +429,15 @@ const spineH = (x: number): number => 0.09 + 0.17 * Math.min(1, Math.max(0, (1.0
  */
 export function noseSpineShell(): THREE.BufferGeometry {
   const xs = [1.08, 1.04, 0.98, 0.9, 0.8, 0.7, 0.62, 0.56];
-  const half: [number, number][] = [[1.095, 0], ...xs.slice(1).map((x) => [x, spineHW(x)] as [number, number]), [0.53, spineHW(0.56) * 0.85], [0.515, 0]];
+  // atrás entra no painel frontal (que fica a x ≈ 0,485 a esta altura): a junta fica escondida pela chapa
+  const half: [number, number][] = [[1.095, 0], ...xs.slice(1).map((x) => [x, spineHW(x)] as [number, number]), [0.5, spineHW(0.5)], [0.47, spineHW(0.5) * 0.9], [0.46, 0]];
   return moldedShell({
     outline: mirror(half),
     centre: [0.8, 0],
     around: 128,
     rings: 18,
     height: (x, z) => {
-      const hw = spineHW(Math.min(1.08, Math.max(0.53, x)));
+      const hw = spineHW(Math.min(1.08, Math.max(0.46, x)));
       const u = Math.min(1, Math.abs(z) / hw);
       return spineH(x) - 0.022 * u * u;
     },
@@ -447,7 +448,7 @@ export function noseSpineShell(): THREE.BufferGeometry {
     },
   });
 }
-export const noseSpineBlack: BlackFn = (p) => (p.y < spineH(p.x) - 0.034 ? 1 : 0);
+export const noseSpineBlack: BlackFn = (p) => (p.y < spineH(p.x) - 0.02 ? 1 : 0);
 
 // ---------------------------------------------------------------------------
 // pontões
@@ -590,7 +591,8 @@ export function nassauPanel(): THREE.BufferGeometry {
     const v = iv / NV;
     const row: THREE.Vector3[] = [];
     // meia largura: 10 cm em baixo, 18 cm em cima, abas nos cantos de cima
-    const hw = 0.1 + 0.07 * sm(0.0, 0.75, v) + 0.022 * sm(0.72, 0.92, v) - 0.03 * sm(0.94, 1, v);
+    // em baixo tem a largura da espinha (que entra aqui), abre em cima
+    const hw = 0.084 + 0.086 * sm(0.0, 0.75, v) + 0.022 * sm(0.72, 0.92, v) - 0.03 * sm(0.94, 1, v);
     for (let iu = 0; iu <= NU; iu++) {
       const u = (iu / NU) * 2 - 1;
       const x = u * hw;
@@ -599,6 +601,8 @@ export function nassauPanel(): THREE.BufferGeometry {
       let z = -1.5 * x * x - 0.9 * Math.pow(Math.abs(x), 3);
       // nervura vertical ao centro e dois vincos nas abas
       z += 0.007 * Math.exp(-((x / 0.028) ** 2)) * (1 - 0.6 * v);
+      // em baixo ao centro a chapa avança e abraça a crista da espinha (uma peça só à vista)
+      z += 0.022 * (1 - sm(0, 0.3, v)) * Math.exp(-((x / 0.06) ** 2));
       z -= 0.004 * Math.exp(-(((Math.abs(x) - 0.13) / 0.02) ** 2)) * sm(0.55, 0.8, v);
       // bordo de cima enrolado para trás
       const curl = sm(0.84, 1, v);
@@ -732,7 +736,8 @@ function patchGeometry(grid: THREE.Vector3[][], flip: boolean): THREE.BufferGeom
 }
 
 /** painel: abas de fora pretas */
-export const panelBlack: BlackFn = (p) => (Math.abs(p.x) > 0.128 && p.y > 0.09 ? 1 : 0);
+// abas dos lados e, em baixo, os flancos em triângulo que continuam os flancos pretos da espinha
+export const panelBlack: BlackFn = (p) => ((Math.abs(p.x) > 0.128 && p.y > 0.09) || Math.abs(p.x) > 0.05 + 0.75 * p.y ? 1 : 0);
 /** pontão: saia de baixo e traseira pretas */
 export const podBlack: BlackFn = (p) => (p.y < POD_STEP - 0.004 || p.x < -0.245 ? 1 : 0);
 /** para-choques: metade de baixo preta */

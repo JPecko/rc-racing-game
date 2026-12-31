@@ -271,7 +271,7 @@ function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string, 
   });
   // painel frontal: placa do número grande e uma tira com a marca
   region(DECAL.PANEL, (ctx, w) => {
-    plate(ctx, w / 2 - 0.1, 0.055, 0.2, 0.15);
-    text(ctx, name || 'VELOX', w / 2, 0.028, 0.03, { color: '#fff', weight: 900, italic: true, align: 'center', stroke: 'rgba(0,0,0,0.7)', maxW: 0.3 });
+    // a espinha entra no fundo do painel: a placa fica por cima dela
+    plate(ctx, w / 2 - 0.095, 0.072, 0.19, 0.14);
   });
 }
