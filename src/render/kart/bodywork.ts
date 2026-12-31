@@ -522,50 +522,65 @@ export function podShell(s: number): THREE.BufferGeometry {
 // ---------------------------------------------------------------------------
 // para-choques traseiro
 
+/** cota do degrau entre a saia preta e o corpo do para-choques (m) */
+export const REAR_STEP = 0.12;
+
+/** altura do cimo do para-choques: centro baixo com nervuras, barbatanas altas atrás dos pneus a subir para trás */
+const rearH = (x: number, z: number): number => {
+  const az = Math.abs(z);
+  const xb = Math.min(1, Math.max(0, (-0.6 - x) / 0.24)); // 0 à frente, 1 atrás
+  // barbatanas: sobem a direito para trás, como a cunha dos pontões
+  const fin = sm(0.48, 0.6, az) * (0.03 + 0.045 * xb) - 0.01 * sm(0.75, 0.79, az);
+  // nervuras transversais (a cada 11 cm) no meio
+  const ribs = 0.006 * Math.pow(Math.max(0, Math.cos((z / 0.11) * Math.PI)), 6) * (1 - sm(0.36, 0.44, az));
+  // a frente desce para o eixo
+  return 0.196 + fin + ribs - 0.016 * sm(-0.64, -0.59, x);
+};
+
 /**
  * Para-choques traseiro obrigatório (CIK): a toda a largura das rodas de trás,
- * por trás delas; centro baixo com nervuras de reforço transversais, pontas
- * mais altas (barbatanas) atrás de cada pneu, face de trás inclinada.
+ * por trás delas; centro baixo com nervuras de reforço, barbatanas altas em
+ * cunha atrás de cada pneu, e a mesma saia preta saliente dos pontões com o
+ * degrau a cota fixa (REAR_STEP) atrás e dos lados.
  */
 export function rearBumperShell(): THREE.BufferGeometry {
   const half: [number, number][] = [
-    [-0.84, 0],
-    [-0.838, 0.3],
-    [-0.828, 0.56],
-    [-0.81, 0.69],
-    [-0.775, 0.76],
-    [-0.725, 0.788],
-    [-0.67, 0.792],
-    [-0.615, 0.775],
+    [-0.845, 0],
+    [-0.843, 0.3],
+    [-0.836, 0.6],
+    [-0.822, 0.72],
+    [-0.795, 0.775],
+    [-0.745, 0.792],
+    [-0.67, 0.795],
+    [-0.615, 0.778],
     [-0.6, 0.72],
     [-0.605, 0.6],
     [-0.6, 0.5],
     [-0.585, 0.4],
     [-0.585, 0],
   ];
-  // rodar o meio contorno para começar atrás ao centro e acabar à frente ao centro: já está
   return moldedShell({
     outline: mirror(half),
     centre: [-0.71, 0],
     around: 192,
     rings: 22,
-    height: (x, z) => {
-      const az = Math.abs(z);
-      // centro baixo e pontas altas (barbatanas redondas atrás dos pneus)
-      const fin = 0.05 * sm(0.5, 0.68, az) - 0.012 * sm(0.74, 0.79, az);
-      // nervuras transversais (a cada 11 cm) no meio
-      const ribs = 0.007 * Math.pow(Math.max(0, Math.cos((z / 0.11) * Math.PI)), 6) * (1 - sm(0.4, 0.48, az));
-      // a frente desce para o eixo
-      return 0.188 + fin + ribs - 0.014 * sm(-0.64, -0.59, x);
-    },
-    edge: (_p, n) => {
+    height: rearH,
+    edge: (p, n) => {
       const back = sm(0.3, 0.85, -n.x);
       const side = sm(0.5, 0.9, Math.abs(n.y));
+      const front = sm(0.4, 0.9, n.x);
+      const r = 0.01 + 0.008 * back + 0.008 * side;
+      const yTop = rearH(p.x, p.y) - r;
+      const bottom = 0.055;
+      const fb = Math.min(0.9, Math.max(0.1, (yTop - REAR_STEP) / Math.max(0.02, yTop - bottom - 0.016)));
+      const out = Math.max(back, side) * (1 - front);
       return {
-        r: 0.012 + 0.012 * back + 0.01 * side,
-        bottom: 0.055,
-        rake: 0.26 * back,
-        lip: 0.004 + 0.01 * back,
+        r,
+        bottom,
+        rake: 0.08 * back,
+        lip: 0.004 + 0.006 * out,
+        // a saia (abaixo do degrau) sai para fora
+        inset: (f) => -0.02 * out * sm(fb - 0.02, fb + 0.1, f),
       };
     },
   });
@@ -741,4 +756,4 @@ export const panelBlack: BlackFn = (p) => ((Math.abs(p.x) > 0.128 && p.y > 0.09)
 /** pontão: saia de baixo e traseira pretas */
 export const podBlack: BlackFn = (p) => (p.y < POD_STEP - 0.004 || p.x < -0.245 ? 1 : 0);
 /** para-choques: metade de baixo preta */
-export const rearBlack: BlackFn = (p) => (p.y < 0.12 ? 1 : 0);
+export const rearBlack: BlackFn = (p) => (p.y < REAR_STEP - 0.004 ? 1 : 0);

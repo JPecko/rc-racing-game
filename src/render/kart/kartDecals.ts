@@ -126,14 +126,15 @@ function drawLivery(region: (i: number, draw: (ctx: CanvasRenderingContext2D, w:
     });
   }
   region(DECAL.REAR, (ctx, w, h) => {
+    // só acima do degrau da saia preta (v 0,083 = 12 cm): barbatanas na cor 2, seta ao centro na cor 3
+    const lo = 0.083;
     const tip = 0.36;
-    fillPath(ctx, [[-0.01, -0.01], [tip, -0.01], [tip - 0.08, h + 0.01], [-0.01, h + 0.01]], c2);
-    fillPath(ctx, [[w + 0.01, -0.01], [w - tip, -0.01], [w - tip + 0.08, h + 0.01], [w + 0.01, h + 0.01]], c2);
-    const mid = w / 2;
-    fillPath(ctx, [[mid - 0.3, h + 0.01], [mid, 0.035], [mid + 0.3, h + 0.01], [mid + 0.22, h + 0.01], [mid, 0.075], [mid - 0.22, h + 0.01]], c3 ?? c2);
+    fillPath(ctx, [[-0.01, lo], [tip, lo], [tip - 0.06, h + 0.01], [-0.01, h + 0.01]], c2);
+    fillPath(ctx, [[w + 0.01, lo], [w - tip, lo], [w - tip + 0.06, h + 0.01], [w + 0.01, h + 0.01]], c2);
     if (c3) {
-      fillPath(ctx, [[tip + 0.01, -0.01], [tip + 0.03, -0.01], [tip - 0.05, h + 0.01], [tip - 0.07, h + 0.01]], c3);
-      fillPath(ctx, [[w - tip - 0.01, -0.01], [w - tip - 0.03, -0.01], [w - tip + 0.05, h + 0.01], [w - tip + 0.07, h + 0.01]], c3);
+      fillPath(ctx, [[tip + 0.01, lo], [tip + 0.03, lo], [tip - 0.03, h + 0.01], [tip - 0.05, h + 0.01]], c3);
+      fillPath(ctx, [[w - tip - 0.01, lo], [w - tip - 0.03, lo], [w - tip + 0.03, h + 0.01], [w - tip + 0.05, h + 0.01]], c3);
+      fillPath(ctx, [[-0.01, lo], [w + 0.01, lo], [w + 0.01, lo + 0.008], [-0.01, lo + 0.008]], c3);
     }
   });
   region(DECAL.NOSE_TOP, (ctx, w, h) => {
@@ -239,21 +240,19 @@ function drawAtlas(ctx: CanvasRenderingContext2D, number: string, name: string, 
       ctx.restore();
     });
   }
-  // para-choques de trás: número ao centro, marcas dos lados
+  // para-choques de trás: marcas na parte pintada (acima do degrau), nome e faixas a branco na saia preta
   region(DECAL.REAR, (ctx, w) => {
-    plate(ctx, w / 2 - 0.085, 0.07, 0.17, 0.12);
-    logo(ctx, w / 2 - 0.13, 0.12, 0.06, 'right');
-    logo(ctx, w / 2 + 0.13, 0.12, 0.06, 'left');
-    // o nome do piloto nas pontas (no lugar do patrocinador)
+    logo(ctx, w / 2, 0.112, 0.042, 'center');
     if (name) {
-      text(ctx, name, 0.12, 0.1, 0.05, { color: '#fff', weight: 900, italic: true, stroke: 'rgba(0,0,0,0.8)', maxW: 0.28 });
-      text(ctx, name, w - 0.12, 0.1, 0.05, { color: '#fff', weight: 900, italic: true, align: 'right', stroke: 'rgba(0,0,0,0.8)', maxW: 0.28 });
+      text(ctx, name, 0.17, 0.05, 0.034, { color: '#fff', weight: 900, italic: true, stroke: 'rgba(0,0,0,0.6)', maxW: 0.3 });
+      text(ctx, name, w - 0.17, 0.05, 0.034, { color: '#fff', weight: 900, italic: true, align: 'right', stroke: 'rgba(0,0,0,0.6)', maxW: 0.3 });
     } else {
-      text(ctx, 'APEX OIL', 0.2, 0.09, 0.04, { color: '#fff', weight: 800, stroke: 'rgba(0,0,0,0.6)' });
-      text(ctx, 'APEX OIL', w - 0.2, 0.09, 0.04, { color: '#fff', weight: 800, align: 'right', stroke: 'rgba(0,0,0,0.6)' });
+      text(ctx, 'APEX OIL', 0.17, 0.05, 0.03, { color: '#fff', weight: 800 });
+      text(ctx, 'APEX OIL', w - 0.17, 0.05, 0.03, { color: '#fff', weight: 800, align: 'right' });
     }
-    stripes(ctx, 0.45, 0.03, 0.2, 0.025, ['rgba(255,255,255,0.85)', 'rgba(20,20,22,0.8)'], 0.8);
-    stripes(ctx, w - 0.65, 0.03, 0.2, 0.025, ['rgba(20,20,22,0.8)', 'rgba(255,255,255,0.85)'], -0.8);
+    text(ctx, 'KART 125', w / 2, 0.05, 0.026, { color: 'rgba(255,255,255,0.85)', weight: 800, italic: true, align: 'center' });
+    stripes(ctx, 0.5, 0.036, 0.13, 0.026, ['rgba(255,255,255,0.9)', 'rgba(150,150,155,0.9)', 'rgba(255,255,255,0.9)'], 0.6);
+    stripes(ctx, w - 0.63, 0.036, 0.13, 0.026, ['rgba(255,255,255,0.9)', 'rgba(150,150,155,0.9)', 'rgba(255,255,255,0.9)'], -0.6);
   });
   // nariz: marca à frente e em cima
   region(DECAL.NOSE_FRONT, (ctx, w) => {
