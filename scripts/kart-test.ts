@@ -139,7 +139,9 @@ function rolling(v: number, noLift = false): Kart {
         }
       }
     }
-  check(spins.length <= 1, `curva lenta com gás a fundo e direção virada (15–40 km/h): ${spins.length ? 'pião em ' + spins.join(', ') : 'nunca pião'} (≤ 1 de 12)`);
+  // (com a brecagem toda a chegar devagar depois dos 30° de volante, o kart não perde tanta velocidade e
+  // gás a fundo com o volante todo virado pode dar pião, como num kart real: aceite pelo utilizador até 3 de 12)
+  check(spins.length <= 3, `curva lenta com gás a fundo e direção virada (15–40 km/h): ${spins.length ? 'pião em ' + spins.join(', ') : 'nunca pião'} (≤ 3 de 12)`);
 }
 
 /* ---------- lateral em regime (círculo de 12 m, velocidade a subir devagar) ---------- */

@@ -75,6 +75,16 @@ export interface KartParams {
    * vez de uma rampa seca. Só ao virar: o regresso ao centro fica rápido.
    */
   steerLowSmooth: number;
+  /**
+   * Devagar, a brecagem toda só com tempo: até steerKnee (rad nas rodas; 0,175 ≈ 30°
+   * no volante) a mão vira como sempre; daí até ao batente vai a steerSlowRate
+   * (rad/s), por isso o máximo só chega a quem fica a virar para esse lado.
+   * Inteiro até steerSlowSpeedLo, desaparece até steerSlowSpeedHi (m/s)
+   */
+  steerKnee: number;
+  steerSlowRate: number;
+  steerSlowSpeedLo: number;
+  steerSlowSpeedHi: number;
 
   // --- motor e transmissão ---
   /** binário na cambota (N·m) por rpm, por ordem crescente de rpm */
@@ -174,6 +184,11 @@ export const KART_125: KartParams = {
   steerHeavyFactor: 0.4,
   steerHeavySpeed: 10,
   steerLowSmooth: 0.32,
+  // devagar, dos ~30° de volante (10° nas rodas) ao batente leva ~1,5 s; até 40 km/h, some-se até aos 50
+  steerKnee: 0.175,
+  steerSlowRate: 0.18,
+  steerSlowSpeedLo: 40 / 3.6,
+  steerSlowSpeedHi: 50 / 3.6,
 
   torqueCurve: [
     [2000, 7],
@@ -406,7 +421,10 @@ export class Kart implements Vehicle {
         this.steerVel = 0;
       }
     } else {
-      const maxDs = p.steerRate * dt;
+      // a afastar-se do centro, devagar e para lá do joelho: muito mais lento (a brecagem toda pede tempo)
+      const away = ds * this.steer > 0 || this.steer === 0;
+      const slow = away ? (1 - smoothstep(p.steerSlowSpeedLo, p.steerSlowSpeedHi, Math.abs(u0))) * smoothstep(p.steerKnee - 0.015, p.steerKnee + 0.025, Math.abs(this.steer)) : 0;
+      const maxDs = (p.steerRate + (p.steerSlowRate - p.steerRate) * slow) * dt;
       const prev = this.steer;
       this.steer += clamp(ds, -maxDs, maxDs);
       this.steerVel = (this.steer - prev) / dt;
