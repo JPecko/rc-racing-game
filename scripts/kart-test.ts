@@ -223,6 +223,45 @@ function rolling(v: number, noLift = false): Kart {
   const e = launch(KART_ELECTRIC);
   check(e.vmax > 77 && e.vmax <= 80.5, `velocidade máxima do elétrico ${e.vmax.toFixed(1)} km/h (~80)`);
   check(e.t50 < c.t50 * 0.75, `0–50 km/h: elétrico ${e.t50.toFixed(2)} s, 125 ${c.t50.toFixed(2)} s (mais forte e direto)`);
+
+  // fácil de conduzir (utilizador: no indoor o elétrico deve ser uma vantagem, não dar pião):
+  // gás a fundo com o volante virado (parado, a sair de curvas lentas, a rolar) e travar a fundo em curva
+  const E = KART_ELECTRIC;
+  const spun = (k: Kart, secs: number, input: { throttle: number; brake: number; steer: number }) => {
+    for (let t = 0; t < secs && k.speed > 0.5; t += dt) {
+      k.step(dt, input, S);
+      if (Math.abs(slipAngle(k)) > 1 && k.speed > 1.5) return true;
+    }
+    return false;
+  };
+  const rollingE = (v: number) => {
+    const k = new Kart(E);
+    k.vx = v;
+    k.omega = v / E.wheelRadiusRear;
+    k.rpm = (k.omega * E.gearRatio * 60) / (2 * Math.PI);
+    return k;
+  };
+  const spins: string[] = [];
+  for (const v of [15, 20, 25, 30, 35, 40])
+    for (const steer of [0.6, 1]) {
+      const k = new Kart(E);
+      for (let t = 0; t < 15 && k.speed < 70 / 3.6; t += dt) k.step(dt, { throttle: 1, brake: 0, steer: 0 }, S);
+      for (let t = 0; t < 10 && k.speed > v / 3.6; t += dt) k.step(dt, { throttle: 0, brake: 1, steer: 0 }, S);
+      if (spun(k, 2.5, { throttle: 1, brake: 0, steer })) spins.push(`curva lenta ${v}/${steer}`);
+    }
+  for (const steer of [0.5, 1]) {
+    const k = new Kart(E);
+    k.step(dt, { throttle: 1, brake: 0, steer }, S);
+    if (spun(k, 4, { throttle: 1, brake: 0, steer })) spins.push(`arranque virado ${steer}`);
+  }
+  for (const v of [20, 30, 45, 60, 75]) for (const thr of [0, 0.6, 1]) if (spun(rollingE(v / 3.6), 2, { throttle: thr, brake: 0, steer: 1 })) spins.push(`virado ${v}/${thr}`);
+  for (const v of [40, 55, 70])
+    for (const steer of [0.4, 0.7]) {
+      const k = rollingE(v / 3.6);
+      for (let t = 0; t < 1; t += dt) k.step(dt, { throttle: 0.5, brake: 0, steer }, S);
+      if (spun(k, 2, { throttle: 0, brake: 1, steer })) spins.push(`travar em curva ${v}/${steer}`);
+    }
+  check(spins.length === 0, `elétrico sem pião (gás a fundo virado, curvas lentas, travar em curva): ${spins.length ? spins.join(', ') : 'nunca'}`);
 }
 
 /* ---------- volta ao teclado na pista de teste ---------- */

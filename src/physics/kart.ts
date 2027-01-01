@@ -47,6 +47,13 @@ export interface KartParams {
    * a ser a do motor (binário constante e depois potência constante até ao limitador).
    */
   electric?: boolean;
+  /**
+   * Controlo de tração do controlador do motor elétrico: corta o binário quando as rodas
+   * de trás patinam mais do que esta razão de escorregamento, ou quando a traseira escorrega
+   * de lado mais do que `tractionAngle` (rad). Em falta = sem controlo (o 125).
+   */
+  tractionSlip?: number;
+  tractionAngle?: number;
 
   // --- direção (teclado: mesma lógica de filtros do RC, sem gyro) ---
   maxSteer: number; // rad, roda da frente
@@ -629,7 +636,17 @@ export class Kart implements Vehicle {
       inertia = p.axleInertia + p.engineInertia * ratio * ratio;
       if (p.electric) {
         // binário para a frente com o acelerador; a regeneração opõe-se sempre ao rodar (também a recuar)
-        const full = this.rpm >= p.maxRpm ? 0 : this.engineTorque(this.rpm);
+        let full = this.rpm >= p.maxRpm ? 0 : this.engineTorque(this.rpm);
+        if (p.tractionSlip && full > 0 && u > 0.5) {
+          // patinar: rodas de trás mais rápidas do que o chão
+          const kappa = (this.omega * rr - u) / Math.max(u, 1);
+          const cutSlip = Math.min(1, Math.max(0, (kappa - p.tractionSlip) / p.tractionSlip));
+          // escorregar de lado: ângulo da traseira (velocidade lateral no eixo de trás)
+          const rearAngle = Math.abs(Math.atan2(v - r * p.cgToRear, u));
+          const a0 = p.tractionAngle ?? Infinity;
+          const cutAngle = Math.min(1, Math.max(0, (rearAngle - a0) / a0));
+          full *= 1 - 0.85 * Math.max(cutSlip, cutAngle);
+        }
         const regen = p.engineBrake * Math.min(1, this.rpm / p.maxRpm) * Math.sign(axleRpm);
         axleDrive = (thr * full - (1 - thr) * regen) * ratio * p.driveEfficiency;
       } else axleDrive = engT(this.rpm) * ratio * p.driveEfficiency;
@@ -807,7 +824,8 @@ function lookup(t: [number, number][], x: number): number {
  * velocidade máxima 80 km/h (limitador do motor), mas binário cheio desde parado —
  * arranca e sai das curvas lentas com mais força e mais direto do que o 125 (acelerador
  * elétrico sem embraiagem a patinar). Pneus mais duros (pista coberta, muitas voltas):
- * um pouco menos de grip, com a traseira mais presa e a frente a escorregar primeiro. Para-choques em toda
+ * um pouco menos de grip, com a traseira bem mais presa: é fácil de conduzir (foge de frente,
+ * não faz pião ao acelerar com o volante virado nem a travar em curva). Para-choques em toda
  * a volta: mais largo e mais comprido nas colisões.
  */
 export const KART_ELECTRIC: KartParams = {
@@ -839,9 +857,17 @@ export const KART_ELECTRIC: KartParams = {
   throttleRate: 16,
   // travão hidráulico maior (mais 25 kg para parar)
   brakeTorque: 290,
-  // pneus duros de pista coberta: menos grip no total, mas a traseira mais presa (o binário
-  // cheio à saída das curvas lentas não a solta a cada gancho); a frente escorrega primeiro
+  // pneus de pista coberta afinados para ser fácil: menos grip no total, mas a traseira muito
+  // mais presa do que no 125 (o binário cheio à saída das curvas lentas, com o volante todo
+  // virado, não a solta) — foge de frente antes de rodar. Com 1,45 atrás dava pião com
+  // demasiada facilidade (utilizador: "super difícil de conduzir")
   tireMu: 1.9,
   frontGrip: 0.88,
-  rearGrip: 1.45,
+  rearGrip: 1.8,
+  // travar a fundo em curva não bloqueia mais o eixo do que a direito (não solta a traseira)
+  brakeLockMargin: 0.9,
+  brakeLockLateral: 0,
+  // controlo de tração: corta a partir de 8 % de patinagem ou de ~6° de traseira a escorregar
+  tractionSlip: 0.08,
+  tractionAngle: 0.1,
 };
