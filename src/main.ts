@@ -15,6 +15,7 @@ import { createTrackEditor, type EditorHost } from './editor/editor';
 import { audio, SOUND_LEVEL_LABELS, type SoundLevel } from './audio/audio';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
 import { CompetitionFlow } from './ui/competitionFlow';
+import { OnlineFlow } from './ui/onlineFlow';
 import { blurActive } from './ui/html';
 import { enhanceSelects } from './ui/select';
 import { installKeyNav } from './ui/keynav';
@@ -130,22 +131,26 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- menu principal: separadores Contra-relógio / Competição ---------- */
 
-type MenuMode = 'timeAttack' | 'competition';
+type MenuMode = 'timeAttack' | 'competition' | 'online';
+const MENU_MODES: MenuMode[] = ['timeAttack', 'competition', 'online'];
 const modeKey = () => gameKey('rc.menu.mode');
-const savedMode = (): MenuMode => (localStorage.getItem(modeKey()) === 'competition' ? 'competition' : 'timeAttack');
+const savedMode = (): MenuMode => {
+  const m = localStorage.getItem(modeKey()) as MenuMode;
+  return MENU_MODES.includes(m) ? m : 'timeAttack';
+};
 let mode: MenuMode = savedMode();
 
 function setMode(m: MenuMode): void {
   mode = m;
   localStorage.setItem(modeKey(), m);
-  for (const k of ['timeAttack', 'competition'] as MenuMode[]) {
+  for (const k of MENU_MODES) {
     $(`tab-${k}`).classList.toggle('active', k === m);
     $(`tab-${k}`).setAttribute('aria-selected', String(k === m));
     $(`menu-${k}`).hidden = k !== m;
   }
   if (m === 'competition') refreshCompetitionPanel();
 }
-for (const k of ['timeAttack', 'competition'] as MenuMode[]) $(`tab-${k}`).addEventListener('click', () => setMode(k));
+for (const k of MENU_MODES) $(`tab-${k}`).addEventListener('click', () => setMode(k));
 
 const flow = new CompetitionFlow({
   overlay: $('comp'),
@@ -161,6 +166,32 @@ const flow = new CompetitionFlow({
     setMode('competition');
     showMenu();
   },
+});
+
+/* ---------- contra um amigo (corrida ao vivo pela internet) ---------- */
+
+const online = new OnlineFlow({
+  overlay: $('comp'),
+  card: $('comp-card'),
+  game: () => game,
+  applyGame: (k) => applyGame(k),
+  showMenu: (leftRace) => {
+    if (leftRace) {
+      startBtn.textContent = 'Correr';
+      restartBtn.hidden = true;
+    }
+    setMode('online');
+    showMenu();
+  },
+  settingsChanged: () => {
+    const s = loadSettings();
+    nameInput.value = s.name;
+    colorInput.value = s.color;
+  },
+});
+$('menu-online-host').addEventListener('click', () => {
+  menu.hidden = true;
+  void online.host();
 });
 
 /** botões do separador Competição conforme haja (ou não) uma competição gravada */
@@ -304,6 +335,7 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'BUTTON' || tag === 'SELECT') return; // o botão com foco trata do próprio Enter
   if (editor.isOpen) return;
   if (mode === 'timeAttack') startBtn.click();
+  else if (mode === 'online') $('menu-online-host').click();
   else if (!compNewBtn.disabled) (flow.comp ? compContinueBtn : compNewBtn).click();
 });
 
@@ -383,8 +415,14 @@ onCustomTracksChanged(() => fillTrackSelect(trackSel.value));
 applyGame(initialGame);
 const screen = params.get('screen');
 // à entrada escolhe-se o jogo, salvo nas ligações diretas (testes, capturas, ?track=, ?game=, ?editor)
-const direct = ['autostart', 'race', 'editor', 'game', 'track'].some((k) => params.has(k));
-if (screen) {
+const direct = ['autostart', 'race', 'editor', 'game', 'track', 'sala'].some((k) => params.has(k));
+const sala = params.get('sala');
+if (sala && !screen) {
+  // link de uma sala: entra logo (a sala diz qual é o jogo e a pista)
+  menu.hidden = true;
+  picker.hidden = true;
+  void online.join(sala.toLowerCase());
+} else if (screen) {
   menu.hidden = true;
   flow.persist = false;
   const track = trackOptions()[0];
@@ -457,6 +495,8 @@ async function init(): Promise<void> {
   $('menu-best').textContent = formatTime(g.bestTime);
 
   function start(): void {
+    // a tentativa ao vivo acabou mas o Game ainda está no modo corrida
+    if (g.mode === 'race') g.exitRace();
     // depois de uma competição noutra pista, volta à pista escolhida no contra-relógio
     // (ou depois de um teste do editor, ou de alterar a pista escolhida no editor)
     if (g.trackDef !== taTrack()) {
@@ -484,6 +524,7 @@ async function init(): Promise<void> {
   });
 
   g.onPause = () => {
+    if (online.active && g.mode === 'race') return online.pause();
     if (g.mode === 'race') return flow.pause();
     if (testing) return backToEditor(g);
     startBtn.textContent = 'Continuar';

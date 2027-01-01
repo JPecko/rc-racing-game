@@ -37,6 +37,7 @@ jobs:
       - run: npm run ground-damage-test
       - run: npm run competition-test
       - run: npm run race-test
+      - run: npm run online-test
       - run: npm run surface-test
       - run: npm run crossing-test
       - run: npm run editor-test

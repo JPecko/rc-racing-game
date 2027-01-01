@@ -1,6 +1,7 @@
 import type { RunResult } from './competition';
 import type { GhostLap } from './ghost';
 import type { PlayerSettings } from './settings';
+import type { LiveRace, OutState } from '../net/liveRace';
 
 /**
  * Contrato entre o Game (pista, carro, cronometragem) e o fluxo da competição
@@ -29,6 +30,13 @@ export interface RunSpec {
    * com `time` (tempo total projetado; null = ainda sem projeção). Em falta = sem tabela.
    */
   provisional?: (time: number | null) => Provisional;
+  /**
+   * Corrida ao vivo contra um amigo: o adversário chega pela rede (fantasma
+   * sem colisões) e a minha posição vai para `send`. O Esc não pára o tempo.
+   */
+  live?: { race: LiveRace; send: (s: OutState) => void };
+  /** lugar na grelha (0 = pole, 1 = ao lado); em falta = o lugar de sempre */
+  gridSlot?: number;
 }
 
 /** uma linha da classificação geral provisória */

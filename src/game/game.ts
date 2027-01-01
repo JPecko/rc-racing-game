@@ -42,6 +42,7 @@ import type { GameMode, Provisional, RunOutcome, RunSpec } from './run';
 import type { RunResult } from './competition';
 import { gridIndex, RaceSession, type RaceEvent } from './race';
 import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
+import type { LiveRace } from '../net/liveRace';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -55,9 +56,11 @@ interface RaceGhost {
   /** índice do fantasma na pista (para a altura: fica no seu nível no cruzamento) */
   hint: { index: number };
   /** distância de corrida do fantasma em cada instante (posição e diferenças na torre) */
-  ref: RaceDeltaRef;
+  ref: Pick<RaceDeltaRef, 'distanceAt' | 'timeAt'>;
   /** aparece em pista (modo dos fantasmas); senão só no mapa, na diferença e na torre */
   onTrack: boolean;
+  /** adversário ao vivo (corrida contra um amigo): a trajetória vai chegando pela rede */
+  live?: LiveRace;
 }
 
 const MINIMAP_KEY = 'rc.hud.minimap';
@@ -151,6 +154,10 @@ export class Game {
   private gapRef: { ref: RaceDeltaRef; ghost: GhostLap } | null = null;
   private readonly raceLaps: LapRecord[] = [];
   private readonly raceEvents: RaceEvent[] = [];
+  /** corrida ao vivo: comandos a zero enquanto o cartão da pausa está aberto (o tempo não pára) */
+  private inputHold = false;
+  /** duração do último frame (s) */
+  private frameDt = 0;
   private readonly labelPos = new THREE.Vector3();
   private readonly minimap = new Minimap(document.getElementById('hud-minimap') as HTMLCanvasElement);
   private readonly dots: MapDot[] = [];
@@ -257,6 +264,8 @@ export class Game {
     this.keys.on(['Escape', 'KeyP'], () => {
       // depois da meta (o carro a deslizar) a tentativa já está fechada: sem pausa
       if (this.race && (this.race.phase === 'finished' || this.race.phase === 'done')) return;
+      // corrida ao vivo: o tempo não pára (o outro continua a correr); só abre o cartão
+      if (this.runSpec?.live && !this.paused) return this.onPause();
       if (!this.paused) this.pause();
     });
 
@@ -432,6 +441,8 @@ export class Game {
     this.carMesh.setName?.(spec.player.name);
     this.carMesh.setLivery?.(spec.player.livery ?? []);
     this.addRaceGhosts(spec.ghosts, spec.rivals);
+    this.inputHold = false;
+    if (spec.live) this.addLiveRival(spec.live.race);
 
     this.hud.setRaceMode(true, `${spec.label} · ${spec.player.name}`, spec.player.color);
     this.hud.setLaps(this.raceLaps);
@@ -481,8 +492,26 @@ export class Game {
       this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt), onTrack: ghosts.includes(lap) });
     }
     const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
-    this.gapRef = fastest ? { ref: fastest.ref, ghost: fastest.lap } : null;
+    this.gapRef = fastest && fastest.ref instanceof RaceDeltaRef ? { ref: fastest.ref, ghost: fastest.lap } : null;
     this.hud.setGhostLabels(this.raceGhosts.map((g) => ({ name: g.lap.carName, color: g.lap.color })));
+  }
+
+  /** corrida contra um amigo: o adversário ao vivo, como fantasma (sem colisões) */
+  private addLiveRival(live: LiveRace): void {
+    const lap = live.rival.lap;
+    const mesh = createVehicleMesh(this.track.disc, lap.color, true);
+    mesh.setName?.(lap.carName);
+    mesh.setLivery?.(lap.livery ?? []);
+    hideFromReflections(mesh.root);
+    mesh.setVisible(false);
+    this.scene.add(mesh.root);
+    this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: live.rival.log, onTrack: true, live });
+    this.hud.setGhostLabels(this.raceGhosts.map((g) => ({ name: g.lap.carName, color: g.lap.color })));
+  }
+
+  /** corrida ao vivo: o cartão da pausa está aberto (o carro fica sem comandos, o tempo continua) */
+  setInputHold(hold: boolean): void {
+    this.inputHold = hold;
   }
 
   /** continua depois da pausa (os dois modos; na competição também a meio da contagem) */
@@ -544,7 +573,11 @@ export class Game {
    * pole, do lado direito de quem corre (m à esquerda do eixo, por isso negativo); sem grelha, 0 (ao centro)
    */
   private gridLateral(rev: boolean): number {
-    return this.track.disc.id === 'kart' && !rev ? -this.track.halfWidth * 0.5 : 0;
+    const slot = this.runSpec?.gridSlot;
+    const kartGrid = this.track.disc.id === 'kart' && !rev;
+    // corrida contra um amigo: dois lugares lado a lado (no kart, a pole e o 2.º da grelha pintada)
+    if (slot != null) return (kartGrid ? 0.5 : 0.35) * this.track.halfWidth * (slot === 0 ? -1 : 1);
+    return kartGrid ? -this.track.halfWidth * 0.5 : 0;
   }
 
   /** competição: carro parado na grelha, GRID_BACK m antes da meta, alinhado com a pista (o kart no lugar da pole) */
@@ -662,7 +695,8 @@ export class Game {
   private readonly frame = (now: number) => {
     requestAnimationFrame(this.frame);
     // o carimbo do rAF pode ser anterior ao performance.now() de start(): nunca negativo
-    const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
+    // (ao vivo contra um amigo aguenta frames mais lentos sem o relógio da corrida se atrasar em relação ao do outro)
+    const dt = Math.max(0, Math.min(this.runSpec?.live ? 0.25 : 0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     if (this.suspended) return;
 
@@ -759,6 +793,7 @@ export class Game {
     const input = Object.assign(this.stepInput, this.input);
     // competição: carro preso na contagem e sem comandos depois da meta
     this.race?.applyInput(input);
+    if (this.inputHold && this.race) input.throttle = input.brake = input.steer = 0;
     car.step(PHYSICS_DT, input, surface);
     // rampas: componente do peso ao longo do declive (nada numa pista plana); na contagem
     // da partida o piloto segura o carro (numa grelha em encosta não desce sozinho)
@@ -797,6 +832,13 @@ export class Game {
     for (const e of this.raceEvents) this.onRaceEvent(race, e);
     // até à meta (no passo da meta já não): o fantasma acaba no tempo total
     if (race.phase === 'racing') this.raceRecorder.sample(race.time, this.car.x, this.car.z, this.car.yaw, this.car.steer);
+    // corrida ao vivo: a minha posição e distância de corrida para o outro browser
+    const live = this.runSpec?.live;
+    if (live && race.phase === 'racing') {
+      const dist = raceDistance(this.track.length, race.lapsDone, race.legStarted, progressDistance(this.track.length, this.q, race.reversed));
+      const out = live.race.local(race.time, this.car.x, this.car.z, this.car.yaw, this.car.steer, dist, race.lapTimes);
+      if (out) live.send(out);
+    }
   }
 
   private onRaceEvent(race: RaceSession, e: RaceEvent): void {
@@ -901,6 +943,7 @@ export class Game {
   }
 
   private render(dt: number): void {
+    this.frameDt = dt;
     const car = this.car;
     this.carMesh.follow?.(car, { track: this.track, index: this.carIndex, wheelSurfaces: this.surfaces.wheels });
     this.carMesh.setOnboard?.(this.rig.mode === 'onboard' && !this.debugView);
@@ -1072,9 +1115,15 @@ export class Game {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const live = this.showGhost && race.phase !== 'countdown';
+    const wall = performance.now();
     this.raceGhosts.forEach((g, i) => {
       // no mapa os adversários aparecem sempre, mesmo com os fantasmas escondidos (G)
-      const onMap = race.phase !== 'countdown' ? ghostPoseAt(g.lap, race.time, this.ghostPose) : null;
+      const onMap =
+        race.phase === 'countdown'
+          ? null
+          : g.live
+            ? g.live.rivalPose(g.live.clock(race.time, wall), this.frameDt, this.ghostPose)
+            : ghostPoseAt(g.lap, race.time, this.ghostPose);
       if (onMap) this.dots.push({ x: onMap.x, z: onMap.z, color: g.lap.color });
       const pose = live && g.onTrack ? onMap : null;
       g.mesh.setVisible(pose != null);
@@ -1109,7 +1158,8 @@ export class Game {
     this.track.query(car.x, car.z, this.carIndex, this.q);
     const myDist = raceDistance(this.track.length, race.lapsDone, race.legStarted, progressDistance(this.track.length, this.q, race.reversed));
     const myTime = race.result?.time ?? null;
-    const gapTo = (g: { ref: RaceDeltaRef; lap: GhostLap }): number | null => {
+    const gapTo = (g: { ref: Pick<RaceDeltaRef, 'timeAt'>; lap: GhostLap; live?: LiveRace }): number | null => {
+      if (g.live) return g.live.gap(myDist, myTime, race.time);
       if (myTime != null) return myTime - g.lap.time;
       if (race.phase !== 'racing' || race.time <= 0.5) return null;
       const at = g.ref.timeAt(myDist);
@@ -1153,6 +1203,16 @@ export class Game {
     const entries = [
       { row: { name: spec.player.name, color: spec.player.color, me: true, gap: null, done: myTime != null } as TowerRow, time: myTime, dist: myDist },
       ...this.raceGhosts.map((g) => {
+        if (g.live) {
+          // ao vivo: acabou quando chegou o resultado; desistiu = fica atrás de toda a gente
+          const res = g.live.rival.result;
+          const time = res?.time ?? null;
+          return {
+            row: { name: g.lap.carName, color: g.lap.color, me: false, gap: res && res.time == null ? null : gapTo(g), done: time != null } as TowerRow,
+            time,
+            dist: res && res.time == null ? -Infinity : g.live.rivalDistance,
+          };
+        }
         const done = race.time >= g.lap.time;
         return {
           row: { name: g.lap.carName, color: g.lap.color, me: false, gap: gapTo(g), done } as TowerRow,

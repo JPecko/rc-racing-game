@@ -29,7 +29,8 @@
     "rc-golden-test": "tsx scripts/rc-golden-test.ts",
     "kart-test": "tsx scripts/kart-test.ts",
     "kerb-test": "tsx scripts/kerb-test.ts",
-    "ground-damage-test": "tsx scripts/ground-damage-test.ts"
+    "ground-damage-test": "tsx scripts/ground-damage-test.ts",
+    "online-test": "tsx scripts/online-test.ts"
   },
   "repository": {
     "type": "git",
@@ -37,6 +38,7 @@
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.1",
+    "peerjs": "^1.5.5",
     "three": "^0.188.0"
   },
   "devDependencies": {
