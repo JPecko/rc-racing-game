@@ -271,15 +271,12 @@ export const KART_125: KartParams = {
   loadSensitivity: 0.15,
   frontGrip: 0.9,
   rearGrip: 1.4,
-  // até aos 50 km/h o 125 conduz-se como o elétrico (utilizador: "o 125 é muito nervoso"):
-  // traseira mais agarrada e controlo de tração a manobrar e a sair das curvas lentas; tudo
-  // desaparece até aos 60 km/h (acima fica o 125 de sempre, a escorregar nas curvas rápidas).
-  // A travagem não muda: travar a fundo em curva continua a soltar a traseira
+  // até aos 50 km/h a traseira agarra tanto como a do elétrico (utilizador: "o 125 é muito
+  // nervoso"): o peso e os pneus largos atrás, a manobrar e a sair das curvas lentas; volta ao
+  // grip de sempre até aos 60 km/h (escorrega nas curvas rápidas). Sem controlo de tração (um
+  // 125 não tem; experimentado e retirado a pedido). Travar a fundo em curva solta a traseira
   lowSpeedRearGrip: 1.8,
   lowSpeedBlend: [50, 60],
-  tractionSlip: 0.08,
-  tractionAngle: 0.1,
-  tractionSpeed: [50, 60],
   falloff: 0.6,
   dragCoef: 0.44,
 
@@ -289,6 +286,8 @@ export const KART_125: KartParams = {
 };
 
 const G = 9.81;
+/** rpm de patinar da embraiagem até passar a capacidade toda (zona de transição, ver o eixo) */
+const CLUTCH_SLIP_BAND = 150;
 const RPM = 60 / (2 * Math.PI); // rad/s → rpm
 /** subpassos da física do kart por passo do jogo */
 const SUBSTEPS = 4;
@@ -679,13 +678,23 @@ export class Kart implements Vehicle {
     } else {
       // embraiagem a patinar: o motor tem a sua própria inércia
       // sentido do patinar: o das rotações; se forem iguais (acabou de abrir), o do binário do motor
+      // binário pelo patinar, com uma zona de transição de CLUTCH_SLIP_BAND rpm: com ±capacidade
+      // logo à volta de rel = 0 o sentido trocava a cada subpasso (o eixo passava à frente do
+      // motor e era travado, e vice-versa) e quase nada passava: o kart ficava num patamar
+      // (~55 km/h) com o gás a fundo até se levantar o pé
       const rel = this.rpm - axleRpm;
-      const Tc = capacity(this.rpm) * (rel !== 0 ? Math.sign(rel) : Math.sign(engT(this.rpm)));
+      const Tc = capacity(this.rpm) * Math.max(-1, Math.min(1, rel / CLUTCH_SLIP_BAND));
       axleDrive = Tc * ratio * p.driveEfficiency;
       const before = this.rpm - axleRpm;
       this.rpm = Math.max(0, this.rpm + ((engT(this.rpm) - Tc) / p.engineInertia) * dt * RPM);
-      // as rotações cruzaram as do eixo com a embraiagem a agarrar: fecha
-      if (this.rpm >= p.clutchEngageRpm && before * (this.rpm - axleRpm) <= 0) {
+      // as rotações cruzaram as do eixo com a embraiagem a agarrar: fecha. Só um cruzamento a
+      // sério: logo depois de abrir (rotações iguais, before = 0) voltava a fechar no mesmo
+      // subpasso e, pouco acima de clutchEngageRpm, o kart ficava preso a 30–45 km/h com o gás
+      // a fundo (só passava o pouco que a embraiagem aguenta a essas rotações)
+      // (ou, a patinar já dentro da zona de transição, quando ela aguenta o binário todo do motor)
+      const after = this.rpm - axleRpm;
+      const holds = Math.abs(after) < CLUTCH_SLIP_BAND && Math.abs(engT(this.rpm)) < 0.9 * capacity(this.rpm);
+      if (this.rpm >= p.clutchEngageRpm && ((before !== 0 && before * after <= 0) || holds)) {
         this.clutchLocked = true;
         this.rpm = axleRpm;
       }

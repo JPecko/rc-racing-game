@@ -212,6 +212,26 @@ function rolling(v: number, noLift = false): Kart {
   check(noLiftSpins.length > 0, `sem levantar a roda, o eixo rígido não deixa curvar (pião em ${noLiftSpins.join(', ') || 'nenhum'})`);
 }
 
+/* ---------- depois de travar, gás a fundo volta sempre a acelerar ---------- */
+{
+  // (a embraiagem centrífuga abria e fechava no mesmo subpasso, ou trocava o sentido do binário a
+  // cada subpasso, e o kart ficava preso a 30–58 km/h com o gás a fundo até se levantar o pé)
+  const stuck: string[] = [];
+  let worst = Infinity;
+  for (const surf of [S, KART.surfaces.grass])
+    for (let target = 25; target <= 65; target += 2.5)
+      for (const coast of [false, true]) {
+        const k = rolling(90 / 3.6);
+        while (k.speed * 3.6 > target) k.step(dt, { throttle: 0, brake: coast ? 0 : 1, steer: 0 }, surf);
+        const v0 = k.speed;
+        for (let t = 0; t < 1; t += dt) k.step(dt, { throttle: 1, brake: 0, steer: 0 }, surf);
+        const gain = (k.speed - v0) * 3.6;
+        worst = Math.min(worst, gain);
+        if (gain < 3) stuck.push(`${target} km/h${surf === S ? '' : ' relva'}${coast ? ' (a rolar)' : ''}: +${gain.toFixed(1)}`);
+      }
+  check(stuck.length === 0, `depois de travar (25–65 km/h), gás a fundo acelera sempre: ${stuck.length ? 'preso em ' + stuck.join(', ') : `pior +${worst.toFixed(1)} km/h em 1 s`}`);
+}
+
 /* ---------- kart elétrico (pistas cobertas): 100 km/h, arranque mais forte ---------- */
 {
   console.log('kart elétrico');
