@@ -165,7 +165,7 @@ export const KART_125: KartParams = {
   // ~0,5 s a 10 km/h, ~0,34 s a 20 km/h; de 36 km/h para cima igual a antes
   steerHeavyFactor: 0.4,
   steerHeavySpeed: 10,
-  steerLowSmooth: 0.14,
+  steerLowSmooth: 0.32,
 
   torqueCurve: [
     [2000, 7],

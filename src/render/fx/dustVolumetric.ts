@@ -77,7 +77,8 @@ export class VolumetricDust {
         // mesmas cores/intensidades da luz da cena (sol e HemisphereLight)
         sunColor: { value: new THREE.Color('#fff1dc').multiplyScalar(1.55) },
         skyColor: { value: new THREE.Color('#d6e8ff').multiplyScalar(0.8) },
-        groundColor: { value: new THREE.Color('#4d5a34').multiplyScalar(0.55) },
+        // luz que vem do chão: terra (acastanhada), para o pó não ficar esverdeado por baixo
+        groundColor: { value: new THREE.Color('#5c5242').multiplyScalar(0.55) },
       },
       vertexShader: /* glsl */ `
         attribute vec4 iPos;

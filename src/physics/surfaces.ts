@@ -91,7 +91,8 @@ export const SURFACES: Record<SurfaceId, Surface> = {
     rolling: 0.11,
     dust: 0.2,
     color: '#5d8f3a',
-    dustColor: '#7d8a52',
+    // o pó na relva vem da terra por baixo (acastanhado), não da erva
+    dustColor: '#9a8466',
   },
   /** corretor de plástico com relevo, no interior das curvas: menos grip e trepida */
   kerb: {
