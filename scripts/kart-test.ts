@@ -47,7 +47,9 @@ const kmh = (v: number) => (v * 3.6).toFixed(1);
 const slipAngle = (k: Kart) => Math.atan2(-k.vx * Math.sin(k.yaw) - k.vz * Math.cos(k.yaw), k.forwardSpeed);
 /** kart a andar a direito a v, embraiagem já engatada */
 function rolling(v: number, noLift = false): Kart {
-  const k = new Kart(P);
+  // sem levantar a roda prova-se o mecanismo do eixo rígido: sem as ajudas de baixa velocidade
+  // (traseira mais agarrada e controlo de tração), que escondiam o efeito
+  const k = new Kart(noLift ? { ...P, lowSpeedRearGrip: undefined, tractionSlip: undefined } : P);
   k.noLift = noLift;
   k.vx = v;
   k.omega = v / P.wheelRadiusRear;
@@ -66,7 +68,7 @@ function rolling(v: number, noLift = false): Kart {
     if (t100 < 0 && k.speed * 3.6 >= 100) t100 = t;
     drift = Math.max(drift, Math.abs(k.yaw));
   }
-  check(k.speed * 3.6 >= 105 && k.speed * 3.6 <= 125, `velocidade máxima ${kmh(k.speed)} km/h (105–125), ${k.rpm.toFixed(0)} rpm`);
+  check(k.speed * 3.6 >= 120 && k.speed * 3.6 <= 128, `velocidade máxima ${kmh(k.speed)} km/h (120–128), ${k.rpm.toFixed(0)} rpm`);
   check(t100 >= 6 && t100 <= 9.5, `0–100 km/h em ${t100.toFixed(2)} s (6–9,5 s)`);
   check(drift < 1e-6, `acelera a direito (rumo ${drift.toExponential(1)} rad)`);
 
@@ -185,13 +187,13 @@ function rolling(v: number, noLift = false): Kart {
   let liftedSlow = 0;
   for (const v of [30, 45, 60, 80])
     for (const thr of [0, 0.6]) {
-      const run = (noLift: boolean) => {
+      const run = (noLift: boolean, throttle = thr) => {
         const k = rolling(v / 3.6, noLift);
         let spun = false;
         let air = 0;
         let n = 0;
         for (let t = 0; t < 2; t += dt) {
-          k.step(dt, { throttle: thr, brake: 0, steer: 1 }, S);
+          k.step(dt, { throttle, brake: 0, steer: 1 }, S);
           if (Math.abs(slipAngle(k)) > 1 && k.speed > 2) spun = true;
           n++;
           if (k.lifted) air++;
@@ -201,14 +203,16 @@ function rolling(v: number, noLift = false): Kart {
       const a = run(false);
       if (a.spun) spins.push(`${v} km/h gás ${thr}`);
       if (v <= 45) liftedSlow = Math.max(liftedSlow, a.air);
+      // (com a mudança comprida dos 125 km/h o meio gás já não chega: prova-se também a fundo)
       if (run(true).spun) noLiftSpins.push(`${v}/${thr}`);
+      else if (thr > 0 && run(true, 1).spun) noLiftSpins.push(`${v}/1`);
     }
   check(spins.length === 0, `direção a fundo de 30 a 80 km/h, com e sem gás: ${spins.length ? 'pião em ' + spins.join(', ') : 'nunca pião'}`);
   check(liftedSlow > 0.5, `curva lenta a fundo: a traseira de dentro levanta (${(liftedSlow * 100).toFixed(0)}% do tempo)`);
   check(noLiftSpins.length > 0, `sem levantar a roda, o eixo rígido não deixa curvar (pião em ${noLiftSpins.join(', ') || 'nenhum'})`);
 }
 
-/* ---------- kart elétrico (pistas cobertas): 80 km/h, arranque mais forte ---------- */
+/* ---------- kart elétrico (pistas cobertas): 100 km/h, arranque mais forte ---------- */
 {
   console.log('kart elétrico');
   const launch = (p: KartParams) => {
@@ -222,7 +226,7 @@ function rolling(v: number, noLift = false): Kart {
   };
   const c = launch(KART_125);
   const e = launch(KART_ELECTRIC);
-  check(e.vmax > 77 && e.vmax <= 80.5, `velocidade máxima do elétrico ${e.vmax.toFixed(1)} km/h (~80)`);
+  check(e.vmax > 96 && e.vmax <= 100.5, `velocidade máxima do elétrico ${e.vmax.toFixed(1)} km/h (~100)`);
   check(e.t50 < c.t50 * 0.75, `0–50 km/h: elétrico ${e.t50.toFixed(2)} s, 125 ${c.t50.toFixed(2)} s (mais forte e direto)`);
 
   // fácil de conduzir (utilizador: no indoor o elétrico deve ser uma vantagem, não dar pião):
@@ -356,7 +360,7 @@ const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
   [KART_KIRO, 52, 85],
   // 618 m cobertos em dois pisos (rampa de ~11 %, ponte por cima do túnel, ganchos de ~9 m)
   [KART_INDOOR, 35, 60],
-  // o elétrico ao ar livre (o kart escolhe-se em qualquer pista): 80 km/h de máxima
+  // o elétrico ao ar livre (o kart escolhe-se em qualquer pista): 100 km/h de máxima
   [kartVariant(KART_PALMELA, 'electric'), 60, 100],
 ];
 for (const [def, tMin, tMax] of KEYBOARD_TRACKS.filter(([d]) => !process.env.KT_ONLY || d.id === process.env.KT_ONLY)) {

@@ -54,6 +54,14 @@ export interface KartParams {
    */
   tractionSlip?: number;
   tractionAngle?: number;
+  /** km/h: o controlo de tração está inteiro até [0] e desaparece até [1] (em falta = sempre) */
+  tractionSpeed?: [number, number];
+  /**
+   * Traseira mais agarrada devagar (manobrar e sair das curvas lentas sem pião): o grip de
+   * trás é `lowSpeedRearGrip` até `lowSpeedBlend[0]` km/h e volta a `rearGrip` até [1].
+   */
+  lowSpeedRearGrip?: number;
+  lowSpeedBlend?: [number, number];
 
   // --- direção (teclado: mesma lógica de filtros do RC, sem gyro) ---
   maxSteer: number; // rad, roda da frente
@@ -218,24 +226,25 @@ export const KART_125: KartParams = {
   steerSlowSpeedLo: 40 / 3.6,
   steerSlowSpeedHi: 50 / 3.6,
 
+  // ×1,14 com a mudança comprida dos 125 km/h: a mesma aceleração a sair das curvas
+  // (o gás a fundo com a direção toda virada, devagar, fica com o controlo de tração)
   torqueCurve: [
-    [2000, 7],
-    // meio regime mais cheio (saída das curvas lentas, 30–50 km/h com a embraiagem a patinar)
-    // (mais do que isto e o gás a fundo com a direção toda virada roda a traseira: ver kart-test)
-    [4000, 11.5],
-    [6000, 15.2],
-    [8000, 17.8],
-    [10000, 19.3],
-    [11500, 19.5],
-    [12500, 19],
-    [13500, 17.5],
-    [14500, 15],
-    [15500, 10],
+    [2000, 8],
+    [4000, 13.15],
+    [6000, 17.37],
+    [8000, 20.35],
+    [10000, 22.06],
+    [11500, 22.29],
+    [12500, 21.72],
+    [13500, 20],
+    [14500, 17.15],
+    [15500, 11.43],
     [16000, 0],
   ],
   idleRpm: 2500,
   maxRpm: 16000,
-  gearRatio: 7.2,
+  // mudança mais comprida: máxima ~125 km/h (pedido do utilizador; era ~112)
+  gearRatio: 6.3,
   driveEfficiency: 0.92,
   engineInertia: 0.0035,
   axleInertia: 0.12,
@@ -262,8 +271,17 @@ export const KART_125: KartParams = {
   loadSensitivity: 0.15,
   frontGrip: 0.9,
   rearGrip: 1.4,
+  // até aos 50 km/h o 125 conduz-se como o elétrico (utilizador: "o 125 é muito nervoso"):
+  // traseira mais agarrada e controlo de tração a manobrar e a sair das curvas lentas; tudo
+  // desaparece até aos 60 km/h (acima fica o 125 de sempre, a escorregar nas curvas rápidas).
+  // A travagem não muda: travar a fundo em curva continua a soltar a traseira
+  lowSpeedRearGrip: 1.8,
+  lowSpeedBlend: [50, 60],
+  tractionSlip: 0.08,
+  tractionAngle: 0.1,
+  tractionSpeed: [50, 60],
   falloff: 0.6,
-  dragCoef: 0.48,
+  dragCoef: 0.44,
 
   frontRollShare: 0.7,
   jackGain: 2.5,
@@ -320,6 +338,8 @@ export class Kart implements Vehicle {
   private escReverse = false;
   private brakeWasHeld = false;
   private stoppedTime = 0;
+  /** grip de trás deste subpasso (mais alto devagar, se `lowSpeedRearGrip`) */
+  private rearGripNow = 1;
   private readonly loads = new Float64Array(4);
   private readonly fxw = new Float64Array(4);
   private readonly fyw = new Float64Array(4);
@@ -327,6 +347,7 @@ export class Kart implements Vehicle {
   constructor(params: KartParams = KART_125) {
     this.params = params;
     const p = params;
+    this.rearGripNow = p.rearGrip;
     this.body = {
       mass: p.mass,
       inertia: p.inertia,
@@ -548,7 +569,7 @@ export class Kart implements Vehicle {
     }
     const staticLoad = (p.mass * G * (front ? p.cgToRear : p.cgToFront)) / (p.cgToFront + p.cgToRear) / 2;
     const muLoad = Math.max(0.5, 1 - p.loadSensitivity * (fz / staticLoad - 1));
-    const D = p.tireMu * surface.grip * muLoad * (front ? p.frontGrip : p.rearGrip) * fz;
+    const D = p.tireMu * surface.grip * muLoad * (front ? p.frontGrip : this.rearGripNow) * fz;
     const sx = p.tireBx * surface.stiffness * kappa;
     const sy = p.tireB * surface.stiffness * Math.tan(alpha);
     const s = Math.hypot(sx, sy);
@@ -579,6 +600,21 @@ export class Kart implements Vehicle {
     const cosD = Math.cos(this.steer);
     const sinD = Math.sin(this.steer);
     const rr = p.wheelRadiusRear;
+    // devagar: traseira mais agarrada e controlo de tração (as duas coisas somem com a velocidade)
+    const kmhNow = Math.abs(u) * 3.6;
+    const fade = (b: [number, number] | undefined) => (b ? 1 - smoothstep(b[0], b[1], kmhNow) : 1);
+    this.rearGripNow = p.lowSpeedRearGrip ? p.rearGrip + (p.lowSpeedRearGrip - p.rearGrip) * fade(p.lowSpeedBlend) : p.rearGrip;
+    let tcScale = 1;
+    if (p.tractionSlip && u > 0.5) {
+      // patinar: rodas de trás mais rápidas do que o chão
+      const kappa = (this.omega * rr - u) / Math.max(u, 1);
+      const cutSlip = Math.min(1, Math.max(0, (kappa - p.tractionSlip) / p.tractionSlip));
+      // escorregar de lado: ângulo da traseira (velocidade lateral no eixo de trás)
+      const rearAngle = Math.abs(Math.atan2(v - r * p.cgToRear, u));
+      const a0 = p.tractionAngle ?? Infinity;
+      const cutAngle = Math.min(1, Math.max(0, (rearAngle - a0) / a0));
+      tcScale = 1 - 0.85 * Math.max(cutSlip, cutAngle) * fade(p.tractionSpeed);
+    }
 
     // --- rodas da frente: rolam livres (sem travão), só força lateral e rolamento ---
     let fx = 0;
@@ -609,7 +645,7 @@ export class Kart implements Vehicle {
     const thr = this.throttle;
     // binário do motor (cambota): a fundo pela curva; fechado, travão-motor; corte acima de maxRpm
     const engT = (rpm: number) => {
-      const full = rpm >= p.maxRpm ? 0 : this.engineTorque(rpm);
+      const full = (rpm >= p.maxRpm ? 0 : this.engineTorque(rpm)) * tcScale;
       const drag = p.engineBrake * Math.min(1, rpm / p.maxRpm);
       // ralenti: o carburador segura as rotações
       const idle = rpm < p.idleRpm ? (p.idleRpm - rpm) * 0.01 : 0;
@@ -636,17 +672,7 @@ export class Kart implements Vehicle {
       inertia = p.axleInertia + p.engineInertia * ratio * ratio;
       if (p.electric) {
         // binário para a frente com o acelerador; a regeneração opõe-se sempre ao rodar (também a recuar)
-        let full = this.rpm >= p.maxRpm ? 0 : this.engineTorque(this.rpm);
-        if (p.tractionSlip && full > 0 && u > 0.5) {
-          // patinar: rodas de trás mais rápidas do que o chão
-          const kappa = (this.omega * rr - u) / Math.max(u, 1);
-          const cutSlip = Math.min(1, Math.max(0, (kappa - p.tractionSlip) / p.tractionSlip));
-          // escorregar de lado: ângulo da traseira (velocidade lateral no eixo de trás)
-          const rearAngle = Math.abs(Math.atan2(v - r * p.cgToRear, u));
-          const a0 = p.tractionAngle ?? Infinity;
-          const cutAngle = Math.min(1, Math.max(0, (rearAngle - a0) / a0));
-          full *= 1 - 0.85 * Math.max(cutSlip, cutAngle);
-        }
+        const full = (this.rpm >= p.maxRpm ? 0 : this.engineTorque(this.rpm)) * tcScale;
         const regen = p.engineBrake * Math.min(1, this.rpm / p.maxRpm) * Math.sign(axleRpm);
         axleDrive = (thr * full - (1 - thr) * regen) * ratio * p.driveEfficiency;
       } else axleDrive = engT(this.rpm) * ratio * p.driveEfficiency;
@@ -699,7 +725,7 @@ export class Kart implements Vehicle {
       for (let i = 2; i < 4; i++) {
         if (l[i] <= 0) continue;
         const muLoad = Math.max(0.5, 1 - p.loadSensitivity * (l[i] / staticLoad - 1));
-        peak += p.tireMu * surface.grip * muLoad * p.rearGrip * l[i];
+        peak += p.tireMu * surface.grip * muLoad * this.rearGripNow * l[i];
       }
       const lat = Math.min(1, Math.abs(this.accLat) / (p.tireMu * surface.grip * G));
       brakeT = Math.min(brakeT, peak * rr * (p.brakeLockMargin + p.brakeLockLateral * Math.sqrt(lat)));
@@ -837,19 +863,20 @@ export const KART_ELECTRIC: KartParams = {
   halfWidth: 0.88,
   // motor: ~43 N·m até 4700 rpm (≈54 km/h), depois ~21 kW constantes; limitador às 7000 (80 km/h)
   torqueCurve: [
-    [0, 43],
-    [4700, 43],
-    [5300, 38.1],
-    [5900, 34.2],
-    [6500, 31.1],
-    [6800, 29],
-    [6960, 20],
+    // ×1,25 com a mudança para 100 km/h: o mesmo empurrão nas rodas a arrancar
+    [0, 53.8],
+    [4700, 53.8],
+    [5300, 47.6],
+    [5900, 42.8],
+    [6500, 38.9],
+    [6800, 36.3],
+    [6960, 25],
     [7000, 0],
   ],
   idleRpm: 0,
   maxRpm: 7000,
-  // 7000 rpm ↔ 80 km/h com a roda de trás de 0,14 m
-  gearRatio: (7000 / (60 / (2 * Math.PI))) / (80 / 3.6 / 0.14),
+  // 7000 rpm ↔ 100 km/h com a roda de trás de 0,14 m (pedido do utilizador; era 80)
+  gearRatio: (7000 / (60 / (2 * Math.PI))) / (100 / 3.6 / 0.14),
   driveEfficiency: 0.95,
   engineInertia: 0.012,
   // travagem regenerativa leve ao levantar o pé
