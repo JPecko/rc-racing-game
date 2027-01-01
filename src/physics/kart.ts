@@ -62,19 +62,27 @@ export interface KartParams {
   steerReturnOmega: number;
   steerReleaseDelay: number; // s
   /**
-   * Direção pesada devagar: o pneu parado no asfalto resiste ao volante. Abaixo de
-   * steerHeavySpeed a mão chega ao ângulo pedido mais devagar (fator steerHeavyFactor
-   * parado, 1 a essa velocidade); com velocidade o volante fica mais leve
+   * Direção pesada devagar: o pneu parado no asfalto resiste ao volante. A mão chega ao
+   * ângulo pedido mais devagar (fator steerHeavyFactor com steerLowTable a 1); com
+   * velocidade o volante fica mais leve. steerHeavySpeed já não entra (ficou para os ajustes
+   * guardados por JSON nos testes)
    */
   steerHeavyFactor: number;
   steerHeavySpeed: number; // m/s
   /**
    * Suavização do volante devagar (s): o ângulo pedido passa por um filtro com
-   * esta constante de tempo parado, a desaparecer até steerHeavySpeed; com a
+   * esta constante de tempo (× steerLowTable); com a
    * rampa do comando dá um movimento em "S" (arranca e chega com suavidade) em
    * vez de uma rampa seca. Só ao virar: o regresso ao centro fica rápido.
    */
   steerLowSmooth: number;
+  /**
+   * Quanto do peso (steerHeavyFactor) e da suavização (steerLowSmooth) se aplica a cada
+   * velocidade: pares [km/h, fração], interpolados em linha reta (0 = volante solto, como a
+   * alta velocidade; 1 = os valores de cima inteiros). Afinado por faixas de tempo até ao
+   * batente (ver o comentário em KART_125)
+   */
+  steerLowTable: [number, number][];
   /**
    * Devagar, a brecagem toda só com tempo: até steerKnee (rad nas rodas; 0,175 ≈ 30°
    * no volante) a mão vira como sempre; daí até ao batente vai a steerSlowRate
@@ -179,11 +187,18 @@ export const KART_125: KartParams = {
   steerReturnServo: 4,
   steerReturnOmega: 15,
   steerReleaseDelay: 0.07,
-  // devagar há muita brecagem: a mão leva ~0,65 s até ao batente parado (era ~0,33 s, nervoso),
-  // ~0,5 s a 10 km/h, ~0,34 s a 20 km/h; de 36 km/h para cima igual a antes
+  // devagar o volante é mais pesado e suave. Tempo até 90 % do batente (sem o joelho de baixo), por faixas
+  // (pedido do utilizador): parado até 20 km/h ~1,0 s; 20–30 km/h ~0,84 s; 31–50 km/h ~0,5 s; acima de
+  // 50 km/h igual a antes (~0,3 s). Entre faixas, 2 km/h de transição
   steerHeavyFactor: 0.4,
   steerHeavySpeed: 10,
   steerLowSmooth: 0.32,
+  steerLowTable: [
+    [0, 0.98], [6, 0.97], [10, 0.959], [14, 0.947], [19, 0.933],
+    [21, 0.782], [24, 0.774], [29, 0.761],
+    [31, 0.393], [35, 0.383], [40, 0.371], [45, 0.359], [49, 0.349],
+    [51, 0],
+  ],
   // devagar, dos ~30° de volante (10° nas rodas) ao batente leva ~1,5 s; até 40 km/h, some-se até aos 50
   steerKnee: 0.175,
   steerSlowRate: 0.18,
@@ -392,12 +407,13 @@ export class Kart implements Vehicle {
     const released = clamp((this.handsOff - p.steerReleaseDelay) / 0.05, 0, 1);
     const returning = Math.abs(input.steer) < Math.abs(this.steerCmd) || input.steer * this.steerCmd < 0;
     const baseRate = returning ? p.steerInputRate + (p.steerReturnRate - p.steerInputRate) * released : p.steerInputRate;
-    const heavy = p.steerHeavyFactor + (1 - p.steerHeavyFactor) * smoothstep(0, p.steerHeavySpeed, Math.abs(u0));
+    const low = lookup(p.steerLowTable, Math.abs(u0) * 3.6);
+    const heavy = 1 - (1 - p.steerHeavyFactor) * low;
     const inRate = (baseRate * (returning ? 1 : heavy)) / (1 + Math.abs(u0) / p.steerInputFalloff);
     this.steerCmd = approach(this.steerCmd, input.steer, inRate * dt);
     const raw = clamp(this.steerCmd * steerMax, -p.maxSteer, p.maxSteer);
     // devagar, ao virar: filtro de 1.ª ordem por cima da rampa (movimento em "S"); a voltar ao centro, direto
-    const tau = p.steerLowSmooth * (1 - smoothstep(0, p.steerHeavySpeed, Math.abs(u0)));
+    const tau = p.steerLowSmooth * low;
     const away = Math.abs(raw) > Math.abs(this.steerTarget) && raw * this.steerTarget >= 0;
     this.steerTarget = away && tau > 1e-4 ? this.steerTarget + (raw - this.steerTarget) * (1 - Math.exp(-dt / tau)) : raw;
     const target = this.steerTarget;
@@ -756,4 +772,17 @@ function approach(cur: number, target: number, maxDelta: number): number {
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
+}
+
+/** interpolação linear numa tabela [x, y] por ordem crescente de x (fora dela, o valor da ponta) */
+function lookup(t: [number, number][], x: number): number {
+  if (x <= t[0][0]) return t[0][1];
+  for (let i = 1; i < t.length; i++) {
+    if (x <= t[i][0]) {
+      const [x0, y0] = t[i - 1];
+      const [x1, y1] = t[i];
+      return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    }
+  }
+  return t[t.length - 1][1];
 }
