@@ -53,7 +53,13 @@ export interface KartParams {
   steerInputRate: number; // 1/s
   steerInputFalloff: number; // m/s
   steerReturnRate: number; // 1/s
-  steerReturnServo: number; // rad/s
+  steerReturnServo: number; // rad/s (teto da velocidade do volante a voltar ao centro, largado)
+  /**
+   * Regresso ao centro largado: o volante volta como uma mola criticamente
+   * amortecida com esta frequência (rad/s): arranca com suavidade, acelera e
+   * chega ao centro a abrandar, sem passar nem parar seco
+   */
+  steerReturnOmega: number;
   steerReleaseDelay: number; // s
   /**
    * Direção pesada devagar: o pneu parado no asfalto resiste ao volante. Abaixo de
@@ -159,7 +165,9 @@ export const KART_125: KartParams = {
   steerInputRate: 5,
   steerInputFalloff: 25,
   steerReturnRate: 10,
-  steerReturnServo: 6,
+  // a voltar ao centro: mola amortecida (ω 15 rad/s; teto 3 rad/s na mão, 4 largado): do batente a 90 % em ~0,35 s, curva em "S"
+  steerReturnServo: 4,
+  steerReturnOmega: 15,
   steerReleaseDelay: 0.07,
   // devagar há muita brecagem: a mão leva ~0,65 s até ao batente parado (era ~0,33 s, nervoso),
   // ~0,5 s a 10 km/h, ~0,34 s a 20 km/h; de 36 km/h para cima igual a antes
@@ -242,6 +250,8 @@ export class Kart implements Vehicle {
   steerCmd = 0;
   /** ângulo pedido depois da suavização de baixa velocidade (rad) */
   private steerTarget = 0;
+  /** velocidade do volante (rad/s), para o regresso ao centro em mola */
+  private steerVel = 0;
   throttle = 0;
   brake = 0;
   bodyPitch = 0;
@@ -316,7 +326,7 @@ export class Kart implements Vehicle {
     this.z = z;
     this.yaw = yaw;
     this.vx = this.vz = this.yawRate = 0;
-    this.steer = this.steerCmd = this.steerTarget = this.throttle = this.brake = 0;
+    this.steer = this.steerCmd = this.steerTarget = this.steerVel = this.throttle = this.brake = 0;
     this.handsOff = 0;
     this.escReverse = this.brakeWasHeld = false;
     this.stoppedTime = 0;
@@ -377,9 +387,30 @@ export class Kart implements Vehicle {
     this.steerTarget = away && tau > 1e-4 ? this.steerTarget + (raw - this.steerTarget) * (1 - Math.exp(-dt / tau)) : raw;
     const target = this.steerTarget;
     const ds = target - this.steer;
-    const toCentre = ds * this.steer < 0;
-    const maxDs = (toCentre ? p.steerRate + (p.steerReturnServo - p.steerRate) * released : p.steerRate) * dt;
-    this.steer += clamp(ds, -maxDs, maxDs);
+    // mola só quando é o piloto a desvirar ou a largar (fica presa até chegar ao alvo);
+    // quando é o limite de aderência a encolher com a velocidade, a mão segue-o direto
+    const unwinding = (returning || released > 0) && Math.abs(target) <= Math.abs(this.steer) + 1e-6 && target * this.steer >= 0;
+    if (unwinding) {
+      // a voltar para o centro: mola criticamente amortecida para o alvo (arranque e chegada suaves);
+      // teto da mão (steerRate) e, largado, o do auto-alinhamento (steerReturnServo)
+      // com velocidade o auto-alinhamento é mais forte: a mola fica mais rápida
+      const w = p.steerReturnOmega * (1 + Math.abs(u0) / 25);
+      const cap = p.steerRate + (p.steerReturnServo - p.steerRate) * released;
+      this.steerVel += (w * w * ds - 2 * w * this.steerVel) * dt;
+      this.steerVel = clamp(this.steerVel, -cap, cap);
+      const prev = this.steer;
+      this.steer += this.steerVel * dt;
+      // não passa para o outro lado do alvo
+      if ((this.steer - target) * (prev - target) < 0 || Math.abs(this.steer) < Math.abs(target)) {
+        this.steer = target;
+        this.steerVel = 0;
+      }
+    } else {
+      const maxDs = p.steerRate * dt;
+      const prev = this.steer;
+      this.steer += clamp(ds, -maxDs, maxDs);
+      this.steerVel = (this.steer - prev) / dt;
+    }
     this.throttle = approach(this.throttle, input.throttle, p.throttleRate * dt);
     this.brake = approach(this.brake, input.brake, (input.brake > this.brake ? p.brakeRate : p.brakeReleaseRate) * dt);
     // marcha-atrás: quem trava a andar fica a travar até largar; engata numa nova
