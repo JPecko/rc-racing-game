@@ -63,7 +63,8 @@ interface RaceGhost {
   live?: LiveRace;
 }
 
-const MINIMAP_KEY = 'rc.hud.minimap';
+/** (v2: o M no menu desligava o mapa sem aviso; a chave nova volta a mostrá-lo a todos) */
+const MINIMAP_KEY = 'rc.hud.minimap.v2';
 
 /**
  * Sessão de jogo com um carro: contra-relógio (volta lançada, fantasma da
@@ -237,11 +238,15 @@ export class Game {
     this.minimap.setTrack(this.track);
     this.minimap.setVisible(localStorage.getItem(MINIMAP_KEY) !== 'off');
 
+    // M e N só em jogo: com o menu (ou a pausa) aberto o aviso não se vê e a escolha ficava
+    // gravada sem se dar por isso (o mapa "desaparecia" da corrida seguinte)
     this.keys.on(['KeyN'], () => {
+      if (this.paused) return;
       this.hud.toast(audio.toggleMute() ? 'Som ligado' : 'Som desligado');
       this.onSoundChange();
     });
     this.keys.on(['KeyM'], () => {
+      if (this.paused) return;
       this.minimap.setVisible(!this.minimap.isVisible);
       localStorage.setItem(MINIMAP_KEY, this.minimap.isVisible ? 'on' : 'off');
       this.hud.toast(this.minimap.isVisible ? 'Mapa ligado' : 'Mapa desligado');
