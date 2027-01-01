@@ -38,8 +38,8 @@ export function terrainFor(track: Track, plan: EnvPlan): Terrain | null {
   if (cache.has(plan)) return cache.get(plan)!;
   // com relevo real o terreno existe sempre (a pista sobe e desce: o chão tem de a acompanhar)
   const relief = !!track.def.venue?.relief;
-  // estádio: relvado plano
-  const t = track.disc.id === 'kart' && !plan.stadium && (FX.terrain || relief) && typeof document !== 'undefined' ? buildTerrain(track, plan) : null;
+  // pavilhão: chão plano
+  const t = track.disc.id === 'kart' && !plan.indoor && (FX.terrain || relief) && typeof document !== 'undefined' ? buildTerrain(track, plan) : null;
   cache.set(plan, t);
   return t;
 }

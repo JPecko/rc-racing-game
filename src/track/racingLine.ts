@@ -26,7 +26,10 @@ export interface RacingLine {
  */
 export function computeRacingLine(track: Track, margin = 0.35, iterations = 600): RacingLine {
   const n = track.count;
-  const lim = track.halfWidth - margin;
+  // barreira no limite do asfalto (pistas cobertas, sem escapatória): ninguém encosta a
+  // roda ao muro de pneus — o centro do kart fica a ~1,3 m da barreira (meia largura + folga)
+  const wall = track.disc.id === 'kart' ? track.barrierHalf - 1.3 : Infinity;
+  const lim = Math.min(track.halfWidth - margin, wall);
   const off = new Float64Array(n);
   // vizinhos a ±1,2 m no RC; à escala da disciplina (kart: ±4,8 m), senão a trajetória
   // de uma pista larga fica aos solavancos onde encosta às bordas

@@ -96,28 +96,11 @@ export interface TrackVenue {
    */
   relief?: { x0: number; z0: number; step: number; n: number; h: number[] };
   /**
-   * Estádio de futebol à volta da pista (render/facility/stadium.ts): a pista corre no
-   * relvado, dentro do anel de bancadas. Sem vedação, sem árvores nem colinas, chão plano.
+   * Pista coberta (render/facility/indoor.ts): pavilhão com planta retangular
+   * [x0, z0, x1, z1] e altura livre (m). Chão de betão em vez de relva, sem vedação,
+   * árvores, colinas nem relevo.
    */
-  stadium?: StadiumDef;
-}
-
-/**
- * Estádio: a frente das bancadas é um retângulo de cantos redondos (centro, meias
- * medidas e raio dos cantos, m); as bancadas, a cobertura e os arcos crescem dali
- * para fora. O relvado leva as linhas do campo (`pitch`: meias medidas do campo).
- */
-export interface StadiumDef {
-  at: [number, number];
-  halfX: number;
-  halfZ: number;
-  corner: number;
-  /** campo de futebol pintado no relvado (meio comprimento em X, meia largura em Z) */
-  pitch: { halfX: number; halfZ: number };
-  /** cor das cadeiras */
-  seats: string;
-  /** nome nos ecrãs gigantes */
-  name: string;
+  indoor?: { hall: [number, number, number, number]; height: number };
 }
 
 /**

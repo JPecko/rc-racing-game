@@ -13,13 +13,51 @@ import { canvasTexture, makeCanvas, mulberry32 } from './textures';
  * sombra do túnel no piso e luzes.
  */
 
-/** espessura do tabuleiro da ponte (m), por baixo do piso */
-const DECK_THICKNESS = 0.1;
-/** espessura das paredes do túnel e do teto (m) */
-const WALL = 0.15;
-const ROOF = 0.08;
-/** altura das guardas da ponte acima do piso */
-const RAIL_H = 0.24;
+/** medidas da estrutura, por disciplina (RC à escala 1/10; kart: piso de cima de um pavilhão) */
+interface BridgeDims {
+  /** espessura do tabuleiro da ponte (m), por baixo do piso */
+  deck: number;
+  /** espessura das paredes do túnel e do teto (m) */
+  wall: number;
+  roof: number;
+  /** altura das guardas da ponte acima do piso; secção das travessas e dos postes */
+  railH: number;
+  railW: number;
+  railT: number;
+  post: number;
+  postStep: number;
+  /** o bordo do tabuleiro sai isto para lá das barreiras */
+  curb: number;
+  /** guardas só acima desta altura */
+  railFrom: number;
+  /** pilares: espaçamento, meia secção e altura mínima */
+  pillarStep: number;
+  pillar: number;
+  pillarFrom: number;
+  /** rampa maciça (ilhargas até ao chão, sem pilares), fora do túnel */
+  solid: boolean;
+  /** luzes do túnel: espaçamento e meias medidas */
+  lightStep: number;
+  lightT: number;
+  lightW: number;
+  /** testa dos emboques: quanto sai e quanto alarga */
+  portalOut: number;
+  portalWide: number;
+  /** o escuro do túnel esbate-se nesta distância para fora dos emboques */
+  shadeFade: number;
+}
+
+const DIMS: Record<'rc' | 'kart', BridgeDims> = {
+  rc: {
+    deck: 0.1, wall: 0.15, roof: 0.08, railH: 0.24, railW: 0.018, railT: 0.014, post: 0.025, postStep: 1.2, curb: 0.12, railFrom: 0.12,
+    pillarStep: 2.4, pillar: 0.07, pillarFrom: 0.12, solid: false, lightStep: 1.5, lightT: 0.12, lightW: 0.03, portalOut: 0.06, portalWide: 0.2, shadeFade: 1.6,
+  },
+  kart: {
+    deck: 0.7, wall: 0.4, roof: 0.6, railH: 1.1, railW: 0.06, railT: 0.05, post: 0.05, postStep: 2.4, curb: 0.35, railFrom: 0.4,
+    pillarStep: 7.5, pillar: 0.3, pillarFrom: 1, solid: true, lightStep: 3.5, lightT: 0.6, lightW: 0.12, portalOut: 0.15, portalWide: 0.5, shadeFade: 4,
+  },
+};
+let D: BridgeDims = DIMS.rc;
 
 export function buildCrossings(track: Track, barrierR: number): THREE.Group {
   const g = new THREE.Group();
@@ -29,6 +67,7 @@ export function buildCrossings(track: Track, barrierR: number): THREE.Group {
   const metal = new Builder();
   const lights = new Builder();
   const shade: THREE.Mesh[] = [];
+  D = DIMS[track.disc.id === 'kart' ? 'kart' : 'rc'];
   for (const c of track.crossings) {
     buildDeck(track, c, barrierR, concrete, metal);
     buildTunnel(track, c, barrierR, concrete, dark, lights);
@@ -66,57 +105,63 @@ export function buildCrossings(track: Track, barrierR: number): THREE.Group {
 function buildDeck(track: Track, c: Crossing, barrierR: number, concrete: Builder, metal: Builder): void {
   const n = track.count;
   const inner = track.halfWidth + barrierR; // onde acaba a fita do piso
-  const W = inner + 0.12; // bordo exterior do tabuleiro
+  // bordo exterior do tabuleiro (kart: para lá da parede de pneus inteira)
+  const W = D.solid ? track.halfWidth + 2 * barrierR + D.curb : inner + D.curb;
   const path: number[] = [];
   for (let i = c.deckFrom; i !== c.deckTo; i = (i + 1) % n) path.push(i);
   path.push(c.deckTo);
   const top = (i: number) => track.py[i] + 0.002;
-  const bottom = (i: number) => Math.max(-0.005, track.py[i] - DECK_THICKNESS);
+  const bottom = (i: number) => Math.max(-0.005, track.py[i] - D.deck);
+  // por cima do troço de baixo (túnel): aí a rampa maciça não desce até ao chão
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  const tunnelOuter = track.halfWidth + 2 * barrierR + 0.03 + D.wall;
+  const overTunnelAt = (i: number) => {
+    for (const s of [1, -1, 0]) {
+      const x = track.px[i] + track.leftX(i) * W * s;
+      const z = track.pz[i] + track.leftZ(i) * W * s;
+      track.query(x, z, c.lower, q);
+      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < track.disc.track.tunnelLength / 2 + 0.5) return true;
+    }
+    return false;
+  };
   const tone = { side: 0.86, bottom: 0.62, curb: 1.02 };
   for (const s of [1, -1] as const) {
     // bordo (por fora da fita, por baixo das guardas)
     concrete.extrude(track, path, (i) => [inner * s, top(i)], (i) => [W * s, top(i)], [0, 1], tone.curb);
-    // ilharga exterior
-    concrete.extrude(track, path, (i) => [W * s, top(i)], (i) => [W * s, bottom(i)], [s, 0], tone.side);
+    // ilharga exterior (rampa maciça: até ao chão, menos por cima do túnel)
+    concrete.extrude(track, path, (i) => [W * s, top(i)], (i) => [W * s, D.solid && !overTunnelAt(i) ? -0.005 : bottom(i)], [s, 0], tone.side);
   }
-  // fundo do tabuleiro (só se vê onde fica acima do chão)
-  concrete.extrude(track, path, (i) => [W, bottom(i)], (i) => [-W, bottom(i)], [0, -1], tone.bottom);
+  // fundo do tabuleiro (só se vê onde fica acima do chão; na rampa maciça só por cima do túnel)
+  const under = D.solid ? path.filter((i) => overTunnelAt(i)) : path;
+  if (under.length > 1) concrete.extrude(track, under, (i) => [W, bottom(i)], (i) => [-W, bottom(i)], [0, -1], tone.bottom);
 
-  // guardas: postes a cada ~1,2 m e duas travessas, só onde a ponte já vai alta
-  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
-  const railLat = W - 0.04;
-  const high = path.filter((i) => track.py[i] > 0.12);
-  const step = Math.max(1, Math.round(1.2 / (track.length / n)));
+  // guardas: postes e duas travessas, só onde a ponte já vai alta
+  const railLat = W - D.post * 1.6;
+  const high = path.filter((i) => track.py[i] > D.railFrom);
+  const step = Math.max(1, Math.round(D.postStep / (track.length / n)));
   for (const s of [1, -1] as const) {
-    for (const h of [RAIL_H, RAIL_H * 0.55]) {
+    for (const h of [D.railH, D.railH * 0.55]) {
       const a = (i: number) => track.py[i] + h;
-      metal.tube(track, high, (i) => [railLat * s, a(i)], 0.018, 0.014);
+      metal.tube(track, high, (i) => [railLat * s, a(i)], D.railW, D.railT);
     }
     for (let k = 0; k < high.length; k += step) {
       const i = high[k];
-      metal.box(track, i, railLat * s, track.py[i] + RAIL_H / 2, 0.025, RAIL_H / 2, 0.025);
+      metal.box(track, i, railLat * s, track.py[i] + D.railH / 2, D.post, D.railH / 2, D.post);
     }
     const last = high[high.length - 1];
-    if (last != null) metal.box(track, last, railLat * s, track.py[last] + RAIL_H / 2, 0.025, RAIL_H / 2, 0.025);
+    if (last != null) metal.box(track, last, railLat * s, track.py[last] + D.railH / 2, D.post, D.railH / 2, D.post);
   }
 
   // pilares (aos pares, com travessa) onde o tabuleiro vai alto e não está por cima do túnel
-  const pstep = Math.max(1, Math.round(2.4 / (track.length / n)));
-  const tunnelOuter = track.halfWidth + 2 * barrierR + 0.03 + WALL;
+  if (D.solid) return;
+  const pstep = Math.max(1, Math.round(D.pillarStep / (track.length / n)));
   for (let k = pstep; k < path.length - 1; k += pstep) {
     const i = path[k];
     const b = bottom(i);
-    if (b < 0.12) continue;
-    let overTunnel = false;
-    for (const s of [1, -1]) {
-      const x = track.px[i] + track.leftX(i) * (W - 0.1) * s;
-      const z = track.pz[i] + track.leftZ(i) * (W - 0.1) * s;
-      track.query(x, z, c.lower, q);
-      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < track.disc.track.tunnelLength / 2 + 0.5) overTunnel = true;
-    }
-    if (overTunnel) continue;
-    for (const s of [1, -1]) concrete.box(track, i, (W - 0.1) * s, b / 2, 0.07, b / 2, 0.07, 0.8);
-    concrete.box(track, i, 0, b - 0.025, 0.06, 0.025, W - 0.03, 0.7);
+    if (b < D.pillarFrom) continue;
+    if (overTunnelAt(i)) continue;
+    for (const s of [1, -1]) concrete.box(track, i, (W - 0.1) * s, b / 2, D.pillar, b / 2, D.pillar, 0.8);
+    concrete.box(track, i, 0, b - 0.025, D.pillar * 0.85, 0.025, W - 0.03, 0.7);
   }
 }
 
@@ -128,9 +173,9 @@ function buildTunnel(track: Track, c: Crossing, barrierR: number, concrete: Buil
   for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) path.push(i);
   const y0 = c.lowerY - 0.005;
   const roofTop = c.upperY - 0.03;
-  const roofBottom = roofTop - ROOF;
+  const roofBottom = roofTop - D.roof;
   const Wi = track.halfWidth + 2 * barrierR + 0.03; // face interior das paredes
-  const Wo = Wi + WALL;
+  const Wo = Wi + D.wall;
   for (const s of [1, -1] as const) {
     // paredes: face interior escura, exterior de betão
     dark.extrude(track, path, (_i) => [Wi * s, roofBottom], (_i) => [Wi * s, y0], [-s, 0]);
@@ -144,16 +189,17 @@ function buildTunnel(track: Track, c: Crossing, barrierR: number, concrete: Buil
   const ends = [path[0], path[path.length - 1]];
   ends.forEach((i, e) => {
     const dir = e === 0 ? -1 : 1; // para fora do túnel, ao longo da tangente
-    const t = 0.06 * dir; // a testa sai 6 cm do túnel
-    const pierW = (Wo + 0.2 - Wi) / 2;
-    for (const s of [1, -1]) concrete.box(track, i, (Wi + pierW) * s, (roofTop + 0.06 + y0) / 2, 0.06, (roofTop + 0.06 - y0) / 2, pierW, 1.0, t);
-    concrete.box(track, i, 0, (roofTop + 0.06 + roofBottom) / 2, 0.06, (roofTop + 0.06 - roofBottom) / 2, Wo + 0.2, 1.0, t);
+    const o = D.portalOut;
+    const t = o * dir; // a testa sai um pouco do túnel
+    const pierW = (Wo + D.portalWide - Wi) / 2;
+    for (const s of [1, -1]) concrete.box(track, i, (Wi + pierW) * s, (roofTop + o + y0) / 2, o, (roofTop + o - y0) / 2, pierW, 1.0, t);
+    concrete.box(track, i, 0, (roofTop + o + roofBottom) / 2, o, (roofTop + o - roofBottom) / 2, Wo + D.portalWide, 1.0, t);
   });
 
-  // luzes no teto, a cada 1,5 m
-  const step = Math.max(1, Math.round(1.5 / (track.length / n)));
+  // luzes no teto
+  const step = Math.max(1, Math.round(D.lightStep / (track.length / n)));
   for (let k = Math.floor(step / 2); k < path.length; k += step) {
-    lights.box(track, path[k], 0, roofBottom - 0.006, 0.12, 0.006, 0.03);
+    lights.box(track, path[k], 0, roofBottom - D.lightW * 0.2, D.lightT, D.lightW * 0.2, D.lightW);
   }
 }
 
@@ -165,7 +211,7 @@ function tunnelShade(track: Track, c: Crossing, barrierR: number): THREE.Mesh {
   const n = track.count;
   const spacing = track.length / n;
   const half = track.disc.track.tunnelLength / 2;
-  const fade = 1.6;
+  const fade = D.shadeFade;
   const reach = Math.round((half + fade) / spacing);
   const hw = track.halfWidth + barrierR * 2;
   const pos: number[] = [];

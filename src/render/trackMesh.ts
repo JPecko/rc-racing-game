@@ -9,6 +9,7 @@ import { patchTrackSurfaceMaterial } from './surfaceShader';
 import { bannerTexture, canvasTexture, clamp255, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildTrackFeatures } from './trackFeatures';
 import { buildCrossings } from './bridge';
+import { buildIndoorFloor } from './facility/indoor';
 import { FX } from './fx/settings';
 import { POM_MACRO, POM_MACRO_MAX } from './fx/pomShader';
 import { buildHistoricMarks, wearProfile } from './trackWear';
@@ -19,7 +20,8 @@ export function buildTrackScene(track: Track): THREE.Group {
   const g = new THREE.Group();
   const plan = planEnvironment(track);
   const BARRIER_R = track.disc.track.barrierRadius;
-  g.add(buildGround(track, plan, BARRIER_R));
+  // pista coberta: chão de betão do pavilhão em vez da relva
+  g.add(plan.indoor ? buildIndoorFloor(plan.indoor) : buildGround(track, plan, BARRIER_R));
   g.add(buildSurface(track));
   const marks = buildHistoricMarks(track, racingLine(track), wearProfile(track, racingLine(track)));
   if (marks) g.add(marks);

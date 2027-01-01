@@ -205,6 +205,7 @@ export class Game {
 
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
+    this.light.setIndoor(!!this.track.def.venue?.indoor);
     this.carMesh = createVehicleMesh(this.track.disc, settings.color);
     this.carMesh.setName?.(this.race && this.runSpec ? this.runSpec.player.name : settings.name);
     this.carMesh.setDash?.(this.hud.dash);
@@ -334,6 +335,7 @@ export class Game {
     this.timer = new LapTimer(this.track, this.taReversed);
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
+    this.light.setIndoor(!!this.track.def.venue?.indoor);
     excludeClutterFromReflections(this.scene);
     this.rig.setTrack(this.track);
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);

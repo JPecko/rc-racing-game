@@ -1,0 +1,265 @@
+import * as THREE from 'three';
+import type { Track, TrackQuery } from '../../track/track';
+import type { EnvPlan } from '../layout';
+import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
+import { FacBuilder, type V3 } from './builder';
+import { buildCrowd, type Spectator } from './crowd';
+import { buildProps, type PropSpot } from './props';
+import { SignAtlas } from './signs';
+
+type Hall = NonNullable<EnvPlan['indoor']>;
+
+/**
+ * Pavilhão de um kartódromo coberto (TrackDef.venue.indoor): paredes de bloco pintado
+ * em baixo e painel sandwich em cima, pilares e asnas de aço a cada 12 m, madres, a
+ * cobertura de chapa com três faixas de clarabóias (o sol entra por elas em riscas no
+ * chão), luminárias LED penduradas, faixas publicitárias nas paredes, a varanda do bar
+ * (com público) a meio da parede norte e uma zona de boxes com karts nos cavaletes.
+ *
+ * As paredes e a cobertura fazem sombra: dentro, a luz é a do céu (ambiente) e a das
+ * clarabóias, como num pavilhão a sério.
+ */
+export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'pavilhao';
+  const [x0, z0, x1, z1] = hall.hall;
+  const H = hall.height;
+  const b = new FacBuilder(60);
+  const signs = new SignAtlas();
+  const rnd = mulberry32(2024);
+  const STEEL = '#35507a';
+  const RIDGE = H + 2.4;
+  const UP: V3 = [0, 1, 0];
+
+  // --- paredes: bloco pintado até 2,4 m, painel sandwich até ao beiral; face de fora em painel
+  const walls: [number, number, number, number, number, number][] = [
+    // x0, z0, x1, z1 da face interior, normal para dentro (nx, nz)
+    [x0, z0, x1, z0, 0, 1],
+    [x1, z0, x1, z1, -1, 0],
+    [x1, z1, x0, z1, 0, -1],
+    [x0, z1, x0, z0, 1, 0],
+  ];
+  const T = 0.3;
+  for (const [ax, az, bx, bz, nx, nz] of walls) {
+    const len = Math.hypot(bx - ax, bz - az);
+    const u: V3 = [(bx - ax) / len, 0, (bz - az) / len];
+    const P = (x: number, y: number, z: number): V3 => [x, y, z];
+    const inner = (y0: number, y1: number, mat: 'block' | 'cladding' | 'paint', col: string, k: [number, number, number, number] = [1, 1, 1, 1]) =>
+      b.face(mat, P(ax, y0, az), P(bx, y0, bz), P(bx, y1, bz), P(ax, y1, az), [nx, 0, nz], col, u, UP, P(ax, 0, az), k);
+    inner(0, 2.4, 'block', '#2a2d31', [0.75, 0.75, 1, 1]);
+    inner(2.4, 2.75, 'paint', '#c3262a');
+    inner(2.75, H, 'cladding', '#d8dbde');
+    // face de fora e topo
+    const ox = -nx * T, oz = -nz * T;
+    b.face('cladding', P(ax + ox, 0, az + oz), P(bx + ox, 0, bz + oz), P(bx + ox, RIDGE, bz + oz), P(ax + ox, RIDGE, az + oz), [-nx, 0, -nz], '#c9ccd0', u, UP, P(ax, 0, az));
+    b.face('cladding', P(ax, H, az), P(bx, H, bz), P(bx, RIDGE, bz), P(ax, RIDGE, az), [nx, 0, nz], '#d8dbde', u, UP, P(ax, 0, az));
+  }
+
+  // --- pilares nas paredes compridas, asnas de aço a atravessar o vão (em z) e madres
+  const bays = Math.round((x1 - x0) / 12);
+  const span = z1 - z0;
+  const panels = Math.round(span / 4);
+  for (let k = 0; k <= bays; k++) {
+    const x = x0 + ((x1 - x0) * k) / bays;
+    for (const [z, s] of [[z0, 1], [z1, -1]] as const) b.box('paint', x, RIDGE / 2, z + s * 0.25, 0.45, RIDGE, 0.35, 0, STEEL);
+    if (k === 0 || k === bays) continue;
+    // banzos de baixo e de cima, montantes e diagonais
+    b.box('paint', x, H, (z0 + z1) / 2, 0.22, 0.22, span, 0, STEEL);
+    b.box('paint', x, RIDGE - 0.15, (z0 + z1) / 2, 0.22, 0.22, span, 0, STEEL);
+    const h = RIDGE - 0.15 - H;
+    for (let p = 0; p < panels; p++) {
+      const za = z0 + (span * p) / panels;
+      const zb = z0 + (span * (p + 1)) / panels;
+      b.box('paint', x, H + h / 2, za, 0.12, h, 0.12, 0, STEEL);
+      const d = Math.hypot(zb - za, h);
+      const up = p % 2 === 0;
+      b.boxR('paint', x, H + h / 2, (za + zb) / 2, 0.1, 0.1, d, (up ? -1 : 1) * Math.atan2(h, zb - za), 0, 0, STEEL);
+    }
+  }
+  for (let p = 0; p <= panels; p++) {
+    const z = z0 + (span * p) / panels;
+    b.box('paint', (x0 + x1) / 2, RIDGE - 0.02, z, x1 - x0, 0.16, 0.1, 0, '#8d939b');
+  }
+
+  // --- cobertura: chapa (por baixo e por cima) com três faixas de clarabóias ao longo do pavilhão
+  const skyW = 3.2;
+  const skyZ = [0.25, 0.5, 0.75].map((f) => z0 + span * f);
+  const cuts = [z0, ...skyZ.flatMap((z) => [z - skyW / 2, z + skyW / 2]), z1];
+  for (let c = 0; c + 1 < cuts.length; c += 2) {
+    const za = cuts[c], zb = cuts[c + 1];
+    const y = RIDGE + 0.08;
+    // por baixo: chapa perfilada lacada (não metálica: refletia o verde do céu de fora)
+    b.face('render', [x0, y, za], [x1, y, za], [x1, y, zb], [x0, y, zb], [0, -1, 0], '#e6e7e8', [1, 0, 0], [0, 0, 1], [x0, y, za]);
+    b.face('roofSheet', [x0, y + 0.12, za], [x1, y + 0.12, za], [x1, y + 0.12, zb], [x0, y + 0.12, zb], UP, '#9ea3a8', [1, 0, 0], [0, 0, 1], [x0, y, za]);
+  }
+  const glass = new THREE.Group();
+  {
+    const geo = new THREE.BufferGeometry();
+    const p: number[] = [];
+    for (const z of skyZ) {
+      const y = RIDGE + 0.15;
+      const a = z - skyW / 2, c = z + skyW / 2;
+      p.push(x0, y, a, x1, y, c, x1, y, a, x0, y, a, x0, y, c, x1, y, c);
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dfe9ee', transparent: true, opacity: 0.35, roughness: 0.2, side: THREE.DoubleSide, depthWrite: false }));
+    glass.add(m);
+  }
+  g.add(glass);
+
+  // --- luminárias LED penduradas (corpo escuro, face de baixo a acender)
+  const lamps: THREE.Matrix4[] = [];
+  for (let k = 0; k < bays; k++) {
+    const x = x0 + ((x1 - x0) * (k + 0.5)) / bays;
+    for (let p = 1; p < panels; p += 2) {
+      const z = z0 + (span * p) / panels;
+      if (skyZ.some((sz) => Math.abs(sz - z) < skyW)) continue;
+      b.box('paint', x, H - 0.55, z, 1.3, 0.12, 0.5, 0, '#2d3034', undefined, false);
+      b.cyl('metal', x, H - 0.25, z, 0.015, 0.5, '#9da2a8', 0, 0, 0, 6, false);
+      lamps.push(new THREE.Matrix4().makeTranslation(x, H - 0.62, z));
+    }
+  }
+  {
+    const geo = new THREE.BoxGeometry(1.2, 0.02, 0.42);
+    const mat = new THREE.MeshBasicMaterial({ color: '#fff8e6' });
+    const im = new THREE.InstancedMesh(geo, mat, lamps.length);
+    lamps.forEach((m, i) => im.setMatrixAt(i, m));
+    im.name = 'luminarias';
+    g.add(im);
+  }
+
+  // --- faixas publicitárias nas paredes (por cima do bloco, viradas para dentro)
+  const ADS: [string, string, string][] = [
+    ['KARTÓDROMO INDOOR', '#c3262a', '#ffffff'],
+    ['PNEUS PITÃO', '#f2b705', '#151515'],
+    ['VELOX KARTING', '#151515', '#ffffff'],
+    ['ÓLEOS APEX', '#1d4f91', '#f2b705'],
+    ['ENERGIA LUSA', '#0f5fa8', '#ffffff'],
+    ['CAPACETE OBRIGATÓRIO', '#f2b705', '#151515'],
+  ];
+  let ad = 0;
+  for (const [ax, az, bx, bz, nx, nz] of walls) {
+    const len = Math.hypot(bx - ax, bz - az);
+    const ux = (bx - ax) / len, uz = (bz - az) / len;
+    for (let s = 14; s < len - 10; s += 24) {
+      const [t, bg, fg] = ADS[ad++ % ADS.length];
+      const x = ax + ux * s + nx * 0.02, z = az + uz * s + nz * 0.02;
+      signs.add(t, { bg, fg }, [x, 5.2, z], [ux, 0, uz], [nx, 0, nz], 14, 2.2);
+    }
+  }
+
+  // --- varanda do bar a meio da parede norte (a câmara "palanque" fica nela), com público
+  const stand = track.def.driverStand;
+  const bx0 = -24, bx1 = 24, bz1 = z0 + 7;
+  const FLOOR = 2.1;
+  b.box('concrete', (bx0 + bx1) / 2, FLOOR - 0.15, (z0 + bz1) / 2, bx1 - bx0, 0.3, bz1 - z0, 0, '#bdb9b0');
+  for (let x = bx0 + 1; x <= bx1 - 1; x += 7.6) b.box('paint', x, (FLOOR - 0.3) / 2, bz1 - 0.4, 0.3, FLOOR - 0.3, 0.3, 0, STEEL);
+  // guarda de vidro com corrimão
+  b.box('glass', (bx0 + bx1) / 2, FLOOR + 0.55, bz1 - 0.05, bx1 - bx0, 1.0, 0.04, 0, '#9fb3bf', undefined, false);
+  b.box('metal', (bx0 + bx1) / 2, FLOOR + 1.08, bz1 - 0.05, bx1 - bx0, 0.06, 0.08, 0, '#c8ccd0');
+  for (const x of [bx0, bx1]) b.box('glass', x, FLOOR + 0.55, (z0 + bz1) / 2, 0.04, 1.0, bz1 - z0, 0, '#9fb3bf', undefined, false);
+  // bar por baixo: fachada envidraçada com caixilho, porta
+  const fz = bz1 - 1.6;
+  b.box('glass', (bx0 + bx1) / 2, 0.95, fz, bx1 - bx0 - 4, 1.7, 0.06, 0, '#46596a');
+  for (let x = bx0 + 2; x <= bx1 - 2; x += 2.5) b.box('metal', x, 0.95, fz + 0.04, 0.06, 1.8, 0.08, 0, '#3a3d42');
+  b.box('paint', (bx0 + bx1) / 2, 1.85, fz + 0.03, bx1 - bx0 - 4, 0.1, 0.1, 0, '#3a3d42');
+  signs.add('BAR · RECEÇÃO', { bg: '#151515', fg: '#f2b705' }, [0, 6.6, z0 + 0.05], [1, 0, 0], [0, 0, 1], 10, 1.4);
+  const crowd: Spectator[] = [];
+  for (let x = bx0 + 0.8; x < bx1 - 0.6; x += 0.7 + rnd() * 0.9) {
+    if (stand && Math.hypot(x - stand[0], bz1 - 0.6 - stand[1]) < 2) continue;
+    if (rnd() < 0.3) continue;
+    crowd.push({ pos: [x, FLOOR, bz1 - 0.55 - rnd() * 0.3], rot: (rnd() - 0.5) * 0.5, pose: 'stand', kid: rnd() < 0.1 });
+  }
+  // umas mesas altas mais atrás
+  for (let x = bx0 + 3; x < bx1 - 2; x += 6) crowd.push({ pos: [x + rnd(), FLOOR, z0 + 2.5 + rnd()], rot: rnd() * 6, pose: 'stand' });
+  g.add(buildCrowd(crowd, mulberry32(8)));
+
+  // --- boxes: karts nos cavaletes ao longo da parede sul, longe da pista
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  const clear = (x: number, z: number, r: number) => Math.abs(track.query(x, z, -1, q).lateral) > track.barrierHalf + 0.8 + r;
+  const spots: PropSpot[] = [];
+  const TEAM = ['#c8302a', '#1d4f91', '#f2b705', '#1f8a4c', '#e8e8e8', '#e86a1c'];
+  for (let x = -60; x <= 60; x += 4.2) {
+    const z = z1 - 2.6;
+    if (!clear(x, z, 1.6)) continue;
+    spots.push({ t: 'kartStand', x, z, rot: Math.PI, color: TEAM[Math.floor(rnd() * TEAM.length)] });
+    if (rnd() < 0.5) spots.push({ t: 'tyres', x: x + 1.7, z: z - 0.4, rot: 0 });
+    if (rnd() < 0.3) spots.push({ t: 'rollcab', x: x - 1.6, z: z + 0.6, rot: Math.PI, color: '#c8302a' });
+  }
+  for (let x = -70; x <= 70; x += 35) if (clear(x, z0 + 1, 1)) spots.push({ t: 'extinguisher', x, z: z0 + 0.6, rot: 0 });
+
+  g.add(b.build());
+  const s = signs.build();
+  if (s) g.add(s);
+  g.add(buildProps(spots));
+  return g;
+}
+
+/**
+ * Chão do pavilhão: betão afagado com tinta epóxi cinzenta (manchas, juntas de
+ * retração a cada 6 m, borracha dos pneus) e as faixas amarelas de circulação junto
+ * às paredes. Um plano em quadrados de 20 m (profundidade estável com a câmara baixa).
+ */
+export function buildIndoorFloor(hall: Hall): THREE.Mesh {
+  const [x0, z0, x1, z1] = hall.hall;
+  const M = 2;
+  const w = x1 - x0 + 2 * M, d = z1 - z0 + 2 * M;
+  const N = 4096;
+  const k = N / Math.max(w, d);
+  const c = makeCanvas(Math.round(w * k), Math.round(d * k));
+  const ctx = c.getContext('2d')!;
+  const rnd = mulberry32(99);
+  ctx.fillStyle = '#7a7873';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.setTransform(k, 0, 0, k, -(x0 - M) * k, -(z0 - M) * k);
+  // manchas (afagamento desigual, humidade)
+  for (let i = 0; i < 900; i++) {
+    const r = 0.6 + rnd() * rnd() * 6;
+    ctx.fillStyle = `rgba(${rnd() < 0.5 ? '40,42,45' : '150,152,150'},${0.03 + rnd() * 0.05})`;
+    ctx.beginPath();
+    ctx.ellipse(x0 + rnd() * (x1 - x0), z0 + rnd() * (z1 - z0), r, r * (0.5 + rnd()), rnd() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // borracha: riscas escuras de karts a manobrar
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 160; i++) {
+    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0);
+    const a = rnd() * Math.PI * 2, L = 1 + rnd() * 5;
+    ctx.strokeStyle = `rgba(20,20,22,${0.05 + rnd() * 0.1})`;
+    ctx.lineWidth = 0.12 + rnd() * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(x, z);
+    ctx.quadraticCurveTo(x + Math.cos(a) * L * 0.5 + (rnd() - 0.5), z + Math.sin(a) * L * 0.5 + (rnd() - 0.5), x + Math.cos(a) * L, z + Math.sin(a) * L);
+    ctx.stroke();
+  }
+  // juntas de retração
+  ctx.strokeStyle = 'rgba(35,36,38,0.55)';
+  ctx.lineWidth = 0.02;
+  for (let x = x0; x <= x1; x += 6) {
+    ctx.beginPath();
+    ctx.moveTo(x, z0);
+    ctx.lineTo(x, z1);
+    ctx.stroke();
+  }
+  for (let z = z0; z <= z1; z += 6) {
+    ctx.beginPath();
+    ctx.moveTo(x0, z);
+    ctx.lineTo(x1, z);
+    ctx.stroke();
+  }
+  // faixas de circulação (amarelo) a 1,2 m das paredes
+  ctx.strokeStyle = 'rgba(226,182,34,0.9)';
+  ctx.lineWidth = 0.1;
+  ctx.strokeRect(x0 + 1.2, z0 + 1.2, x1 - x0 - 2.4, z1 - z0 - 2.4);
+  const tex = canvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const geo = new THREE.PlaneGeometry(w, d, Math.ceil(w / 20), Math.ceil(d / 20));
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set((x0 + x1) / 2, -0.005, (z0 + z1) / 2);
+  mesh.receiveShadow = true;
+  mesh.name = 'chao-pavilhao';
+  return mesh;
+}

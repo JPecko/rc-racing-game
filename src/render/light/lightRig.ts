@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { tune, type TuneParam } from '../kart/tuning';
 import { SUN_DIR, type SkySystem } from '../sky';
 import { buildSkyTable, DEFAULT_ATMOSPHERE, EV_BASE, luminance, sunLight, UNIT, whiteBalanceGains, type AtmosphereParams, type SkyTable } from './atmosphere';
@@ -46,6 +47,9 @@ const T = {
 };
 
 /** os parâmetros que obrigam a refazer o céu (os outros leem-se em cada frame) */
+/** pista coberta: intensidade do ambiente de sala (RoomEnvironment) nas unidades da cena */
+const INDOOR_IBL = tune('luz · IBL', 'pavilhão (ambiente de sala)', 0.08, 0, 1, 0.005);
+
 const REBUILD: TuneParam[] = [T.sunScale, T.turbidity, T.ozone, T.mieG, T.multi, T.groundAlbedo, T.cloudSun, T.iblIntensity, T.whiteBalance];
 
 /** intensidade dos mapas de ambiente nos materiais (unidades físicas: 1) */
@@ -132,6 +136,10 @@ export class LightRig {
     const cloudSun = new THREE.Vector3(sc[0], sc[1], sc[2]).multiplyScalar((sunE / sl2) * T.cloudSun.value);
     this.sky.setTable(table, p.mieG, disc, cloudSun);
     this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
+    if (this.indoor && this.roomEnv) {
+      this.scene.environment = this.roomEnv.texture;
+      this.scene.environmentIntensity = INDOOR_IBL.value;
+    }
 
     // neblina física (perspetiva aérea)
     if (first) {
@@ -176,6 +184,32 @@ export class LightRig {
   private exposure(): number {
     return Math.pow(2, EV_BASE - T.ev100.value + T.compensation.value);
   }
+
+  /**
+   * Pista coberta: a luz ambiente (IBL) passa a ser a de uma sala (RoomEnvironment: paredes
+   * claras e painéis de luz por cima) em vez do céu com o chão verde — dentro de um pavilhão,
+   * as faces viradas para baixo não apanham o verde da relva nem o chão o azul do céu. O sol
+   * continua (entra pelas clarabóias); a exposição automática compensa a luz mais fraca.
+   */
+  setIndoor(on: boolean): void {
+    if (on === this.indoor) return;
+    this.indoor = on;
+    if (!on) {
+      this.roomEnv?.dispose();
+      this.roomEnv = null;
+      this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
+      return;
+    }
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.roomEnv = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.roomEnv.texture;
+    this.scene.environmentIntensity = INDOOR_IBL.value;
+  }
+  private indoor = false;
+  private roomEnv: THREE.WebGLRenderTarget | null = null;
 
   /** em cada frame: exposição e neblina ao vivo; o céu refaz-se se os parâmetros mudaram */
   update(): void {

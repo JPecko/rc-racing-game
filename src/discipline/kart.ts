@@ -146,7 +146,8 @@ export const KART: Discipline = {
     cornerChainGap: 30,
     lowBrakingFraction: 0.15,
     brakingDecel: 5,
-    crossings: false,
+    // pontes e túneis: pistas cobertas em dois pisos
+    crossings: true,
     // perfil do bot: ~1,8 g em curva, ~0,85 g a travar (só atrás), aceleração do motor
     speedLimits(latAccel = 17, brakeDecel = 8) {
       const kart = new Kart(KART_125);
