@@ -26,6 +26,7 @@ import { Track, type TrackQuery } from '../src/track/track';
 import { KART_TESTE } from '../src/track/defs/kartTeste';
 import { KART_PALMELA } from '../src/track/defs/kartPalmela';
 import { KART_KIRO } from '../src/track/defs/kartKiro';
+import { KART_LUZ } from '../src/track/defs/kartLuz';
 import type { TrackDef } from '../src/track/track';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, speedProfile } from '../src/track/racingLine';
@@ -293,6 +294,8 @@ const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
   [KART_PALMELA, 55, 90],
   // 1099 m com relevo real (10 m de desnível, rampas até ~10 %)
   [KART_KIRO, 52, 85],
+  // 401 m no relvado de um estádio (alfinete de ~9 m de raio, chicane rápida)
+  [KART_LUZ, 20, 38],
 ];
 for (const [def, tMin, tMax] of KEYBOARD_TRACKS) {
   const brake = keyboardLap(def, 'travar');

@@ -246,7 +246,8 @@ function applyGame(k: GameKind): void {
   // o editor desenha pistas de RC; a câmara de bordo é do kart
   $('menu-editor').hidden = k === 'kart';
   $('menu-onboard').hidden = k !== 'kart';
-  fillTrackSelect(localStorage.getItem(trackKey()));
+  // ?track= (ligações diretas, capturas) ganha à última escolhida, se for deste jogo
+  fillTrackSelect(trackById(params.get('track'))?.id ?? localStorage.getItem(trackKey()));
   mode = savedMode();
   flow.reload();
   const g = game;

@@ -10,6 +10,7 @@ import { canvasTexture, fbm, makeCanvas, mulberry32 } from './textures';
 import { buildRocks, buildScannedTrees } from './vegetation';
 import { cachedTerrain, groundY, liftToTerrain } from './terrain';
 import { buildFacility } from './facility';
+import { buildStadium } from './facility/stadium';
 
 /**
  * Recinto do clube: palanque com pilotos, boxes com tendas, contentor, torre de
@@ -35,6 +36,7 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   for (const p of plan.pits) buildPit(b, p, p.color, rnd);
   // kart: bancada, tendas do paddock e edifícios do recinto
   if (plan.grandstand || plan.buildings.length) addFlat(buildFacility(track, plan));
+  if (plan.stadium) g.add(buildStadium(plan.stadium, track.def.driverStand));
   if (plan.vineRows.length) addFlat(buildVines(plan));
   if (plan.solarRows.length) addFlat(buildSolar(plan));
   if (plan.container) addFlat(buildContainer(plan.container));
@@ -46,11 +48,11 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   addFlat(buildFlagPoles(plan.flagPoles, track.def.name.toUpperCase(), pole));
   addFlat(buildWindsock(plan.windsock, pole));
   if (plan.marshals.length || plan.brakeBoards.length) addFlat(buildTrackside(b, plan, rnd));
-  addFlat(buildFence(b, plan, rnd, track));
+  if (!plan.stadium) addFlat(buildFence(b, plan, rnd, track));
   g.add(buildTires(plan));
   g.add(buildScannedTrees(plan) ?? buildTrees(plan));
   g.add(buildRocks(plan));
-  g.add(buildHills(plan));
+  if (!plan.stadium) g.add(buildHills(plan));
   addFlat(b.build());
   const terr = cachedTerrain(plan);
   for (const o of flat) liftToTerrain(o, terr);

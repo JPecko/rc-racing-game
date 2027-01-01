@@ -30,6 +30,7 @@ export const GD_ON = FX.groundDetail;
 export const GD_COMMON_GLSL = /* glsl */ `
 #define GD_ON ${GD_ON ? 1 : 0}
 uniform float uGdScale;
+uniform float uGdPitch;
 float gdHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float gdNoise(vec2 x) {
   vec2 i = floor(x);
@@ -53,7 +54,7 @@ float gdCover(vec2 xz) {
 #if GD_ON
   vec2 p = xz * uGdScale;
   float n = gdNoise(p * 0.33 + 3.1) * 0.62 + gdNoise(p * 1.4 + 7.7) * 0.38;
-  return smoothstep(0.13, 0.38, n);
+  return mix(smoothstep(0.13, 0.38, n), 1.0, uGdPitch);
 #else
   return 1.0;
 #endif
@@ -61,7 +62,7 @@ float gdCover(vec2 xz) {
 float gdDry(vec2 xz) {
 #if GD_ON
   vec2 p = xz * uGdScale;
-  return smoothstep(0.32, 0.78, gdNoise(p * 0.07 + 11.0) * 0.7 + gdNoise(p * 0.45 + 5.0) * 0.3);
+  return smoothstep(0.32, 0.78, gdNoise(p * 0.07 + 11.0) * 0.7 + gdNoise(p * 0.45 + 5.0) * 0.3) * (1.0 - 0.8 * uGdPitch);
 #else
   return 0.0;
 #endif
@@ -69,7 +70,7 @@ float gdDry(vec2 xz) {
 float gdClover(vec2 xz) {
 #if GD_ON
   vec2 p = xz * uGdScale;
-  return smoothstep(0.62, 0.8, gdNoise(p * 0.6 + 21.0) * 0.75 + gdNoise(p * 2.1 + 2.0) * 0.25);
+  return smoothstep(0.62, 0.8, gdNoise(p * 0.6 + 21.0) * 0.75 + gdNoise(p * 2.1 + 2.0) * 0.25) * (1.0 - uGdPitch);
 #else
   return 0.0;
 #endif
@@ -125,6 +126,12 @@ vec2 gdParallax(vec2 xz, vec3 V, float depth, float ni) {
 
 /** uniformes dos mapas do solo (os objetos partilhados por todos os materiais) */
 let shared: Record<string, THREE.IUniform> | null = null;
+/**
+ * Relvado de estádio (1) ou relva de recinto (0): no relvado não há clareiras de terra,
+ * manchas secas nem trevo. Partilhado por todos os materiais; o chão acerta-o por pista.
+ */
+export const GD_PITCH: THREE.IUniform<number> = { value: 0 };
+
 export function gdUniforms(kart: boolean): Record<string, THREE.IUniform> {
   if (!shared) {
     const m = groundMaps();
@@ -138,6 +145,7 @@ export function gdUniforms(kart: boolean): Record<string, THREE.IUniform> {
   return {
     ...shared,
     uGdScale: { value: kart ? 1 : 2.5 },
+    uGdPitch: GD_PITCH,
     // profundidade do relevo (m) e alcance do parallax (m)
     uGdRelief: { value: new THREE.Vector2(kart ? 0.03 : 0.012, kart ? 9 : 4) },
     // alcance (m) da relva densa (grassField.ts, último anel; 0 sem o efeito): por baixo
@@ -148,5 +156,5 @@ export function gdUniforms(kart: boolean): Record<string, THREE.IUniform> {
 
 /** só a escala (para a relva, que não lê os mapas) */
 export function gdScaleUniform(kart: boolean): Record<string, THREE.IUniform> {
-  return { uGdScale: { value: kart ? 1 : 2.5 } };
+  return { uGdScale: { value: kart ? 1 : 2.5 }, uGdPitch: GD_PITCH };
 }

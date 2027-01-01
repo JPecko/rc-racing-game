@@ -6,7 +6,9 @@ import { type Terrain, groundY, terrainFor } from './terrain';
 import type { Track, TrackQuery } from '../track/track';
 import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS, onVenue } from './layout';
+import type { StadiumDef } from '../track/track';
 import { patchSurfaceMaterial } from './surfaceShader';
+import { GD_PITCH } from './ground/groundGlsl';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
 
 const GRASS = '#4c7a2a';
@@ -34,6 +36,7 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
   const g = new THREE.Group();
   const kart = track.disc.id === 'kart';
   const G = kart ? GROUND.kart : GROUND.rc;
+  GD_PITCH.value = plan.stadium ? 1 : 0;
   // terreno ondulado (terrain.ts): a grelha fica mais fina para o seguir
   const terr = terrainFor(track, plan);
   const mat = (tex: THREE.Texture, mask: GrassMask | null) => {
@@ -52,7 +55,8 @@ export function buildGround(track: Track, plan: EnvPlan, barrierR: number): THRE
       coarse: 0.3,
       fineScale: 2.2,
       bump: 1.2,
-      stripes: { dirX: plan.mainDirX, dirZ: plan.mainDirZ, width: 2.5, amount: 0.07 },
+      // (estádio: as faixas largas do corte de um relvado de futebol, ao longo do campo)
+      stripes: plan.stadium ? { dirX: 1, dirZ: 0, width: (2 * plan.stadium.pitch.halfX) / 18, amount: 0.16 } : { dirX: plan.mainDirX, dirZ: plan.mainDirZ, width: 2.5, amount: 0.07 },
       detail: mask ? { mask: mask.tex, tr: new THREE.Vector3(mask.x0, mask.z0, mask.size), kart } : undefined,
     });
     return m;
@@ -318,8 +322,9 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
     ctx.restore();
   };
 
-  // manchas de relva seca e mais verde/escura
-  for (let i = 0; i < 260 * density; i++) {
+  // manchas de relva seca e mais verde/escura (o relvado de um estádio não tem)
+  const patches = plan.stadium ? 0 : 1;
+  for (let i = 0; i < 260 * density * patches; i++) {
     const x = x0 + rnd() * size;
     const z = z0 + rnd() * size;
     const r = 1.5 + rnd() * rnd() * 9;
@@ -327,7 +332,7 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
     blob(x, z, r, r * (0.6 + rnd() * 0.8), rnd() * 3, dry ? '#8f9440' : '#355f20', 0.12 + rnd() * 0.16);
   }
   // trevo / flores pequenas
-  for (let i = 0; i < 2500 * density; i++) {
+  for (let i = 0; i < 2500 * density * patches; i++) {
     const x = x0 + rnd() * size;
     const z = z0 + rnd() * size;
     blob(x, z, 0.12, 0.12, 0, rnd() < 0.5 ? '#c9cf8a' : '#3b6326', 0.3);
@@ -353,8 +358,8 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
       ctx.closePath();
       ctx.stroke();
     }
-    // manchas de relva mais verde e de terra na faixa regada
-    for (let i = 0; i < track.count; i += 6) {
+    // manchas de relva mais verde e de terra na faixa regada (não num relvado de estádio)
+    for (let i = 0; i < (plan.stadium ? 0 : track.count); i += 6) {
       const side = rnd() < 0.5 ? 1 : -1;
       const off = track.halfWidth + rnd() * (track.barrierAt(i, side) - track.halfWidth);
       const r = 0.8 + rnd() * 2.5;
@@ -368,6 +373,7 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
     paintSurroundings(ctx, plan, rnd);
     paintVenue(ctx, plan, blob);
   }
+  if (plan.stadium) paintPitch(ctx, plan.stadium, blob, rnd);
 
   // chão pisado das boxes/palanque e caminhos
   for (const p of plan.pads) {
@@ -462,6 +468,60 @@ function bakeGround(track: Track, plan: EnvPlan, x0: number, z0: number, size: n
   const tex = canvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
+}
+
+/**
+ * Relvado de um estádio: as linhas do campo de futebol (12 cm de cal), a relva mais
+ * gasta nas áreas e no meio-campo, e a faixa de relva à volta até às bancadas.
+ */
+function paintPitch(ctx: CanvasRenderingContext2D, st: StadiumDef, blob: BlobFn, rnd: () => number): void {
+  const [cx, cz] = st.at;
+  const { halfX: L, halfZ: W } = st.pitch;
+  // desgaste: guarda-redes e meio-campo
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 14; i++) blob(cx + s * (L - 3 - rnd() * 8), cz + (rnd() - 0.5) * 12, 1.5 + rnd() * 2.5, 1 + rnd() * 2, rnd() * 3, '#7d7a45', 0.1 + rnd() * 0.08);
+  }
+  for (let i = 0; i < 20; i++) blob(cx + (rnd() - 0.5) * 24, cz + (rnd() - 0.5) * 30, 2 + rnd() * 3, 1.5 + rnd() * 2, rnd() * 3, '#6f7a3c', 0.07 + rnd() * 0.06);
+  ctx.save();
+  ctx.translate(cx, cz);
+  ctx.strokeStyle = 'rgba(244,244,236,0.92)';
+  ctx.fillStyle = 'rgba(244,244,236,0.92)';
+  ctx.lineWidth = 0.12;
+  ctx.lineCap = 'butt';
+  ctx.strokeRect(-L, -W, 2 * L, 2 * W);
+  ctx.beginPath();
+  ctx.moveTo(0, -W);
+  ctx.lineTo(0, W);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 9.15, 0, Math.PI * 2);
+  ctx.stroke();
+  const spot = (x: number, r: number) => {
+    ctx.beginPath();
+    ctx.arc(x, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  spot(0, 0.15);
+  for (const s of [-1, 1]) {
+    // grande área (16,5 × 40,32), pequena área (5,5 × 18,32), marca e meia-lua
+    ctx.strokeRect(s > 0 ? L - 16.5 : -L, -20.16, 16.5, 40.32);
+    ctx.strokeRect(s > 0 ? L - 5.5 : -L, -9.16, 5.5, 18.32);
+    const px = s * (L - 11);
+    spot(px, 0.12);
+    const a = Math.acos(5.5 / 9.15);
+    ctx.beginPath();
+    if (s > 0) ctx.arc(px, 0, 9.15, Math.PI - a, Math.PI + a);
+    else ctx.arc(px, 0, 9.15, -a, a);
+    ctx.stroke();
+    // cantos
+    for (const t of [-1, 1]) {
+      ctx.beginPath();
+      const ang = Math.atan2(-t, -s);
+      ctx.arc(s * L, t * W, 1, ang - Math.PI / 4, ang + Math.PI / 4);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 type BlobFn = (x: number, z: number, rx: number, rz: number, rot: number, color: string, alpha: number) => void;
@@ -573,6 +633,8 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
   const edge = track.halfWidth + barrierR;
   const spots: [number, number, number][] = [];
   const ok = (x: number, z: number) => {
+    // relvado de estádio: cortado rente, sem tufos
+    if (plan.stadium) return false;
     if (Math.abs(track.query(x, z, -1, q).lateral) < edge + 0.06) return false;
     return !plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r);
   };

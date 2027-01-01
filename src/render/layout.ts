@@ -1,5 +1,5 @@
 import { raceSpeed } from './trackWear';
-import { type BuildingKind, type PavedKind, type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
+import { type BuildingKind, type PavedKind, type StadiumDef, type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -139,6 +139,19 @@ export interface EnvPlan {
   vineRows: { x: number; z: number; len: number; rot: number; orchard?: boolean }[];
   /** kart: portões onde as vias cruzam a vedação (centro, direção da vedação, largura) */
   gates: { x: number; z: number; rot: number; w: number }[];
+  /** kart: estádio à volta da pista (sem vedação, árvores nem colinas) */
+  stadium: StadiumDef | null;
+}
+
+/**
+ * Distância (m) de (x, z) à frente das bancadas de um estádio, positiva para dentro
+ * (no relvado) e negativa já nas bancadas.
+ */
+export function stadiumInset(st: StadiumDef, x: number, z: number): number {
+  const dx = Math.abs(x - st.at[0]) - (st.halfX - st.corner);
+  const dz = Math.abs(z - st.at[1]) - (st.halfZ - st.corner);
+  const out = Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dz), 0);
+  return st.corner - out;
 }
 
 const CANOPY_COLORS = ['#2b5fd9', '#e8e8e8', '#d8342c', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c'];
@@ -221,6 +234,7 @@ export function planEnvironment(track: Track): EnvPlan {
     solarRows: [],
     vineRows: [],
     gates: [],
+    stadium: track.def.discipline === 'kart' ? track.def.venue?.stadium ?? null : null,
   };
 
   // --- ponte e túnel: nada de cenário por baixo ou encostado; sombra pintada no chão
@@ -711,6 +725,8 @@ const inBox = (b: [number, number, number, number], x: number, z: number, m: num
 
 /** em cima de um edifício, de uma área pavimentada ou de uma faixa do recinto */
 export function onVenue(plan: EnvPlan, x: number, z: number, margin = 0): boolean {
+  // estádio: as bancadas (e a faixa dos painéis publicitários à frente delas) estão ocupadas
+  if (plan.stadium && stadiumInset(plan.stadium, x, z) < 2.5 + margin) return true;
   return (
     plan.buildings.some((b) => inBox(boxOf(b, 0), x, z, 0) && inPolygon(x, z, b.pts)) ||
     plan.paved.some((p) => inBox(boxOf(p, 0), x, z, 0) && inPolygon(x, z, p.pts)) ||
@@ -769,9 +785,12 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
   const g = venue?.grandstand ?? { at: sd ?? [cx, plan.minZ - 12], length: V.standLength, facing: [cx, cz] as [number, number] };
   const [gx, gz] = g.at;
   const stand: Frame = { x: gx, z: gz, rot: Math.atan2(g.facing[0] - gx, g.facing[1] - gz) };
-  plan.grandstand = { ...stand, length: g.length };
-  plan.keepOut.push({ x: gx, z: gz, r: g.length / 2 + 1.5 });
-  {
+  const st = plan.stadium;
+  if (!st) {
+    plan.grandstand = { ...stand, length: g.length };
+    plan.keepOut.push({ x: gx, z: gz, r: g.length / 2 + 1.5 });
+  }
+  if (!st) {
     const [bx, bz] = shadowOffset(3);
     plan.blobs.push({ x: gx + bx, z: gz + bz, rx: g.length / 2 + 0.5, rz: 3.2, rot: stand.rot, alpha: 0.5 });
     plan.pads.push({ x: gx, z: gz, w: g.length + 3, d: 7, rot: stand.rot, color: '#8f8a7c', alpha: 0.5 });
@@ -783,7 +802,7 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
     return { at: [x, z] as [number, number], w: 48, d: 10, rot: stand.rot, tents: 7 };
   })();
   const pf: Frame = { x: pd.at[0], z: pd.at[1], rot: pd.rot };
-  if (!venue?.paved?.length) plan.pads.push({ x: pf.x, z: pf.z, w: pd.w + 6, d: pd.d + 6, rot: pf.rot, color: '#7d7a74', alpha: 0.6 });
+  if (!st && !venue?.paved?.length) plan.pads.push({ x: pf.x, z: pf.z, w: pd.w + 6, d: pd.d + 6, rot: pf.rot, color: '#7d7a74', alpha: 0.6 });
   const gap = pd.w / Math.max(1, pd.tents);
   for (let k = 0; k < pd.tents; k++) {
     const lx = -pd.w / 2 + gap * (k + 0.5);
@@ -824,7 +843,14 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
       gaps: [],
     };
   }
-  planOpenStands(track, plan, edgeDist);
+  // --- estádio: a "vedação" é a frente das bancadas (não se desenha); nada de bancadas
+  //     de alumínio, árvores ou colinas; o resto (torre, bandeiras, comissários) no relvado
+  if (st) {
+    const f = { minX: st.at[0] - st.halfX, maxX: st.at[0] + st.halfX, minZ: st.at[1] - st.halfZ, maxZ: st.at[1] + st.halfZ, gaps: [] };
+    plan.fence = f;
+    plan.near = { ...f };
+  }
+  if (!st) planOpenStands(track, plan, edgeDist);
   planGates(plan);
   planSurroundings(track, plan);
   // o centro do recinto passa a ser o da vedação: as colinas e a mata do horizonte ficam para lá dela
@@ -917,6 +943,7 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
   // --- árvores: as reais do recinto, ou uma orla junto à vedação; e uma mata ao longe
   const f = plan.fence;
   const trees = plan.trees;
+  if (st) return;
   if (venue?.trees?.length) {
     // montado: sobreiros espalhados na relva seca, fora do retângulo das árvores reais
     const cover = venue.treesCover;

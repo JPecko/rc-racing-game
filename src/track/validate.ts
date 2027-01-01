@@ -101,6 +101,8 @@ export interface ValidationReport {
 export const TIGHT_MARGIN = RC.rules.tightMargin;
 export const SECTION_GAP = RC.rules.sectionGap;
 export const LENGTH_RANGE = RC.rules.lengthRange;
+/** volta mínima (m) de uma pista dentro de um estádio (`venue.stadium`) */
+export const STADIUM_MIN_LENGTH = 350;
 export const MAX_AREA = RC.rules.maxArea;
 export const MAX_SIDE = RC.rules.maxSide;
 export const STAND_CLEARANCE = RC.rules.standClearance;
@@ -313,7 +315,9 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   const L = track.length;
   const b = trackBounds(track);
   const centre: [number, number] = [+((b.x0 + b.x1) / 2).toFixed(2), +((b.z0 + b.z1) / 2).toFixed(2)];
-  if (L < R.lengthRange[0]) err('length-range', `Volta curta demais: ${fmt(L, 0)} m (mínimo ${R.lengthRange[0]} m).`, centre);
+  // pista montada num estádio: cabe no relvado (~125 × 90 m), voltas curtas como nas corridas em estádios
+  const minL = track.def.venue?.stadium ? STADIUM_MIN_LENGTH : R.lengthRange[0];
+  if (L < minL) err('length-range', `Volta curta demais: ${fmt(L, 0)} m (mínimo ${minL} m).`, centre);
   else if (L > R.lengthRange[1]) err('length-range', `Volta comprida demais: ${fmt(L, 0)} m (máximo ${R.lengthRange[1]} m).`, centre);
   const area: [number, number] = [b.x1 - b.x0 + bw, b.z1 - b.z0 + bw];
   if (area[0] * area[1] > R.maxArea || Math.max(area[0], area[1]) > R.maxSide) {
