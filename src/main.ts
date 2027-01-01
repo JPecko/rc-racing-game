@@ -6,8 +6,7 @@ import { GAME_INFO, gameKey, gameKind, setGameKind, type GameKind } from './game
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { KART_TRACKS, SAMPLE_TRACK, allTracks, kartTrackChoices, trackById } from './track/tracks';
-import { disciplineOf } from './discipline';
+import { KART_TRACKS, SAMPLE_TRACK, allTracks, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from './track/tracks';
 import { onCustomTracksChanged } from './track/customTracks';
 import { EDITOR_TEST_ID } from './track/customFormat';
 import { courseId } from './track/direction';
@@ -60,7 +59,7 @@ setGameKind(initialGame);
 /** pistas do jogo atual: no RC as do jogo e as do editor (lidas de cada vez: podem mudar); no Karting os kartódromos */
 const trackOptions = (): TrackOption[] =>
   gameKind() === 'kart'
-    ? kartTrackChoices().map((t) => ({ id: t.id, name: t.name, kart: true, vehicle: disciplineOf(t).label }))
+    ? KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true }))
     : allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');
@@ -105,17 +104,30 @@ const DIR_KEY = 'rc.timeAttack.direction';
 /** pista do contra-relógio: uma por jogo */
 const trackKey = () => gameKey('rc.timeAttack.track');
 const firstTrack = () => (gameKind() === 'kart' ? KART_TRACKS[0] : SAMPLE_TRACK);
-const inGame = (id: string | null | undefined) => !!id && trackOptions().some((t) => t.id === id);
+/** a pista da lista (no Kart, a de origem: as versões com o outro kart escolhem-se no campo Kart) */
+const listId = (id: string | null | undefined) => {
+  const def = trackById(id);
+  return def && def.discipline === 'kart' ? kartBase(def).id : (def?.id ?? id);
+};
+const inGame = (id: string | null | undefined) => !!id && trackOptions().some((t) => t.id === listId(id));
 directionSel.value = localStorage.getItem(DIR_KEY) === 'reversed' ? 'reversed' : 'normal';
 
 /** pista do contra-relógio: ?track=<id>, ou a última escolhida */
 const trackSel = $<HTMLSelectElement>('menu-track-select');
-const taTrack = () => (inGame(trackSel.value) ? trackById(trackSel.value) : null) ?? firstTrack();
+/** kart do contra-relógio (só no Kart): começa no da pista e pode trocar-se */
+const kartSel = $<HTMLSelectElement>('menu-kart');
+const taTrack = () => {
+  const def = (inGame(trackSel.value) ? trackById(trackSel.value) : null) ?? firstTrack();
+  return def.discipline === 'kart' ? kartVariant(def, kartSel.value as KartKind) : def;
+};
 /** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
 function fillTrackSelect(want: string | null): void {
-  // as pistas de kart vêm com o veículo a seguir ao nome (Kart 125 / Kart elétrico)
   trackSel.innerHTML = trackOptionsHtml(trackOptions());
-  trackSel.value = (inGame(want) ? trackById(want) : null)?.id ?? firstTrack().id;
+  const def = (inGame(want) ? trackById(want) : null) ?? firstTrack();
+  trackSel.value = listId(def.id) ?? firstTrack().id;
+  // o kart da escolha (uma versão com o outro kart traz o dela)
+  kartSel.value = def.discipline === 'kart' ? kartKindOf(def) : '125';
+  $('menu-kart-field').hidden = gameKind() !== 'kart';
   $('menu-track').textContent = taTrack().name;
 }
 fillTrackSelect(trackById(params.get('track'))?.id ?? localStorage.getItem(trackKey()));
@@ -395,7 +407,7 @@ function backToEditor(g: Game): void {
 
 /** do editor para o menu: listas de pistas atualizadas e a pista escolhida carregada (não a do teste) */
 function leaveEditor(): void {
-  fillTrackSelect(trackSel.value);
+  fillTrackSelect(taTrack().id);
   const g = game;
   if (g) {
     if (testing) g.setTimeAttackDirection(testing.reversed);
@@ -410,7 +422,7 @@ function leaveEditor(): void {
 $('menu-editor').addEventListener('click', () => openEditor());
 
 // guardar / apagar no editor (ou importar): listas do menu atualizadas
-onCustomTracksChanged(() => fillTrackSelect(trackSel.value));
+onCustomTracksChanged(() => fillTrackSelect(taTrack().id));
 
 /* ---------- ecrãs de depuração / capturas: ?screen=setup|handover|heat|final ---------- */
 
@@ -477,8 +489,14 @@ async function init(): Promise<void> {
   g.setTimeAttackDirection(directionSel.value === 'reversed');
   // o editor pode ter sido aberto enquanto o cenário carregava
   if (editor.isOpen) g.setSuspended(true);
+  // outra pista: o kart passa a ser o dela (pode trocar-se a seguir)
   trackSel.addEventListener('change', () => {
-    localStorage.setItem(trackKey(), trackSel.value);
+    const def = trackById(trackSel.value);
+    if (def?.discipline === 'kart') kartSel.value = kartKindOf(def);
+  });
+  for (const sel of [trackSel, kartSel])
+    sel.addEventListener('change', () => {
+    localStorage.setItem(trackKey(), taTrack().id);
     g.loadTrack(taTrack());
     $('menu-track').textContent = taTrack().name;
     startBtn.textContent = 'Correr';

@@ -48,7 +48,15 @@ export function kartVariant(def: TrackDef, kind: KartKind): TrackDef {
   return v;
 }
 
-/** pistas de kart com os dois karts, cada pista com o seu kart primeiro (listas dos menus) */
+/** nomes dos karts nos menus */
+export const KART_KIND_LABELS: Record<KartKind, string> = { '125': 'Kart 125', electric: 'Kart elétrico' };
+
+/** a pista de origem de uma pista de kart (a própria, ou aquela de que é a versão com o outro kart) */
+export function kartBase(def: TrackDef): TrackDef {
+  return KART_TRACKS.find((t) => t.id === def.id || def.id.startsWith(t.id + '~')) ?? def;
+}
+
+/** todas as pistas de kart com os dois karts (ids que o online e as competições aceitam) */
 export function kartTrackChoices(): TrackDef[] {
   return KART_TRACKS.flatMap((d) => [d, kartVariant(d, kartKindOf(d) === '125' ? 'electric' : '125')]);
 }

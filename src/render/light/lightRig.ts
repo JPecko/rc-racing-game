@@ -202,6 +202,15 @@ export class LightRig {
     }
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
+    // as paredes da sala são MeshLambertMaterial: sem o AO/SSR do gancho de luz (aoHook.ts), que
+    // usa vViewPosition e o Lambert deste three não declara (o shader não compilava)
+    room.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (m) {
+        m.defines = { ...m.defines, LB_NO_AO: '' };
+        m.needsUpdate = true;
+      }
+    });
     this.roomEnv = pmrem.fromScene(room, 0.04);
     room.dispose();
     pmrem.dispose();

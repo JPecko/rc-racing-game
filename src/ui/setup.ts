@@ -18,6 +18,7 @@ import {
 import { esc, safeColor } from './html';
 import { isCustomId } from '../track/customFormat';
 import { GAME_INFO, gameKey, gameKind } from '../game/gameKind';
+import { KART_KINDS, KART_KIND_LABELS, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from '../track/tracks';
 
 /** pista que se pode escolher na competição */
 export interface TrackOption {
@@ -77,7 +78,29 @@ export interface SetupState {
   drawFirst: boolean;
   /** sistema de pontos por manga */
   points: PointsSystem;
+  /** kart (competição de kart): o de cada pista, ou o mesmo em todas as mangas */
+  kart: KartChoice;
 }
+
+/** kart de uma competição: o de cada pista ('track') ou um só para todas as mangas */
+export type KartChoice = 'track' | KartKind;
+export const KART_CHOICE_LABELS: Record<KartChoice, string> = { track: 'Kart de cada pista', ...KART_KIND_LABELS };
+/** ordem no menu (as chaves numéricas, como '125', viriam primeiro num objeto) */
+const KART_CHOICES: KartChoice[] = ['track', '125', 'electric'];
+
+/** id da pista de uma manga com o kart escolhido (a versão com o outro kart tem o id com sufixo) */
+export function heatTrackId(id: string, kart: KartChoice): string {
+  const def = trackById(id);
+  if (!def || def.discipline !== 'kart' || kart === 'track') return id;
+  return kartVariant(kartBase(def), kart).id;
+}
+
+/** a pista de origem (lista das mangas) de um id com ou sem o sufixo do kart */
+const baseId = (id: unknown): unknown => {
+  if (typeof id !== 'string') return id;
+  const def = trackById(id);
+  return def && def.discipline === 'kart' ? kartBase(def).id : id;
+};
 
 /** a última configuração, uma por jogo (RC Racing / Karting) */
 const KEY_BASE = 'rc.competition.setup';
@@ -109,6 +132,7 @@ export function defaultSetup(trackId: string): SetupState {
     startOrder: 'leaderFirst',
     drawFirst: false,
     points: 'f1',
+    kart: 'track',
   };
 }
 
@@ -125,14 +149,15 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     };
   });
   const known = (id: unknown): id is string => typeof id === 'string' && tracks.some((t) => t.id === id);
-  const trackId = known(raw.trackId) ? raw.trackId : d.trackId;
+  const rawTrack = baseId(raw.trackId);
+  const trackId = known(rawTrack) ? rawTrack : d.trackId;
   // a competição é toda com o mesmo veículo: o da pista da 1.ª manga
   const vehicle = vehicleOf(tracks.find((t) => t.id === trackId));
   const fits = (id: unknown): id is string => known(id) && vehicleOf(tracks.find((t) => t.id === id)) === vehicle;
   // configurações gravadas antes da pista por manga: todas na pista que havia
   const heatTracks: string[] = [];
   for (let h = 0; h < MAX_HEATS; h++) {
-    const t = raw.tracks?.[h];
+    const t = baseId(raw.tracks?.[h]);
     heatTracks.push(fits(t) ? t : h === 0 || !raw.tracks ? trackId : heatTracks[h - 1]);
   }
   return {
@@ -148,6 +173,7 @@ function normalize(raw: Partial<SetupState> | null, tracks: TrackOption[]): Setu
     startOrder: raw.startOrder && raw.startOrder in START_ORDER_LABELS ? raw.startOrder : d.startOrder,
     drawFirst: raw.drawFirst === true,
     points: raw.points && raw.points in POINTS_SYSTEM_LABELS ? raw.points : d.points,
+    kart: raw.kart && raw.kart in KART_CHOICE_LABELS ? raw.kart : d.kart,
   };
 }
 
@@ -169,6 +195,15 @@ export function saveSetup(s: SetupState): void {
 }
 
 /** configuração com os mesmos pilotos e regras de uma competição (para "Nova competição") */
+/** o kart de uma competição já feita: um só se todas as mangas o usaram fora da pista dele */
+function kartOfCompetition(c: Competition): KartChoice {
+  const defs = Array.from({ length: c.config.heats }, (_, h) => trackById(heatTrack(c, h).id)).filter((d) => d?.discipline === 'kart');
+  if (!defs.length) return 'track';
+  const kinds = defs.map((d) => kartKindOf(d!));
+  if (defs.every((d, i) => kinds[i] === kartKindOf(kartBase(d!)))) return 'track';
+  return KART_KINDS.find((k) => kinds.every((x) => x === k)) ?? 'track';
+}
+
 export function setupFromCompetition(c: Competition, tracks: TrackOption[], base: SetupState): SetupState {
   const players = base.players.map((p, i) => ({ ...p, ...c.config.players[i], livery: cleanLivery(c.config.players[i]?.livery ?? p.livery) }));
   return normalize(
@@ -187,6 +222,7 @@ export function setupFromCompetition(c: Competition, tracks: TrackOption[], base
       // com sorteio em cada manga a caixa não conta: fica como estava na configuração gravada
       drawFirst: c.config.startOrder === 'random' ? base.drawFirst : c.config.drawFirst,
       points: c.config.points,
+      kart: kartOfCompetition(c),
     },
     tracks,
   );
@@ -196,7 +232,8 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
   const byId = (id: string) => tracks.find((t) => t.id === id) ?? tracks[0];
   const heatTracks = s.tracks.slice(0, s.heats).map((id) => {
     const t = byId(id);
-    return { id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier };
+    // kart: a pista com o kart escolhido (recordes e fantasmas de cada kart à parte)
+    return { id: t.kart ? heatTrackId(t.id, s.kart) : t.id, name: t.name, pointsMultiplier: t.pointsMultiplier };
   });
   return {
     trackId: heatTracks[0].id,
@@ -244,6 +281,9 @@ export function renderSetup(
         <label title="Carro RC ou kart: todas as mangas com o mesmo veículo"${vehicles.length < 2 ? ' hidden' : ''}>Veículo <select name="vehicle">${vehicles
           .map((v) => `<option value="${v}">${esc(VEHICLE_LABELS[v])}</option>`)
           .join('')}</select></label>
+        <label title="O kart das mangas: o de cada pista (125 ao ar livre, elétrico no indoor) ou o mesmo em todas"${vehicleNow() === 'kart' ? '' : ' hidden'}>Kart <select name="kart">${KART_CHOICES
+          .map((k) => `<option value="${k}">${esc(KART_CHOICE_LABELS[k])}</option>`)
+          .join('')}</select></label>
         <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>
         <label>Fantasmas <select name="ghosts">${(Object.keys(GHOST_MODE_LABELS) as GhostMode[])
           .map((g) => `<option value="${g}">${esc(GHOST_MODE_LABELS[g])}</option>`)
@@ -280,6 +320,8 @@ export function renderSetup(
     trackSel.innerHTML = `<option value="" disabled>Várias pistas</option>${trackOptions}`;
     trackSel.disabled = vehicleTracks(vehicleNow()).length < 2;
   };
+  const kartSel = form.elements.namedItem('kart') as HTMLSelectElement;
+  kartSel.value = state.kart;
   const ghostSel = form.elements.namedItem('ghosts') as HTMLSelectElement;
   const playersEl = form.querySelector('.players') as HTMLElement;
   const summary = form.querySelector('.summary') as HTMLElement;
@@ -460,6 +502,9 @@ export function renderSetup(
       fillTrackSel();
       renderHeats();
       renderPlayers();
+      (kartSel.closest('label') as HTMLElement).hidden = vehicleNow() !== 'kart';
+    } else if (t === kartSel) {
+      state.kart = kartSel.value as KartChoice;
     } else if (t === trackSel && trackSel.value) {
       state.tracks.fill(trackSel.value);
       renderHeats();

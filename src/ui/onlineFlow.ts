@@ -6,7 +6,7 @@ import { localHost, localJoin, type HostRoom, type Link } from '../net/link';
 import type { LiveRace } from '../net/liveRace';
 import { MAX_LAPS, MAX_NAME, type PlayerInfo, type RaceResultMsg, type RoomConfig } from '../net/protocol';
 import { OnlineSession } from '../net/session';
-import { TRACKS, kartTrackChoices, trackById } from '../track/tracks';
+import { KART_KINDS, KART_KIND_LABELS, KART_TRACKS, TRACKS, kartBase, kartKindOf, kartTrackChoices, kartVariant, trackById, type KartKind } from '../track/tracks';
 import { disciplineOf } from '../discipline';
 import { blurActive, esc, pilot, safeColor, swatch } from './html';
 
@@ -35,7 +35,14 @@ export interface OnlineDeps {
 }
 
 /** pistas de origem de cada jogo (as do editor existem só no browser de quem as fez) */
-const onlineTracks = (k: GameKind) => (k === 'kart' ? kartTrackChoices() : TRACKS);
+/** pistas da lista (no Kart, as de origem: o kart escolhe-se à parte) */
+const onlineTracks = (k: GameKind) => (k === 'kart' ? KART_TRACKS : TRACKS);
+/** nome da pista da sala, com o kart no Kart */
+const roomTrackLabel = (id: string | undefined) => {
+  const def = trackById(id);
+  if (!def) return id ?? '';
+  return def.discipline === 'kart' ? `${def.name} · ${disciplineOf(def).label}` : def.name;
+};
 const knownTrack = (id: string) => TRACKS.some((t) => t.id === id) || kartTrackChoices().some((t) => t.id === id);
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 const ENTER_GUARD_MS = 400;
@@ -90,7 +97,7 @@ export class OnlineFlow {
     let room: RoomConfig = { game: k, trackId: onlineTracks(k)[0].id, laps: 3, reversed: false };
     try {
       const saved = last ? (JSON.parse(last) as RoomConfig) : null;
-      if (saved && saved.game === k && onlineTracks(k).some((t) => t.id === saved.trackId)) room = { ...room, laps: saved.laps, reversed: saved.reversed, trackId: saved.trackId };
+      if (saved && saved.game === k && knownTrack(saved.trackId)) room = { ...room, laps: saved.laps, reversed: saved.reversed, trackId: saved.trackId };
     } catch {
       /* ignora */
     }
@@ -181,10 +188,13 @@ export class OnlineFlow {
     const me = this.me();
     const tracks = room ? onlineTracks(room.game) : [];
     const rival = s?.rival;
-    const trackName = room ? (trackById(room.trackId)?.name ?? room.trackId) : '';
+    const trackName = room ? roomTrackLabel(room.trackId) : '';
+    const roomDef = room ? trackById(room.trackId) : undefined;
+    const listId = roomDef?.discipline === 'kart' ? kartBase(roomDef).id : room?.trackId;
     const config = host && room
       ? `<div class="setup-grid online-grid">
-          <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}"${t.id === room.trackId ? ' selected' : ''}>${esc(t.name)}${t.discipline === 'kart' ? ` · ${esc(disciplineOf(t).label)}` : ''}</option>`).join('')}</select></label>
+          <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}"${t.id === listId ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+          ${roomDef?.discipline === 'kart' ? `<label>Kart <select name="kart">${KART_KINDS.map((k) => `<option value="${k}"${k === kartKindOf(roomDef) ? ' selected' : ''}>${esc(KART_KIND_LABELS[k])}</option>`).join('')}</select></label>` : ''}
           <label>Voltas <span class="stepper" data-k="laps" role="group" aria-label="Voltas"><button type="button" data-d="-1" aria-label="Menos">−</button><output>${room.laps}</output><button type="button" data-d="1" aria-label="Mais">+</button></span></label>
           <label>Sentido <select name="dir"><option value="normal"${room.reversed ? '' : ' selected'}>Normal →</option><option value="reversed"${room.reversed ? ' selected' : ''}>Invertido ←</option></select></label>
         </div>`
@@ -254,6 +264,7 @@ export class OnlineFlow {
     color?.addEventListener('input', saveMe);
     const track = card.querySelector<HTMLSelectElement>('select[name="track"]');
     const dir = card.querySelector<HTMLSelectElement>('select[name="dir"]');
+    const kart = card.querySelector<HTMLSelectElement>('select[name="kart"]');
     const syncStepper = (laps: number) => {
       const out = card.querySelector('.stepper output');
       if (out) out.textContent = String(laps);
@@ -269,7 +280,16 @@ export class OnlineFlow {
       else this.pendingRoom = next;
       syncStepper(next.laps);
     };
-    track?.addEventListener('change', () => update({ trackId: track.value }));
+    // outra pista: com o kart dela; o campo Kart troca para a versão com o outro kart
+    track?.addEventListener('change', () => {
+      const def = trackById(track.value);
+      if (kart && def) kart.value = kartKindOf(def);
+      update({ trackId: track.value });
+    });
+    kart?.addEventListener('change', () => {
+      const def = trackById(this.room?.trackId);
+      if (def) update({ trackId: kartVariant(kartBase(def), kart.value as KartKind).id });
+    });
     dir?.addEventListener('change', () => update({ reversed: dir.value === 'reversed' }));
     for (const b of card.querySelectorAll<HTMLButtonElement>('.stepper button'))
       b.addEventListener('click', () => {
@@ -316,7 +336,7 @@ export class OnlineFlow {
     this.live = live;
     const s = this.session!;
     this.show('preparing', `
-      <header class="screen-head"><p class="eyebrow">Contra um amigo · ${esc(trackById(room.trackId)?.name ?? '')} · ${lapsLabel(room.laps)}</p><h2>Prontos?</h2></header>
+      <header class="screen-head"><p class="eyebrow">Contra um amigo · ${esc(roomTrackLabel(room.trackId))} · ${lapsLabel(room.laps)}</p><h2>Prontos?</h2></header>
       <p class="sub">A carregar a pista e a acertar os relógios com ${esc(s.rival?.name ?? 'o teu amigo')}…</p>
       <div class="buttons row"><button type="button" data-on="exit">Sair da sala</button></div>`);
     const go = () => {
@@ -426,7 +446,7 @@ export class OnlineFlow {
       .join('')}</tbody></table>`;
     const title = gone && !theirs ? `${esc(rival.name)} saiu` : winnerMe ? 'Ganhaste!' : winnerRival ? `Ganhou ${esc(rival.name)}` : 'Sem vencedor';
     this.show('results', `
-      <header class="screen-head"><p class="eyebrow">Contra um amigo · ${esc(trackById(s.room?.trackId)?.name ?? '')} · ${lapsLabel(s.room?.laps ?? 0)}</p>
+      <header class="screen-head"><p class="eyebrow">Contra um amigo · ${esc(roomTrackLabel(s.room?.trackId))} · ${lapsLabel(s.room?.laps ?? 0)}</p>
         <h2 class="pilot-title">${winnerMe ? swatch(me.color, 'big') : winnerRival ? swatch(rival.color, 'big') : ''}${title}</h2></header>
       ${table}
       <p class="sub">Vitórias: ${esc(me.name)} ${this.wins.me} – ${this.wins.rival} ${esc(rival.name)}</p>
