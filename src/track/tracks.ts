@@ -22,6 +22,37 @@ export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
  */
 export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA, KART_KIRO, KART_INDOOR];
 
+/** os dois karts: o 125 ao ar livre e o elétrico das pistas cobertas */
+export type KartKind = '125' | 'electric';
+export const KART_KINDS: readonly KartKind[] = ['125', 'electric'];
+/** sufixo do id da pista corrida com o outro kart (recordes e fantasmas à parte) */
+const KIND_SUFFIX: Record<KartKind, string> = { '125': '~125', electric: '~eletrico' };
+
+/** o kart de origem de uma pista de kart (o elétrico no indoor, o 125 nas outras) */
+export const kartKindOf = (def: TrackDef): KartKind => (def.kart === 'electric' ? 'electric' : '125');
+
+const variants = new Map<string, TrackDef>();
+/**
+ * A pista de kart corrida com o kart `kind`: a própria, se for o dela; senão uma cópia com
+ * o outro kart e o id com sufixo (`kart-palmela~eletrico`), para os recordes, os fantasmas e
+ * as competições ficarem à parte. Sempre o mesmo objeto para o mesmo par.
+ */
+export function kartVariant(def: TrackDef, kind: KartKind): TrackDef {
+  if (kartKindOf(def) === kind) return def;
+  const id = def.id + KIND_SUFFIX[kind];
+  let v = variants.get(id);
+  if (!v) {
+    v = { ...def, id, kart: kind === 'electric' ? 'electric' : undefined };
+    variants.set(id, v);
+  }
+  return v;
+}
+
+/** pistas de kart com os dois karts, cada pista com o seu kart primeiro (listas dos menus) */
+export function kartTrackChoices(): TrackDef[] {
+  return KART_TRACKS.flatMap((d) => [d, kartVariant(d, kartKindOf(d) === '125' ? 'electric' : '125')]);
+}
+
 /** a primeira pista (a dos testes de física e da condução afinada) */
 export const SAMPLE_TRACK = QUINTA_DO_PO;
 
@@ -59,7 +90,17 @@ export function isCustomTrack(id: string): boolean {
 }
 
 export function trackById(id: string | null | undefined): TrackDef | undefined {
-  return allTracks().find((t) => t.id === id) ?? KART_TRACKS.find((t) => t.id === id);
+  if (!id) return undefined;
+  const found = allTracks().find((t) => t.id === id) ?? KART_TRACKS.find((t) => t.id === id);
+  if (found) return found;
+  // pista de kart com o outro kart (`kart-palmela~eletrico`, `kart-indoor~125`)
+  for (const kind of KART_KINDS) {
+    const sfx = KIND_SUFFIX[kind];
+    if (!id.endsWith(sfx)) continue;
+    const base = KART_TRACKS.find((t) => t.id === id.slice(0, -sfx.length));
+    if (base) return kartVariant(base, kind);
+  }
+  return undefined;
 }
 
 /** scripts: `--track=<id>` escolhe a pista (por omissão, a primeira) */

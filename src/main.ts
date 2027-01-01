@@ -6,7 +6,7 @@ import { GAME_INFO, gameKey, gameKind, setGameKind, type GameKind } from './game
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { KART_TRACKS, SAMPLE_TRACK, allTracks, trackById } from './track/tracks';
+import { KART_TRACKS, SAMPLE_TRACK, allTracks, kartTrackChoices, trackById } from './track/tracks';
 import { disciplineOf } from './discipline';
 import { onCustomTracksChanged } from './track/customTracks';
 import { EDITOR_TEST_ID } from './track/customFormat';
@@ -33,7 +33,7 @@ enhanceSelects();
 /* ---------- os dois jogos: RC Racing e Karting ---------- */
 
 const GAME_KEY = 'app.game';
-const isKartTrack = (id: string | null) => !!id && KART_TRACKS.some((t) => t.id === id);
+const isKartTrack = (id: string | null) => !!id && trackById(id)?.discipline === 'kart';
 // antes havia uma só competição gravada e uma só pista do contra-relógio: passam para o jogo certo
 migrateCompetitionSlot(isKartTrack);
 {
@@ -60,7 +60,7 @@ setGameKind(initialGame);
 /** pistas do jogo atual: no RC as do jogo e as do editor (lidas de cada vez: podem mudar); no Karting os kartódromos */
 const trackOptions = (): TrackOption[] =>
   gameKind() === 'kart'
-    ? KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true, vehicle: disciplineOf(t).label }))
+    ? kartTrackChoices().map((t) => ({ id: t.id, name: t.name, kart: true, vehicle: disciplineOf(t).label }))
     : allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');

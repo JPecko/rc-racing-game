@@ -6,7 +6,8 @@ import { localHost, localJoin, type HostRoom, type Link } from '../net/link';
 import type { LiveRace } from '../net/liveRace';
 import { MAX_LAPS, MAX_NAME, type PlayerInfo, type RaceResultMsg, type RoomConfig } from '../net/protocol';
 import { OnlineSession } from '../net/session';
-import { KART_TRACKS, TRACKS, trackById } from '../track/tracks';
+import { TRACKS, kartTrackChoices, trackById } from '../track/tracks';
+import { disciplineOf } from '../discipline';
 import { blurActive, esc, pilot, safeColor, swatch } from './html';
 
 /**
@@ -34,8 +35,8 @@ export interface OnlineDeps {
 }
 
 /** pistas de origem de cada jogo (as do editor existem só no browser de quem as fez) */
-const onlineTracks = (k: GameKind) => (k === 'kart' ? KART_TRACKS : TRACKS);
-const knownTrack = (id: string) => TRACKS.some((t) => t.id === id) || KART_TRACKS.some((t) => t.id === id);
+const onlineTracks = (k: GameKind) => (k === 'kart' ? kartTrackChoices() : TRACKS);
+const knownTrack = (id: string) => TRACKS.some((t) => t.id === id) || kartTrackChoices().some((t) => t.id === id);
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 const ENTER_GUARD_MS = 400;
 
@@ -183,7 +184,7 @@ export class OnlineFlow {
     const trackName = room ? (trackById(room.trackId)?.name ?? room.trackId) : '';
     const config = host && room
       ? `<div class="setup-grid online-grid">
-          <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}"${t.id === room.trackId ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+          <label>Pista <select name="track">${tracks.map((t) => `<option value="${esc(t.id)}"${t.id === room.trackId ? ' selected' : ''}>${esc(t.name)}${t.discipline === 'kart' ? ` · ${esc(disciplineOf(t).label)}` : ''}</option>`).join('')}</select></label>
           <label>Voltas <span class="stepper" data-k="laps" role="group" aria-label="Voltas"><button type="button" data-d="-1" aria-label="Menos">−</button><output>${room.laps}</output><button type="button" data-d="1" aria-label="Mais">+</button></span></label>
           <label>Sentido <select name="dir"><option value="normal"${room.reversed ? '' : ' selected'}>Normal →</option><option value="reversed"${room.reversed ? ' selected' : ''}>Invertido ←</option></select></label>
         </div>`

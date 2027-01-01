@@ -106,11 +106,13 @@ function wallColumns(track: Track, sign: 1 | -1, step: number): Column[] {
 }
 
 /**
- * troços com tela: por fora das curvas rápidas — a velocidade de corrida acima de 60% da
+ * troços com tela: nas pistas cobertas, a volta toda; nas outras, por fora das curvas rápidas — a velocidade de corrida acima de 60% da
  * máxima da volta e a curva com raio < 80 m para o outro lado —, alargados ±10 m
  */
 function beltMask(track: Track, sign: 1 | -1): Uint8Array {
   const n = track.count;
+  // pista coberta: tela em toda a volta, dos dois lados (paredes lisas, o kart desliza nelas)
+  if (track.def.venue?.indoor) return new Uint8Array(n).fill(1);
   const ds = track.length / n;
   const { line, v } = raceSpeed(track);
   let vmax = 0;
@@ -209,6 +211,8 @@ function buildBelt(track: Track, sign: 1 | -1): THREE.Mesh | null {
   const mask = beltMask(track, sign);
   const n = track.count;
   if (!mask.some((v) => v)) return null;
+  // volta inteira com tela: fecha o anel no ponto de partida
+  const all = mask.every((v) => v);
   const pos: number[] = [];
   const uv: number[] = [];
   const nrm: number[] = [];
@@ -224,7 +228,7 @@ function buildBelt(track: Track, sign: 1 | -1): THREE.Mesh | null {
   let pz = 0;
   for (let k = 0; k <= n; k++) {
     const i = (start + k) % n;
-    if (!mask[i] || k === n) {
+    if (!mask[i] || (k === n && !all)) {
       run = -1;
       continue;
     }

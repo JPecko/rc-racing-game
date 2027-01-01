@@ -27,6 +27,7 @@ import { KART_TESTE } from '../src/track/defs/kartTeste';
 import { KART_PALMELA } from '../src/track/defs/kartPalmela';
 import { KART_KIRO } from '../src/track/defs/kartKiro';
 import { KART_INDOOR } from '../src/track/defs/kartIndoor';
+import { kartVariant } from '../src/track/tracks';
 import type { TrackDef } from '../src/track/track';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
 import { computeRacingLine, speedProfile } from '../src/track/racingLine';
@@ -355,6 +356,8 @@ const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
   [KART_KIRO, 52, 85],
   // 618 m cobertos em dois pisos (rampa de ~11 %, ponte por cima do túnel, ganchos de ~9 m)
   [KART_INDOOR, 35, 60],
+  // o elétrico ao ar livre (o kart escolhe-se em qualquer pista): 80 km/h de máxima
+  [kartVariant(KART_PALMELA, 'electric'), 60, 100],
 ];
 for (const [def, tMin, tMax] of KEYBOARD_TRACKS.filter(([d]) => !process.env.KT_ONLY || d.id === process.env.KT_ONLY)) {
   const brake = keyboardLap(def, 'travar');
