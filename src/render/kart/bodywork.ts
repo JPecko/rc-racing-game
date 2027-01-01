@@ -349,6 +349,8 @@ export type BlackFn = (p: THREE.Vector3) => number;
 
 /** aresta da frente do nariz em planta (chevron): x da frente em função de |z| */
 const noseFrontX = (az: number): number => 1.05 - 0.29 * az;
+/** altura do cimo da base do nariz */
+export const noseBaseH = (x: number, z: number): number => 0.086 + 0.006 * sm(0.9, 0.78, x) - 0.004 * sm(0.45, 0.58, Math.abs(z));
 
 /**
  * Base do nariz (preta): lâmina baixa e larga, em seta vista de cima (ponta ao
@@ -374,7 +376,7 @@ export function noseBaseShell(): THREE.BufferGeometry {
     centre: [0.88, 0],
     around: 176,
     rings: 18,
-    height: (x, z) => 0.086 + 0.006 * sm(0.9, 0.78, x) - 0.004 * sm(0.45, 0.58, Math.abs(z)),
+    height: noseBaseH,
     edge: (_p, n) => {
       const front = sm(0.2, 0.7, n.x);
       return { r: 0.008 + 0.014 * front, bottom: 0.04, rake: 0.3 * front, lip: 0.004 + 0.01 * front };
@@ -526,7 +528,7 @@ export function podShell(s: number): THREE.BufferGeometry {
 export const REAR_STEP = 0.12;
 
 /** altura do cimo do para-choques: centro baixo com nervuras, barbatanas altas atrás dos pneus a subir para trás */
-const rearH = (x: number, z: number): number => {
+export const rearH = (x: number, z: number): number => {
   const az = Math.abs(z);
   const xb = Math.min(1, Math.max(0, (-0.6 - x) / 0.24)); // 0 à frente, 1 atrás
   // barbatanas: sobem a direito para trás, como a cunha dos pontões
@@ -596,10 +598,24 @@ export function rearBumperShell(): THREE.BufferGeometry {
  * centro, bordo de cima enrolado para trás; plástico de 4 mm com os bordos
  * redondos.
  */
+/** altura da chapa do painel frontal (referencial do painel) */
+export const PANEL_H = 0.27;
+
+/** z da face da frente do painel (referencial do painel) em x (largura) e v = y / PANEL_H, sem o bordo enrolado */
+export const panelZ = (x: number, v: number): number => {
+  let z = -1.5 * x * x - 0.9 * Math.pow(Math.abs(x), 3);
+  // nervura vertical ao centro e dois vincos nas abas
+  z += 0.007 * Math.exp(-((x / 0.028) ** 2)) * (1 - 0.6 * v);
+  z -= 0.004 * Math.exp(-(((Math.abs(x) - 0.13) / 0.02) ** 2)) * sm(0.55, 0.8, v);
+  // em baixo ao centro a chapa avança e abraça a crista da espinha (uma peça só à vista)
+  z += 0.022 * (1 - sm(0, 0.3, v)) * Math.exp(-((x / 0.06) ** 2));
+  return z;
+};
+
 export function nassauPanel(): THREE.BufferGeometry {
   const NU = 56;
   const NV = 40;
-  const H = 0.27;
+  const H = PANEL_H;
   const t = 0.004;
   const grid: THREE.Vector3[][] = [];
   for (let iv = 0; iv <= NV; iv++) {
@@ -613,12 +629,7 @@ export function nassauPanel(): THREE.BufferGeometry {
       const x = u * hw;
       let y = v * H;
       // envolvente: os lados recolhem (para trás, −z)
-      let z = -1.5 * x * x - 0.9 * Math.pow(Math.abs(x), 3);
-      // nervura vertical ao centro e dois vincos nas abas
-      z += 0.007 * Math.exp(-((x / 0.028) ** 2)) * (1 - 0.6 * v);
-      // em baixo ao centro a chapa avança e abraça a crista da espinha (uma peça só à vista)
-      z += 0.022 * (1 - sm(0, 0.3, v)) * Math.exp(-((x / 0.06) ** 2));
-      z -= 0.004 * Math.exp(-(((Math.abs(x) - 0.13) / 0.02) ** 2)) * sm(0.55, 0.8, v);
+      let z = panelZ(x, v);
       // bordo de cima enrolado para trás
       const curl = sm(0.84, 1, v);
       z -= 0.04 * curl * curl;

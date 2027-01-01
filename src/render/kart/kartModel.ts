@@ -6,7 +6,7 @@ import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
 import { AXES, loft, orientOutward } from './shapes';
 import { buildSteeringWheel } from './dash/wheelModel';
-import { nassauPanel, noseBaseShell, noseSpineBlack, noseSpineShell, noseWingBlack, noseWingShell, panelBlack, podBlack, podShell, rearBlack, rearBumperShell, type BlackFn } from './bodywork';
+import { PANEL_H, nassauPanel, noseBaseH, noseBaseShell, panelZ, rearH, noseSpineBlack, noseSpineShell, noseWingBlack, noseWingShell, panelBlack, podBlack, podShell, rearBlack, rearBumperShell, type BlackFn } from './bodywork';
 
 /**
  * Modelo procedimental de um kart 125 cc de competição moderno (genérico, ao
@@ -359,6 +359,19 @@ export function buildKart(p: KartParams): KartGeometry {
     for (const x of [0.36, -0.21]) {
       ch.add(rb(0.035, 0.034, 0.03, 0.006), CAST, M(x, y0 + 0.012, s * railZ(x)));
       bolt(V3(x, y0 + 0.03, s * railZ(x)), AXES.Y, 0.85);
+    }    // suportes do pontão: tira zincada que sobe da barra (onde ela passa a parede de dentro) até ao parafuso
+    // com anilha de nylon larga na parede de dentro do pontão
+    for (const [xa, za, xb, yb] of [
+      [0.36, railZ(0.36), 0.3, 0.074],
+      [-0.21, railZ(-0.21), -0.15, 0.074],
+    ]) {
+      const t = (0.42 - za) / (0.6 - za);
+      const x = xa + (xb - xa) * t;
+      const y = y0 + (yb - y0) * t;
+      ch.add(rb(0.024, 0.118 - y, 0.004, 0.0015), ZINC, M(x, (0.118 + y) / 2, s * 0.409));
+      ch.add(rb(0.024, 0.004, 0.016, 0.0015), ZINC, M(x, y + 0.002, s * 0.416));
+      ch.add(new THREE.CylinderGeometry(0.014, 0.014, 0.003, 18), BODY_DARK, alignY(V3(x, 0.1, s * 0.4145), V3(0, 0, -s)));
+      bolt(V3(x, 0.1, s * 0.413), V3(0, 0, -s), 0.75);
     }
   }
   // para-choques da frente (zincados): de baixo e de cima, com a barra dos pedais
@@ -370,7 +383,17 @@ export function buildKart(p: KartParams): KartGeometry {
   ch.add(bent([V3(-0.55, 0.05, -0.2), V3(-0.74, 0.07, -0.25), V3(-0.74, 0.07, 0.25), V3(-0.55, 0.05, 0.2)], 0.0105, 0.05), CHROME);
   for (const s of [-1, 1]) {
     ch.add(rod(V3(-0.74, 0.07, s * 0.25), V3(-0.74, 0.07, s * 0.74), 0.0105, 10), CHROME);
-    ch.add(bent([V3(-0.56, 0.06, s * 0.14), V3(-0.7, 0.16, s * 0.2), V3(-0.74, 0.16, s * 0.5)], 0.009, 0.05), CHROME);
+    ch.add(bent([V3(-0.56, 0.06, s * 0.14), V3(-0.7, 0.16, s * 0.2), V3(-0.74, 0.16, s * 0.5)], 0.009, 0.05), CHROME);    // abraçadeiras onde os tubos entram no plástico (aperto do para-choques)
+    for (const [a, b, r] of [
+      [V3(-0.55, 0.05, s * 0.2), V3(-0.74, 0.07, s * 0.25), 0.0105],
+      [V3(-0.56, 0.06, s * 0.14), V3(-0.7, 0.16, s * 0.2), 0.009],
+    ] as [THREE.Vector3, THREE.Vector3, number][]) {
+      const d = b.clone().sub(a).normalize();
+      const at = a.clone().addScaledVector(d, (0.572 + a.x) / -d.x);
+      ch.add(new THREE.CylinderGeometry(r + 0.004, r + 0.004, 0.02, 14), ZINC, alignY(at, d));
+      ch.add(rb(0.012, 0.012, 0.01, 0.002), ZINC, M(at.x, at.y + r + 0.006, at.z));
+      bolt(V3(at.x, at.y + r + 0.012, at.z), AXES.Y, 0.5);
+    }
   }
   // bandeja do chão (alumínio), aparafusada por baixo das longarinas
   {
@@ -416,9 +439,19 @@ export function buildKart(p: KartParams): KartGeometry {
   for (const s of [-1, 1]) bolt(V3(colBase.x + 0.022, 0.046, s * 0.025), AXES.Y, 0.7);
 
   // suportes do painel frontal
+  // (por trás da chapa: a varinha sobe da frente do chassis, passa rente ao fundo do painel e
+  // acaba numa patilha com o parafuso que aperta o painel pela frente, ao lado da placa do número)
   for (const s of [-1, 1]) {
-    ch.add(rod(V3(0.6, y0 + 0.012, s * 0.125), V3(0.452, 0.318, s * 0.09), 0.0065, 8), FRAME_BLACK);
+    const pm = panelMatrix();
+    const pn = V3(0, 0, 1).transformDirection(pm);
+    const xl = -s * 0.118;
+    const v = 0.56;
+    const at = V3(xl, v * PANEL_H, panelZ(xl, v)).applyMatrix4(pm);
+    const tab = at.clone().addScaledVector(pn, -0.01);
+    ch.add(rod(V3(0.6, y0 + 0.012, s * 0.125), tab.clone().addScaledVector(pn, -0.004).add(V3(0, -0.012, 0)), 0.0065, 8), FRAME_BLACK);
     weld(V3(0.598, y0 + 0.014, s * 0.125), V3(-0.4, 0.9, 0), 0.0065);
+    ch.add(new THREE.CylinderGeometry(0.013, 0.013, 0.004, 16), FRAME_BLACK, alignY(tab, pn));
+    bolt(at.clone().addScaledVector(pn, 0.0005), pn, 0.75);
   }
 
   // ---------------------------------------------------------------- pedais (suportes fixos)
@@ -561,6 +594,15 @@ export function buildKart(p: KartParams): KartGeometry {
     bolt(V3(c.x - 0.09, c.y + 0.03, c.z + 0.019), AXES.Z, 0.6);
   }
 
+  // base de alumínio, charneira e pino da mola das fixações rápidas do nariz (metal: vão no lote do chassis)
+  for (const s of [-1, 1]) {
+    const x = 0.9;
+    const z = s * 0.15;
+    const y = noseBaseH(x, z);
+    ch.add(rb(0.044, 0.005, 0.03, 0.002), CAST, M(x, y + 0.0025, z));
+    ch.add(new THREE.CylinderGeometry(0.0045, 0.0045, 0.026, 12).rotateX(Math.PI / 2), CAST, M(x + 0.014, y + 0.0075, z));
+    ch.add(new THREE.CylinderGeometry(0.003, 0.003, 0.012, 8), ZINC, M(x + 0.022, y + 0.006, z));
+  }
   const chassis = ch.build();
 
   // ---------------------------------------------------------------- carenagem
@@ -579,9 +621,22 @@ export function buildKart(p: KartParams): KartGeometry {
     heat: black(noseSpineBlack),
   });
   bw.add(rb(0.26, 0.014, 0.86, 0.006), BODY_DARK, M(0.85, 0.05, 0));
-  // suportes do nariz nas barras do para-choques
+  // fixação rápida do nariz (uma de cada lado da espinha): base de alumínio aparafusada à base
+  // do nariz, alavanca preta deitada para trás com a ponta levantada e o pino da mola
   for (const s of [-1, 1]) {
-    bw.add(rb(0.04, 0.03, 0.03, 0.006), BODY_DARK, M(0.86, 0.085, s * 0.18));
+    const x = 0.9;
+    const z = s * 0.15;
+    const y = noseBaseH(x, z);
+    bw.add(rb(0.05, 0.006, 0.016, 0.0025), BODY_DARK, M(x - 0.008, y + 0.009, z).multiply(new THREE.Matrix4().makeRotationZ(0.1)), { heat: () => 1 });
+    bw.add(rb(0.012, 0.01, 0.018, 0.004), BODY_DARK, M(x - 0.032, y + 0.013, z), { heat: () => 1 });
+  }
+  // fixação do para-choques de trás: parafusos por cima com anilhas de nylon largas (nos tubos por baixo)
+  for (const s of [-1, 1]) {
+    for (const z of [0.3, 0.62]) {
+      const x = -0.72;
+      const y = rearH(x, s * z);
+      bw.add(new THREE.CylinderGeometry(0.015, 0.015, 0.003, 18), BODY_DARK, M(x, y + 0.0012, s * z), { heat: () => 1 });
+    }
   }
   const [pW, pH] = DECAL_SIZE.pod;
   for (const s of [-1, 1]) {
@@ -610,11 +665,9 @@ export function buildKart(p: KartParams): KartGeometry {
   // ---------------------------------------------------------------- parafusos (instanciados)
   for (const s of [-1, 1]) {
     // painel e pontões
-    bolt(V3(0.47, 0.28, s * 0.09).applyMatrix4(new THREE.Matrix4()), V3(1, 0.4, 0).normalize(), 0.7);
-    bolt(V3(0.3, 0.09, s * 0.6), AXES.Y, 0.7);
-    bolt(V3(-0.15, 0.09, s * 0.6), AXES.Y, 0.7);
-    bolt(V3(0.86, 0.105, s * 0.18), AXES.Y, 0.7);
-    bolt(V3(-0.86, 0.17, s * 0.3), V3(-1, 0, 0), 0.7);
+    // base da fixação rápida do nariz (dois parafusos) e para-choques de trás (por cima)
+    for (const dx of [-0.014, 0.014]) bolt(V3(0.9 + dx, noseBaseH(0.9, s * 0.15) + 0.005, s * 0.15 + (dx > 0 ? 0.01 : -0.01)), AXES.Y, 0.45);
+    for (const z of [0.3, 0.62]) bolt(V3(-0.72, rearH(-0.72, s * z) + 0.0027, s * z), AXES.Y, 0.8);
   }
   const fb = new KitBuilder(() => [0.25, 0, 0.4]);
   fb.add(new THREE.CylinderGeometry(0.0095, 0.0095, 0.0016, 6, 1, false), ZINC, M(0, 0.0008, 0));
