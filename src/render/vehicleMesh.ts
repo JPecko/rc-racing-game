@@ -43,5 +43,5 @@ export interface VehicleMesh {
 
 /** malha do veículo da disciplina (`ghost`: transparente, sem sombras) */
 export function createVehicleMesh(disc: Discipline, color: string, ghost = false): VehicleMesh {
-  return disc.id === 'kart' ? new KartMesh(KART_125, color, ghost, disc.camera.onboard) : new CarMesh(BUGGY_1_10, color, ghost);
+  return disc.id === 'kart' ? new KartMesh(disc.kart ?? KART_125, color, ghost, disc.camera.onboard) : new CarMesh(BUGGY_1_10, color, ghost);
 }

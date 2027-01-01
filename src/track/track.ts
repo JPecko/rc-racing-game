@@ -14,6 +14,8 @@ export interface TrackDef {
   name: string;
   /** disciplina (escala do veículo e regras); em falta = RC */
   discipline?: DisciplineId;
+  /** kart: o veículo da pista ('electric' = kart elétrico de pista coberta; em falta = 125) */
+  kart?: 'electric';
   points: [number, number][];
   /** largura da pista em metros (RC: de barreira a barreira; com escapatória: do asfalto) */
   width: number;

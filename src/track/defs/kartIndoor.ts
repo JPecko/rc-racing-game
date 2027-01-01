@@ -41,6 +41,8 @@ export const KART_INDOOR: TrackDef = {
   id: 'kart-indoor',
   name: 'Kartódromo Indoor',
   discipline: 'kart',
+  // kart elétrico (para-choques à volta, 80 km/h, binário desde parado)
+  kart: 'electric',
   width: 8,
   defaultSurface: 'asphalt',
   kerbs: 'auto',

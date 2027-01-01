@@ -18,7 +18,7 @@ export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
 
 /**
  * Pistas de kart: no contra-relógio e na competição, num grupo à parte
- * ("Kart 125"); uma competição corre-se toda com o mesmo veículo.
+ * ("Kart"); uma competição corre-se toda com o mesmo veículo.
  */
 export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA, KART_KIRO, KART_INDOOR];
 

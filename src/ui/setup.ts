@@ -27,20 +27,22 @@ export interface TrackOption {
   pointsMultiplier?: number;
   /** pista de kart (a competição corre-se toda com o mesmo veículo) */
   kart?: boolean;
+  /** veículo da pista, mostrado a seguir ao nome (kart: "Kart 125" / "Kart elétrico") */
+  vehicle?: string;
 }
 
-/** veículo de uma competição: carro RC ou kart 125 */
+/** veículo de uma competição: carro RC ou kart (125 ou elétrico, conforme a pista) */
 export type Vehicle = 'rc' | 'kart';
-export const VEHICLE_LABELS: Record<Vehicle, string> = { rc: 'Carro RC', kart: 'Kart 125' };
+export const VEHICLE_LABELS: Record<Vehicle, string> = { rc: 'Carro RC', kart: 'Kart' };
 export const vehicleOf = (t: TrackOption | undefined): Vehicle => (t?.kart ? 'kart' : 'rc');
 
 /**
  * `<option>`s das pistas: as do jogo primeiro, as do editor num
  * `<optgroup label="Pistas personalizadas">` (nomes escapados: vêm do utilizador)
- * e as de kart num `<optgroup label="Kart 125">`.
+ * e as de kart num `<optgroup label="Kart">`, com o veículo de cada uma a seguir ao nome.
  */
 export function trackOptionsHtml(tracks: TrackOption[]): string {
-  const opt = (t: TrackOption) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`;
+  const opt = (t: TrackOption) => `<option value="${esc(t.id)}">${esc(t.name)}${t.vehicle ? ` · ${esc(t.vehicle)}` : ''}</option>`;
   const group = (label: string, list: TrackOption[]) => (list.length ? `<optgroup label="${label}">${list.map(opt).join('')}</optgroup>` : '');
   const rc = tracks.filter((t) => !t.kart);
   const custom = rc.filter((t) => isCustomId(t.id));
@@ -48,7 +50,7 @@ export function trackOptionsHtml(tracks: TrackOption[]): string {
   const kart = tracks.filter((t) => t.kart);
   // só pistas de kart (competição de kart): sem grupo
   if (!rc.length) return kart.map(opt).join('');
-  return builtIn.map(opt).join('') + group('Pistas personalizadas', custom) + group('Kart 125', kart);
+  return builtIn.map(opt).join('') + group('Pistas personalizadas', custom) + group('Kart', kart);
 }
 
 /** o que o ecrã de configuração edita; guarda-se para a próxima competição */
@@ -239,7 +241,7 @@ export function renderSetup(
         <h2>Competição</h2>
       </header>
       <div class="setup-grid">
-        <label title="Carro RC ou kart 125: todas as mangas com o mesmo veículo"${vehicles.length < 2 ? ' hidden' : ''}>Veículo <select name="vehicle">${vehicles
+        <label title="Carro RC ou kart: todas as mangas com o mesmo veículo"${vehicles.length < 2 ? ' hidden' : ''}>Veículo <select name="vehicle">${vehicles
           .map((v) => `<option value="${v}">${esc(VEHICLE_LABELS[v])}</option>`)
           .join('')}</select></label>
         <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>

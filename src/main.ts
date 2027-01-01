@@ -7,6 +7,7 @@ import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
 import { KART_TRACKS, SAMPLE_TRACK, allTracks, trackById } from './track/tracks';
+import { disciplineOf } from './discipline';
 import { onCustomTracksChanged } from './track/customTracks';
 import { EDITOR_TEST_ID } from './track/customFormat';
 import { courseId } from './track/direction';
@@ -59,7 +60,7 @@ setGameKind(initialGame);
 /** pistas do jogo atual: no RC as do jogo e as do editor (lidas de cada vez: podem mudar); no Karting os kartódromos */
 const trackOptions = (): TrackOption[] =>
   gameKind() === 'kart'
-    ? KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true }))
+    ? KART_TRACKS.map((t) => ({ id: t.id, name: t.name, kart: true, vehicle: disciplineOf(t).label }))
     : allTracks().map((t) => ({ id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier }));
 
 const menu = $('menu');
@@ -112,7 +113,7 @@ const trackSel = $<HTMLSelectElement>('menu-track-select');
 const taTrack = () => (inGame(trackSel.value) ? trackById(trackSel.value) : null) ?? firstTrack();
 /** (re)constrói a lista de pistas; se a escolhida desapareceu (apagada no editor), volta à primeira */
 function fillTrackSelect(want: string | null): void {
-  // as pistas de kart vêm no grupo "Kart 125"
+  // as pistas de kart vêm com o veículo a seguir ao nome (Kart 125 / Kart elétrico)
   trackSel.innerHTML = trackOptionsHtml(trackOptions());
   trackSel.value = (inGame(want) ? trackById(want) : null)?.id ?? firstTrack().id;
   $('menu-track').textContent = taTrack().name;

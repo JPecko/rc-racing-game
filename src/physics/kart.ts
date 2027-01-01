@@ -41,6 +41,12 @@ export interface KartParams {
   wheelRadiusRear: number; // m
   halfLength: number; // m, colisões
   halfWidth: number; // m
+  /**
+   * Kart elétrico (pistas cobertas): motor elétrico ligado ao eixo por corrente, sem
+   * embraiagem (sempre engrenado, binário desde 0 rpm) nem ralenti. `torqueCurve` passa
+   * a ser a do motor (binário constante e depois potência constante até ao limitador).
+   */
+  electric?: boolean;
 
   // --- direção (teclado: mesma lógica de filtros do RC, sem gyro) ---
   maxSteer: number; // rad, roda da frente
@@ -607,7 +613,11 @@ export class Kart implements Vehicle {
     let axleDrive = 0; // N·m no eixo vindos do motor
     let inertia = p.axleInertia;
     const reverse = this.escReverse && this.brake > 0.001;
-    if (this.clutchLocked) {
+    // elétrico: motor sempre ligado ao eixo (sem embraiagem)
+    if (p.electric) this.clutchLocked = true;
+    if (this.clutchLocked && p.electric) {
+      this.rpm = Math.abs(axleRpm);
+    } else if (this.clutchLocked) {
       this.rpm = axleRpm;
       // abre quando o binário que a atravessa passa do que aguenta a estas rotações: o do
       // motor menos o que acelera a própria cambota (α do eixo do subpasso anterior)
@@ -617,7 +627,12 @@ export class Kart implements Vehicle {
     if (this.clutchLocked) {
       // motor e eixo juntos
       inertia = p.axleInertia + p.engineInertia * ratio * ratio;
-      axleDrive = engT(this.rpm) * ratio * p.driveEfficiency;
+      if (p.electric) {
+        // binário para a frente com o acelerador; a regeneração opõe-se sempre ao rodar (também a recuar)
+        const full = this.rpm >= p.maxRpm ? 0 : this.engineTorque(this.rpm);
+        const regen = p.engineBrake * Math.min(1, this.rpm / p.maxRpm) * Math.sign(axleRpm);
+        axleDrive = (thr * full - (1 - thr) * regen) * ratio * p.driveEfficiency;
+      } else axleDrive = engT(this.rpm) * ratio * p.driveEfficiency;
     } else {
       // embraiagem a patinar: o motor tem a sua própria inércia
       // sentido do patinar: o das rotações; se forem iguais (acabou de abrir), o do binário do motor
@@ -679,7 +694,7 @@ export class Kart implements Vehicle {
     }
     this.axleAccel = (omega - this.omega) / dt;
     this.omega = omega;
-    if (this.clutchLocked) this.rpm = this.omega * ratio * RPM;
+    if (this.clutchLocked) this.rpm = p.electric ? Math.abs(this.omega * ratio * RPM) : this.omega * ratio * RPM;
 
     // forças finais das rodas de trás com o ω novo
     for (let i = 2; i < 4; i++) {
@@ -786,3 +801,47 @@ function lookup(t: [number, number][], x: number): number {
   }
   return t[t.length - 1][1];
 }
+
+/**
+ * Kart elétrico de pista coberta (aluguer/competição indoor): mais pesado (baterias),
+ * velocidade máxima 80 km/h (limitador do motor), mas binário cheio desde parado —
+ * arranca e sai das curvas lentas com mais força e mais direto do que o 125 (acelerador
+ * elétrico sem embraiagem a patinar). Pneus mais duros (pista coberta, muitas voltas):
+ * um pouco menos de grip, com a traseira mais presa e a frente a escorregar primeiro. Para-choques em toda
+ * a volta: mais largo e mais comprido nas colisões.
+ */
+export const KART_ELECTRIC: KartParams = {
+  ...KART_125,
+  electric: true,
+  mass: 190,
+  inertia: 63,
+  halfLength: 1.02,
+  halfWidth: 0.88,
+  // motor: ~43 N·m até 4700 rpm (≈54 km/h), depois ~21 kW constantes; limitador às 7000 (80 km/h)
+  torqueCurve: [
+    [0, 43],
+    [4700, 43],
+    [5300, 38.1],
+    [5900, 34.2],
+    [6500, 31.1],
+    [6800, 29],
+    [6960, 20],
+    [7000, 0],
+  ],
+  idleRpm: 0,
+  maxRpm: 7000,
+  // 7000 rpm ↔ 80 km/h com a roda de trás de 0,14 m
+  gearRatio: (7000 / (60 / (2 * Math.PI))) / (80 / 3.6 / 0.14),
+  driveEfficiency: 0.95,
+  engineInertia: 0.012,
+  // travagem regenerativa leve ao levantar o pé
+  engineBrake: 5,
+  throttleRate: 16,
+  // travão hidráulico maior (mais 25 kg para parar)
+  brakeTorque: 290,
+  // pneus duros de pista coberta: menos grip no total, mas a traseira mais presa (o binário
+  // cheio à saída das curvas lentas não a solta a cada gancho); a frente escorrega primeiro
+  tireMu: 1.9,
+  frontGrip: 0.88,
+  rearGrip: 1.45,
+};

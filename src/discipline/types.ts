@@ -1,6 +1,7 @@
 import type { Surface, SurfaceId } from '../physics/surfaces';
 import type { Vehicle } from '../physics/vehicle';
 import type { SpeedLimits } from '../track/racingLine';
+import type { KartParams } from '../physics/kart';
 
 /**
  * Uma disciplina (RC 1/10, kart 125 cc…): tudo o que depende do tamanho e do
@@ -156,6 +157,10 @@ export interface FxScale {
 
 export interface AudioScale {
   voice: EngineVoice;
+  /** fator da frequência do zumbido elétrico (1 = brushless do RC; motor grande de kart: mais grave) */
+  motorPitch?: number;
+  /** toques na barreira soam a parede de pneus (kart), não ao baque do chassis do RC */
+  tyreWall?: boolean;
   /** m por risca do corretor (o "trrr" do som) */
   kerbStripe: number;
   /** m até onde o som do veículo não se atenua com a distância da câmara */
@@ -217,4 +222,6 @@ export interface Discipline {
   editor: EditorScale;
   /** m antes da meta onde fica a grelha de partida */
   gridBack: number;
+  /** kart: os parâmetros do veículo (física e malha); as variantes (elétrico) trocam-nos */
+  kart?: KartParams;
 }

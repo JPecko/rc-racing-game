@@ -1,10 +1,10 @@
 import { RC } from './rc';
-import { KART } from './kart';
+import { KART, KART_E } from './kart';
 import type { Discipline, DisciplineId } from './types';
 
 export type { Discipline, DisciplineId } from './types';
 export { RC } from './rc';
-export { KART } from './kart';
+export { KART, KART_E } from './kart';
 
 /** disciplinas registadas */
 const REGISTRY: Partial<Record<DisciplineId, Discipline>> = { rc: RC, kart: KART };
@@ -28,6 +28,8 @@ export function disciplineById(id: DisciplineId | undefined): Discipline {
 }
 
 /** a disciplina de uma pista (campo `discipline` em falta = RC) */
-export function disciplineOf(def: { discipline?: DisciplineId }): Discipline {
+export function disciplineOf(def: { discipline?: DisciplineId; kart?: 'electric' }): Discipline {
+  // a variante do veículo (kart elétrico nas pistas cobertas) é a mesma disciplina com outro kart
+  if (def.discipline === 'kart' && def.kart === 'electric') return KART_E;
   return disciplineById(def.discipline);
 }

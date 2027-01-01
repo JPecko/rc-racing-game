@@ -346,10 +346,12 @@ export class DashDisplay {
     this.applyParams();
     this.temp.update(dt, rpm, this.rpmMax, throttle, speed);
     // ---------------------------------------------------------------- LED
-    const start = P.ledStart.value;
-    const full = Math.max(start + 50, P.ledFull.value);
+    // os limiares afinados são os do 125 (16 000 rpm): escalam com o regime do motor (elétrico: 7000)
+    const k = this.rpmMax / 16000;
+    const start = P.ledStart.value * k;
+    const full = Math.max(start + 50, P.ledFull.value * k);
     const n = Math.max(0, Math.min(10, Math.floor(((rpm - start) / (full - start)) * 10 + 1)));
-    const limit = rpm >= P.ledLimit.value;
+    const limit = rpm >= P.ledLimit.value * k;
     const blink = Math.sin(this.clock * Math.PI * 2 * P.ledFlash.value) > -0.2;
     const gain = P.ledGain.value;
     for (let i = 0; i < 10; i++) this.led[i + 1] = (limit ? blink : rpm >= start && i < n) ? gain : 0;
@@ -404,8 +406,8 @@ export class DashDisplay {
     s.lapN = dash.lap;
     s.laps = dash.laps;
     s.temp = this.tempShown;
-    const b0 = P.barMin.value;
-    const b1 = Math.max(b0 + 500, P.barMax.value);
+    const b0 = P.barMin.value * (this.rpmMax / 16000);
+    const b1 = Math.max(b0 + 500, P.barMax.value * (this.rpmMax / 16000));
     s.bars = Math.max(0, Math.min(RPM_BARS, Math.round(((this.rpmF - b0) / (b1 - b0)) * RPM_BARS)));
     s.flags = (dash.valid ? 0 : 1) | (this.temp.hot ? 2 : 0) | (this.temp.cold ? 4 : 0) | (this.temp.hot && Math.floor(this.clock * 2) % 2 ? 8 : 0);
   }
@@ -450,9 +452,10 @@ export class DashDisplay {
       l.fillRect(i * 6, 12 - h, 5, h);
     }
     l.fillStyle = '#000';
-    const b0 = P.barMin.value;
-    const b1 = Math.max(b0 + 500, P.barMax.value);
-    for (let k = 2; k <= 18; k += 2) {
+    const b0 = P.barMin.value * (this.rpmMax / 16000);
+    const b1 = Math.max(b0 + 500, P.barMax.value * (this.rpmMax / 16000));
+    const step = this.rpmMax > 10000 ? 2 : 1;
+    for (let k = step; k <= Math.floor(b1 / 1000); k += step) {
       const x = ((k * 1000 - b0) / (b1 - b0)) * RPM_BARS * 6 - 0.5;
       if (x >= 3 && x <= DOTS_X - 4) int3(l, k, x, 14);
     }

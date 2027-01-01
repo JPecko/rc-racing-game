@@ -36,7 +36,8 @@ function child(parent: Element | null, tag: string, cls: string, before: Element
 }
 
 /** zona vermelha do conta-rotações do kart (rpm) */
-const RPM_RED = 14500;
+/** zona vermelha do conta-rotações, em fração do corte (125: 14 500 de 16 000) */
+const RPM_RED = 14500 / 16000;
 
 export class Hud {
   private readonly el = {
@@ -102,7 +103,7 @@ export class Hud {
         child(root, 'small', '').textContent = ' rpm';
         const track = child(root, 'div', 'rpm-bar');
         const bar = child(track, 'i', '');
-        child(track, 'b', '').style.left = `${(RPM_RED / kart.params.maxRpm) * 100}%`;
+        child(track, 'b', '').style.left = `${RPM_RED * 100}%`;
         this.rpm = { root, value, bar };
       }
       if (this.rpm) this.rpm.root.hidden = !kart;
@@ -115,7 +116,7 @@ export class Hud {
     const txt = rpm.toLocaleString('pt-PT');
     if (r.value.textContent !== txt) r.value.textContent = txt;
     r.bar.style.width = `${Math.min(100, (kart.rpm / kart.params.maxRpm) * 100).toFixed(1)}%`;
-    r.root.classList.toggle('red', kart.rpm >= RPM_RED);
+    r.root.classList.toggle('red', kart.rpm >= RPM_RED * kart.params.maxRpm);
     // painel ?stats: ~10 vezes por segundo (o DOM não precisa de mais)
     if (!this.stats || !stats) return;
     const now = performance.now();

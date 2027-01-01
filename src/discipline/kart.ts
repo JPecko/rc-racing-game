@@ -1,4 +1,4 @@
-import { KART_125, Kart, type KartParams } from '../physics/kart';
+import { KART_125, KART_ELECTRIC, Kart, type KartParams } from '../physics/kart';
 import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
 import type { Discipline } from './types';
 
@@ -23,17 +23,34 @@ const KART_SURFACES: Record<SurfaceId, Surface> = {
  * Parâmetros do kart, com `?kart={"tireMu":1.9,...}` por cima (afinação à mão;
  * só números conhecidos, o resto ignora-se).
  */
-function kartParams(): KartParams {
+function kartParams(base: KartParams = KART_125): KartParams {
   const raw = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('kart');
-  if (!raw) return KART_125;
+  if (!raw) return base;
   try {
     const o = JSON.parse(raw) as Record<string, unknown>;
-    const p = { ...KART_125 } as Record<string, unknown>;
+    const p = { ...base } as Record<string, unknown>;
     for (const [key, v] of Object.entries(o)) if (typeof p[key] === 'number' && typeof v === 'number' && Number.isFinite(v)) p[key] = v;
     return p as unknown as KartParams;
   } catch {
-    return KART_125;
+    return base;
   }
+}
+
+/** perfil do bot/validação (~1,8 g em curva, ~0,85 g a travar) pelo motor de um kart */
+function kartSpeedLimits(p: KartParams, lat0 = 17, brake0 = 8) {
+  return (latAccel = lat0, brakeDecel = brake0) => {
+    const kart = new Kart(p);
+    return {
+      latAccel,
+      brakeDecel,
+      accel: (v: number) => {
+        const rpm = Math.max(p.electric ? 0 : p.clutchLockRpm, (v / p.wheelRadiusRear) * p.gearRatio * (60 / (2 * Math.PI)));
+        const f = (kart.engineTorque(rpm) * p.gearRatio * p.driveEfficiency) / p.wheelRadiusRear;
+        return Math.min(p.electric ? 7 : 6, (f - p.dragCoef * v * v) / p.mass);
+      },
+      topSpeed: kart.body.topSpeed * 0.95,
+    };
+  };
 }
 
 /**
@@ -46,6 +63,7 @@ export const KART: Discipline = {
   label: 'Kart 125',
   surfaces: KART_SURFACES,
   createVehicle: () => new Kart(kartParams()),
+  kart: KART_125,
   track: {
     sampleSpacing: 0.25,
     curvatureWindow: 4,
@@ -117,6 +135,7 @@ export const KART: Discipline = {
   },
   audio: {
     voice: 'twoStroke',
+    tyreWall: true,
     kerbStripe: 1,
     near: 6,
     distFalloff: 30,
@@ -149,20 +168,7 @@ export const KART: Discipline = {
     // pontes e túneis: pistas cobertas em dois pisos
     crossings: true,
     // perfil do bot: ~1,8 g em curva, ~0,85 g a travar (só atrás), aceleração do motor
-    speedLimits(latAccel = 17, brakeDecel = 8) {
-      const kart = new Kart(KART_125);
-      const p = KART_125;
-      return {
-        latAccel,
-        brakeDecel,
-        accel: (v) => {
-          const rpm = Math.max(p.clutchLockRpm, (v / p.wheelRadiusRear) * p.gearRatio * (60 / (2 * Math.PI)));
-          const f = (kart.engineTorque(rpm) * p.gearRatio * p.driveEfficiency) / p.wheelRadiusRear;
-          return Math.min(6, (f - p.dragCoef * v * v) / p.mass);
-        },
-        topSpeed: kart.body.topSpeed * 0.95,
-      };
-    },
+    speedLimits: kartSpeedLimits(KART_125),
   },
   editor: {
     maxRadius: 150,
@@ -170,4 +176,21 @@ export const KART: Discipline = {
     startMargin: 2,
   },
   gridBack: 5,
+};
+
+/**
+ * Kart elétrico das pistas cobertas (TrackDef.kart = 'electric'): a mesma disciplina
+ * (pistas, câmaras, regras, barreiras), outro veículo — motor elétrico sem embraiagem
+ * (80 km/h, binário cheio desde parado), para-choques à volta, sem escape nem fumo, e o
+ * zumbido elétrico no lugar do 2 tempos.
+ */
+export const KART_E: Discipline = {
+  ...KART,
+  label: 'Kart elétrico',
+  createVehicle: () => new Kart(kartParams(KART_ELECTRIC)),
+  kart: KART_ELECTRIC,
+  fx: { ...KART.fx, exhaust: null },
+  audio: { ...KART.audio, voice: 'electric', motorPitch: 0.55 },
+  // pneus mais duros e mais peso: um pouco menos de g em curva e a travar
+  rules: { ...KART.rules, speedLimits: kartSpeedLimits(KART_ELECTRIC, 15.5, 7.5) },
 };

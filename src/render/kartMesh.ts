@@ -452,7 +452,8 @@ export class KartMesh {
     f.yawRate = v.yawRate;
     f.vibration = 0;
     f.lookAhead = 0;
-    f.rpm = this.rpm;
+    // elétrico: sem as pancadas do monocilíndrico no piloto e na câmara
+    f.rpm = this.params.electric ? 0 : this.rpm;
     f.frontSlip = (v.wheels[0].slip + v.wheels[1].slip) / 2;
     f.rearSlip = (v.wheels[2].slip + v.wheels[3].slip) / 2;
     f.steeringTorque = typeof ks.frontLateralForce === 'number' ? Math.max(-1, Math.min(1, ks.frontLateralForce / STEER_TORQUE_FULL)) : 0;
@@ -513,11 +514,12 @@ export class KartMesh {
     this.chainPath.place(this.chainMesh, -axle * this.chain.r2, this.chain.z);
     this.drive.rotation.z = -axle * this.driveRatio;
     // rpm: as da física (jogador) ou pela velocidade do eixo (fantasma)
-    const rpm = this.hasRpm ? this.rpm : Math.max(IDLE_RPM, ((Math.abs(this.axleOmega) * this.driveRatio * 60) / (2 * Math.PI)) | 0);
+    const rpm = this.hasRpm ? this.rpm : Math.max(this.params.electric ? 0 : IDLE_RPM, ((Math.abs(this.axleOmega) * this.driveRatio * 60) / (2 * Math.PI)) | 0);
     this.engAngle = (this.engAngle + (rpm / 60) * 2 * Math.PI * dt) % (Math.PI * 2000);
     this.clutch.rotation.z = -this.engAngle;
     // vibração do monocilíndrico: sobretudo segundo o cilindro, à frequência da cambota
-    const amp = VIB_IDLE + VIB_MAX * Math.min(1, rpm / MAX_RPM);
+    // (o elétrico não vibra)
+    const amp = this.params.electric ? 0 : VIB_IDLE + VIB_MAX * Math.min(1, rpm / MAX_RPM);
     const ph = this.engAngle;
     this.engineGroup.position.set(this.engineOrigin.x + amp * 0.35 * Math.sin(ph + 1.3), this.engineOrigin.y + amp * Math.sin(ph), this.engineOrigin.z + amp * 0.3 * Math.sin(2.13 * ph + 0.7));
     this.engineGroup.rotation.set(amp * 1.2 * Math.sin(1.7 * ph), 0, amp * 2.5 * Math.sin(ph + 0.4));

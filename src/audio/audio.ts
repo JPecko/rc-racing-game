@@ -193,7 +193,7 @@ export class GameAudio {
     Object.assign(this.cur, s);
 
     // motor: fundamental (frequência elétrica) e harmónicos da transmissão
-    const f = 90 + 1250 * s.rpm;
+    const f = (90 + 1250 * s.rpm) * (this.scale.motorPitch ?? 1);
     this.motorOsc[0].frequency.setTargetAtTime(f, t, k);
     this.motorOsc[1].frequency.setTargetAtTime(f * 2.01, t, k);
     this.motorOsc[2].frequency.setTargetAtTime(f * 3.47, t, k);
@@ -303,7 +303,7 @@ export class GameAudio {
     this.lastImpact = t;
     this.lastImpactGain = gain;
     const out = this.carIn();
-    if (this.scale.voice === 'twoStroke') {
+    if (this.scale.tyreWall) {
       this.tyreWall(ctx, out, t, gain);
       return;
     }

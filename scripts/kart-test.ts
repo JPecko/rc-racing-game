@@ -18,7 +18,7 @@
  *  - volta ao teclado na pista de teste e em Palmela: completa, sem bater, e
  *    travar ganha a quem vai sempre a fundo (mediana das voltas).
  */
-import { Kart, KART_125, type KartParams } from '../src/physics/kart';
+import { Kart, KART_125, KART_ELECTRIC, type KartParams } from '../src/physics/kart';
 import { KART } from '../src/discipline/kart';
 import { collideWithBarriers, type BarrierContact } from '../src/physics/collision';
 import { applySlope } from '../src/physics/slope';
@@ -207,11 +207,30 @@ function rolling(v: number, noLift = false): Kart {
   check(noLiftSpins.length > 0, `sem levantar a roda, o eixo rígido não deixa curvar (pião em ${noLiftSpins.join(', ') || 'nenhum'})`);
 }
 
+/* ---------- kart elétrico (pistas cobertas): 80 km/h, arranque mais forte ---------- */
+{
+  console.log('kart elétrico');
+  const launch = (p: KartParams) => {
+    const k = new Kart(p);
+    let t50 = Infinity;
+    for (let t = 0; t < 30; t += dt) {
+      k.step(dt, { throttle: 1, brake: 0, steer: 0 }, S);
+      if (t50 === Infinity && k.forwardSpeed * 3.6 >= 50) t50 = t;
+    }
+    return { t50, vmax: k.forwardSpeed * 3.6 };
+  };
+  const c = launch(KART_125);
+  const e = launch(KART_ELECTRIC);
+  check(e.vmax > 77 && e.vmax <= 80.5, `velocidade máxima do elétrico ${e.vmax.toFixed(1)} km/h (~80)`);
+  check(e.t50 < c.t50 * 0.75, `0–50 km/h: elétrico ${e.t50.toFixed(2)} s, 125 ${c.t50.toFixed(2)} s (mais forte e direto)`);
+}
+
 /* ---------- volta ao teclado na pista de teste ---------- */
 type Strategy = 'travar' | 'rails';
 function keyboardLap(def: TrackDef, strategy: Strategy) {
   const track = new Track(def);
-  const car = new Kart(P);
+  // o kart da pista (as pistas cobertas correm com o elétrico)
+  const car = new Kart(def.kart === 'electric' ? { ...KART_ELECTRIC, ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') } : P);
   const timer = new LapTimer(track);
   const sampler = new WheelSurfaceSampler(track);
   const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
@@ -219,8 +238,8 @@ function keyboardLap(def: TrackDef, strategy: Strategy) {
   const n = track.count;
   const spacing = track.length / n;
   const line = computeRacingLine(track, 0.4);
-  const profile = speedProfile(line, KART.rules.speedLimits());
-  const L = P.cgToFront + P.cgToRear;
+  const profile = speedProfile(line, track.disc.rules.speedLimits());
+  const L = car.params.cgToFront + car.params.cgToRear;
   const start = n - Math.round(20 / spacing);
   car.reset(line.x[start], line.z[start], track.headingAt(start));
   let idx = start;
@@ -270,7 +289,7 @@ function keyboardLap(def: TrackDef, strategy: Strategy) {
     const h = collideWithBarriers(car, track, idx, contact);
     if (timer.running && h > 1 && t - lastHit > 0.3) {
       hits++;
-      if (process.env.KT_DEBUG) console.log("toque", (idx * spacing).toFixed(1), "m", h.toFixed(1), "u", u.toFixed(1), "lat", q.lateral.toFixed(2), "side", contact.side);
+      if (process.env.KT_DEBUG) console.log("toque", strategy, (idx * spacing).toFixed(1), "m", h.toFixed(1), "u", u.toFixed(1), "lat", q.lateral.toFixed(2), "side", contact.side);
       lastHit = t;
     }
     track.query(car.x, car.z, idx, q);

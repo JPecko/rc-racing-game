@@ -6,6 +6,7 @@ import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
 import { AXES, loft, orientOutward } from './shapes';
 import { buildSteeringWheel } from './dash/wheelModel';
+import { addBumperRing, addElectricPack, addMotor } from './electric';
 import { PANEL_H, nassauPanel, noseBaseH, noseBaseShell, panelZ, rearH, noseSpineBlack, noseSpineShell, noseWingBlack, noseWingShell, panelBlack, podBlack, podShell, rearBlack, rearBumperShell, type BlackFn } from './bodywork';
 
 /**
@@ -500,13 +501,15 @@ export function buildKart(p: KartParams): KartGeometry {
   }
 
   // ---------------------------------------------------------------- depósito, gasolina, cabos
+  // (o elétrico não tem depósito, carburador nem bateria de arranque: ver electric.ts)
+  const carb = V3(-0.305, 0.185, 0.36);
+  if (!p.electric) {
   ch.add(rb(0.26, 0.11, 0.17, 0.035, 3), TANK, M(0.37, 0.094, 0));
   // nível da gasolina (tom âmbar por baixo, através do plástico)
   ch.add(rb(0.262, 0.05, 0.172, 0.03, 2), { c: '#cdb77d', r: 0.3, m: 0, l: L.PLASTIC }, M(0.37, 0.068, 0));
   ch.add(latheZ([[0, 0.012], [0.022, 0.012], [0.024, 0.006], [0.024, -0.006], [0.02, -0.01]], 18).rotateX(-Math.PI / 2), PLASTIC_BLACK, M(0.42, 0.155, 0));
   ch.add(hose([V3(0.42, 0.17, 0.01), V3(0.43, 0.22, 0.02), V3(0.4, 0.25, 0.03)], 0.0028, 10, 6), { c: '#d6d6cc', r: 0.25, m: 0, l: L.RUBBER, wear: 0 });
   for (const s of [-1, 1]) ch.add(rb(0.012, 0.004, 0.18, 0.002), RUBBER, M(0.37 + s * 0.08, 0.151, 0));
-  const carb = V3(-0.305, 0.185, 0.36);
   const fuel = [V3(0.245, 0.06, 0.04), V3(0.12, 0.05, 0.12), V3(-0.08, 0.06, railZ(-0.08) - 0.03), V3(-0.22, 0.09, 0.3), carb.clone().add(V3(0.0, -0.02, -0.03))];
   ch.add(hose(fuel, 0.0035, 40, 7), FUEL_HOSE);
   ch.add(new THREE.CylinderGeometry(0.009, 0.009, 0.03, 12), { c: '#d9d5c6', r: 0.3, m: 0, l: L.PLASTIC }, alignY(V3(0.0, 0.055, 0.2), V3(-0.6, 0.1, 0.55)));
@@ -518,6 +521,7 @@ export function buildKart(p: KartParams): KartGeometry {
   ch.add(rb(0.12, 0.006, 0.07, 0.002), RUBBER, M(0.05, 0.14, -0.33));
   ch.add(rb(0.09, 0.008, 0.075, 0.002), FRAME_BLACK, M(0.05, 0.058, -0.33));
   ch.add(hose([V3(0.08, 0.14, -0.32), V3(0.06, 0.08, -0.26), V3(-0.05, 0.05, -0.05), V3(-0.12, 0.06, 0.25), V3(-0.14, 0.1, 0.33)], 0.004, 30, 6), { c: '#1b1b1b', r: 0.5, m: 0, l: L.RUBBER });
+  }
   // transponder (atrás do banco)
   ch.add(rb(0.05, 0.035, 0.08, 0.006), YELLOW, M(-0.395, 0.3, 0.1, 0, 0, -0.35));
   ch.add(rb(0.054, 0.006, 0.09, 0.002), RUBBER, M(-0.395, 0.3, 0.1, 0, 0, -0.35));
@@ -546,7 +550,7 @@ export function buildKart(p: KartParams): KartGeometry {
   }
 
   // ---------------------------------------------------------------- radiador (à esquerda do banco, de frente para o ar)
-  {
+  if (!p.electric) {
     const rc = V3(-0.13, 0.385, -0.43);
     const tilt = new THREE.Matrix4().makeRotationZ(0.16);
     const at = (dx: number, dy: number, dz: number) => new THREE.Matrix4().makeTranslation(rc.x, rc.y, rc.z).multiply(tilt).multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
@@ -592,6 +596,12 @@ export function buildKart(p: KartParams): KartGeometry {
     ch.add(arcBand(0.118, -0.012, 0.018, 0.1 * Math.PI, 1.05 * Math.PI), PLASTIC_BLACK, M(c.x, c.y, c.z));
     ch.add(rod(V3(c.x + 0.07, c.y + 0.03, c.z + 0.018), V3(-0.32, y0 + 0.01, railZ(-0.32) - 0.01), 0.005, 6), FRAME_BLACK);
     bolt(V3(c.x - 0.09, c.y + 0.03, c.z + 0.019), AXES.Z, 0.6);
+  }
+
+  // ---------------------------------------------------------------- elétrico: para-choques em anel, baterias, controlador
+  if (p.electric) {
+    addBumperRing(ch, railZ, y0);
+    addElectricPack(ch, V3(EO.x, EO.y + 0.095, 0.285 + 0.17 * 0.55));
   }
 
   // base de alumínio, charneira e pino da mola das fixações rápidas do nariz (metal: vão no lote do chassis)
@@ -682,6 +692,8 @@ export function buildKart(p: KartParams): KartGeometry {
     en.add(new THREE.CylinderGeometry(0.0074, 0.0074, 0.0055, 6), look, m.clone().multiply(M(0, 0.0043, 0)));
   };
   const E = (x: number, y: number, z: number) => V3(EO.x + x, EO.y + y, EO.z + z);
+  if (p.electric) addMotor(en, EO, latheZ);
+  else {
   // cárter em duas metades (junta ao meio) com o fundo e as patas
   en.add(latheZ([[0.03, -0.068], [0.066, -0.068], [0.072, -0.06], [0.074, -0.004], [0.074, 0.004], [0.072, 0.052], [0.064, 0.06], [0.03, 0.06]], 28), CAST, M(EO.x, EO.y, EO.z));
   en.add(latheZ([[0.073, -0.0025], [0.078, -0.0025], [0.078, 0.0025], [0.073, 0.0025]], 28), CAST, M(EO.x, EO.y, EO.z));
@@ -822,6 +834,7 @@ export function buildKart(p: KartParams): KartGeometry {
   en.add(new THREE.CylinderGeometry(0.012, 0.012, 0.018, 14), RUBBER, alignY(V3(-0.43, 0.285, 0.545), V3(0.2, 1, 0.6)));
   en.add(new THREE.TorusGeometry(0.052, 0.004, 6, 28), STEEL_DARK, alignY(silA.clone().addScaledVector(silDir, silLen * 0.55), silDir).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)));
   en.add(rod(silA.clone().addScaledVector(silDir, silLen * 0.55).add(V3(0, -0.05, 0)), V3(-0.74, 0.165, 0.48), 0.005, 8), FRAME_BLACK);
+  }
   const engine = en.build();
   engine.translate(-EO.x, -EO.y, -EO.z);
 
