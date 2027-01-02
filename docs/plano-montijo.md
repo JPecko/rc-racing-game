@@ -376,3 +376,27 @@ do kart-test.
 - **Volta ao teclado**: 1:10.1, sem toques (as margens de dentro passaram de 1,2 para 1 m).
 - **Ficou para a fase 4**: os corretores em relevo nas curvas de dentro continuam como nas
   outras pistas; as barreiras ainda são de pneus, e dentro serão de PVC.
+
+### Fase 3: pavilhão parcial (2027-01-02)
+
+- **`venue.hall`**: `{ at, dir, w, d, height }`, um retângulo rodado. `track/hall.ts` tem
+  `hallLocal`, `hallWorld`, `hallInside` e `hallDoors`.
+- **Portas**: abrem-se sozinhas onde a pista atravessa as paredes. No Montijo as duas
+  passagens ficam a 9,8 m uma da outra e juntam-se num portão largo de ~24 m na parede sul.
+  **Pergunta em aberto**: eram duas portas ou uma abertura só?
+- **Edifício** (`render/facility/hallPartial.ts`):
+  - paredes de bloco escuro com faixa laranja e painel por cima; chapa clara por fora;
+  - asnas a cada ~12 m, com pilares interiores só onde não tocam na pista;
+  - três faixas de clarabóias e réguas fluorescentes;
+  - faixas publicitárias com marcas inventadas;
+  - luz do dia a entrar pelo portão.
+- **Chão**: betão em todo o pavilhão (`plan.paved`), por isso não há relva nem árvores
+  lá dentro.
+- **Luz**: `LightRig.setIndoorMix` passa do IBL do céu para o ambiente de sala conforme a
+  câmara está dentro ou fora, suavizado em ~0,4 s. O sol fica tapado pela cobertura, através
+  das sombras, e a adaptação do olho trata da exposição.
+- **Barreiras**: nos troços de fora, a barreira não entra no pavilhão e fica encostada à
+  fachada (regra em `Track.runoffBarrier`).
+- **Margem de dentro**: voltou a 1,2 m. Com 1 m, o bot roçava a barreira na saída da
+  última curva.
+- **Volta ao teclado**: 1:10.4, sem toques.

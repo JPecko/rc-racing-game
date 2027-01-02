@@ -49,6 +49,11 @@ const T = {
 /** os parâmetros que obrigam a refazer o céu (os outros leem-se em cada frame) */
 /** pista coberta: intensidade do ambiente de sala (RoomEnvironment) nas unidades da cena */
 const INDOOR_IBL = tune('luz · IBL', 'pavilhão (ambiente de sala)', 0.08, 0, 1, 0.005);
+/**
+ * pavilhão parcial: fração do céu que ainda ilumina à porta, quando o ambiente passa do céu
+ * para o de sala (a troca faz-se aí, com as duas luzes parecidas)
+ */
+const DOOR_SKY = tune('luz · IBL', 'pavilhão parcial: céu à porta', 0.3, 0.02, 1, 0.01);
 
 const REBUILD: TuneParam[] = [T.sunScale, T.turbidity, T.ozone, T.mieG, T.multi, T.groundAlbedo, T.cloudSun, T.iblIntensity, T.whiteBalance];
 
@@ -136,10 +141,11 @@ export class LightRig {
     const cloudSun = new THREE.Vector3(sc[0], sc[1], sc[2]).multiplyScalar((sunE / sl2) * T.cloudSun.value);
     this.sky.setTable(table, p.mieG, disc, cloudSun);
     this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
+    this.skyEnv = this.scene.environment;
     if (this.indoor && this.roomEnv) {
       this.scene.environment = this.roomEnv.texture;
       this.scene.environmentIntensity = INDOOR_IBL.value;
-    }
+    } else if (this.mix > 0) this.applyMix();
 
     // neblina física (perspetiva aérea)
     if (first) {
@@ -197,9 +203,44 @@ export class LightRig {
     if (!on) {
       this.roomEnv?.dispose();
       this.roomEnv = null;
+      this.mix = 0;
       this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
+      this.skyEnv = this.scene.environment;
       return;
     }
+    this.buildRoomEnv();
+    this.scene.environment = this.roomEnv!.texture;
+    this.scene.environmentIntensity = INDOOR_IBL.value;
+  }
+
+  /**
+   * Pavilhão parcial (TrackVenue.hall): 0 = fora (céu), 1 = dentro (ambiente de sala). Até
+   * meio o céu vai-se atenuando (as paredes e a cobertura tapam-no); daí para dentro é a sala.
+   * A adaptação do olho (post/eyeAdaptation) trata da exposição.
+   */
+  setIndoorMix(f: number): void {
+    if (this.indoor) return;
+    const v = Math.max(0, Math.min(1, f));
+    if (Math.abs(v - this.mix) < 1e-3 && !(v === 0 && this.mix !== 0)) return;
+    this.mix = v;
+    this.applyMix();
+  }
+
+  private applyMix(): void {
+    const f = this.mix;
+    if (f >= 0.5) {
+      if (!this.roomEnv) this.buildRoomEnv();
+      this.scene.environment = this.roomEnv!.texture;
+      // à porta, a sala recebe ainda um pouco mais de luz (a que entra pela abertura)
+      this.scene.environmentIntensity = INDOOR_IBL.value * (1 + (1 - f) * 2 * 0.6);
+    } else {
+      this.scene.environment = this.skyEnv;
+      this.scene.environmentIntensity = T.iblIntensity.value * (1 + (DOOR_SKY.value - 1) * f * 2);
+    }
+  }
+
+  private buildRoomEnv(): void {
+    if (this.roomEnv) return;
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
     // as paredes da sala são MeshLambertMaterial: sem o AO/SSR do gancho de luz (aoHook.ts), que
@@ -214,10 +255,11 @@ export class LightRig {
     this.roomEnv = pmrem.fromScene(room, 0.04);
     room.dispose();
     pmrem.dispose();
-    this.scene.environment = this.roomEnv.texture;
-    this.scene.environmentIntensity = INDOOR_IBL.value;
   }
   private indoor = false;
+  /** pavilhão parcial: quanto a câmara está dentro (0–1) */
+  private mix = 0;
+  private skyEnv: THREE.Texture | null = null;
   private roomEnv: THREE.WebGLRenderTarget | null = null;
 
   /** em cada frame: exposição e neblina ao vivo; o céu refaz-se se os parâmetros mudaram */

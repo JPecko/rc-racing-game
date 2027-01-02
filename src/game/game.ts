@@ -43,6 +43,7 @@ import type { RunResult } from './competition';
 import { gridIndex, RaceSession, type RaceEvent } from './race';
 import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
 import type { LiveRace } from '../net/liveRace';
+import { hallInside } from '../track/hall';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -207,6 +208,8 @@ export class Game {
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
     this.light.setIndoor(!!this.track.def.venue?.indoor);
+    this.light.setIndoorMix(0);
+    this.hallMix = -1;
     this.carMesh = createVehicleMesh(this.track.disc, settings.color);
     this.carMesh.setName?.(this.race && this.runSpec ? this.runSpec.player.name : settings.name);
     this.carMesh.setDash?.(this.hud.dash);
@@ -341,6 +344,8 @@ export class Game {
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
     this.light.setIndoor(!!this.track.def.venue?.indoor);
+    this.light.setIndoorMix(0);
+    this.hallMix = -1;
     excludeClutterFromReflections(this.scene);
     this.rig.setTrack(this.track);
     this.hud.setCamera(CAMERA_LABELS[this.rig.mode]);
@@ -399,6 +404,8 @@ export class Game {
 
   /** câmara fixa de depuração (?view=x,y,z,alvoX,alvoY,alvoZ, relativa ao carro) */
   debugView: number[] | null = null;
+  /** pavilhão parcial: quanto a câmara está dentro (0–1, suavizado); -1 = ainda por medir */
+  private hallMix = -1;
   /** comandos fixos de depuração (?drive=acelerador,direção), para capturas com o carro em andamento */
   debugInput: CarInput | null = null;
 
@@ -999,6 +1006,13 @@ export class Game {
       this.rig.camera.lookAt(car.x + lx, this.carY + ly, car.z + lz);
     }
     this.skySystem.update(dt, this.rig.camera);
+    // pavilhão parcial: a luz ambiente passa do céu à sala conforme a câmara entra (~0,4 s)
+    const hall = this.track.def.venue?.hall;
+    if (hall) {
+      const want = hallInside(hall, this.rig.camera.position.x, this.rig.camera.position.z, 4);
+      this.hallMix = this.hallMix < 0 ? want : this.hallMix + (want - this.hallMix) * (1 - Math.exp(-dt / 0.4));
+      this.light.setIndoorMix(this.hallMix);
+    }
     updateWind(dt);
     updateCrowd(dt, car.x, this.carY, car.z, car.speed);
     this.light.update();

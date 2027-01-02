@@ -93,11 +93,11 @@ export const KART_MONTIJO: TrackDef = {
   kart: 'electric',
   width: 7,
   // margem de asfalto entre a linha branca e a barreira (afinada por troço na fase 2)
-  // margens de asfalto até à barreira (fotos de 2022): dentro ~1 m pintado de ciano; fora
+  // margens de asfalto até à barreira (fotos de 2022): dentro ~1–1,2 m pintado de ciano; fora
   // mais largas, com corretores pintados (blocos vermelhos e brancos). A pista sai pela
   // porta leste a 0,241 da volta e volta a entrar pela porta oeste a 0,604.
   runoff: {
-    width: 1.0,
+    width: 1.2,
     surface: 'asphalt',
     paint: 'cyan',
     spans: [{ from: 0.247, to: 0.598, width: 2.2, paint: 'apron' }],
@@ -122,5 +122,8 @@ export const KART_MONTIJO: TrackDef = {
     paddock: { at: [120, -30], w: 14, d: 10, rot: 0, tents: 0 },
     // terra batida, gravilha e betão à volta (satélite)
     ground: { base: '#a89f8a', runoff: '#8a857a' },
+    // pavilhão (OSM 1154888322), ~100 × 101 m, rodado ~15°: a pista entra e sai pelas duas
+    // portas da parede sul
+    hall: { at: PAV_O, dir: PAV_E, w: MONTIJO_HALL.w, d: MONTIJO_HALL.d, height: 8 },
   },
 };

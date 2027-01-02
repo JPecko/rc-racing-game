@@ -1,5 +1,6 @@
 import type { Surface, SurfaceId } from '../physics/surfaces';
 import { RC, disciplineOf, type Discipline, type DisciplineId } from '../discipline';
+import { hallLocal } from './hall';
 
 /**
  * Definição de uma pista, em dados puros (serializável) — é este o formato
@@ -123,6 +124,22 @@ export interface TrackVenue {
    * árvores, colinas nem relevo.
    */
   indoor?: { hall: [number, number, number, number]; height: number };
+  /**
+   * Pavilhão por onde só passa parte da pista (render/facility/hallPartial.ts), como no
+   * Montijo: retângulo de `w` × `d` m a partir do canto `at`, com o lado `w` na direção
+   * `dir` (unitária) e o `d` 90° à direita dela. Altura livre `height` (m). O cenário de
+   * fora continua; dentro o chão é de betão e a luz a de um pavilhão. As portas abrem-se
+   * sozinhas onde a pista atravessa as paredes.
+   */
+  hall?: HallDef;
+}
+
+export interface HallDef {
+  at: [number, number];
+  dir: [number, number];
+  w: number;
+  d: number;
+  height: number;
 }
 
 /**
@@ -602,6 +619,25 @@ export class Track {
     const want = this.runoffWant![side > 0 ? 0 : 1];
     const lim = new Float64Array(n);
     for (let i = 0; i < n; i++) lim[i] = hw + want[i];
+    // pavilhão parcial: nos troços de fora a barreira não entra no pavilhão (fica encostada
+    // à fachada, com as paredes de 0,3 m e uma folga)
+    const hall = this.def.venue?.hall;
+    if (hall) {
+      const inHall = (x: number, z: number, m: number) => {
+        const [u, v] = hallLocal(hall, x, z);
+        return u > -m && u < hall.w + m && v > -m && v < hall.d + m;
+      };
+      for (let i = 0; i < n; i++) {
+        if (inHall(this.px[i], this.pz[i], 0)) continue;
+        const lx = this.leftX(i) * side;
+        const lz = this.leftZ(i) * side;
+        while (lim[i] > hw + 0.5) {
+          const o = lim[i] + 2 * wall;
+          if (!inHall(this.px[i] + lx * o, this.pz[i] + lz * o, 0.45)) break;
+          lim[i] -= 0.05;
+        }
+      }
+    }
     const stride = Math.max(1, Math.round(1 / step));
     for (let i = 0; i < n; i++) {
       const k = this.curvature[i] * side;

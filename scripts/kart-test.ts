@@ -470,7 +470,7 @@ function touch(kmh: number, angleDeg: number) {
   const bOut = Math.max(track.barrierAt(out, 1), track.barrierAt(out, -1)) - hw;
   const bIn = Math.min(track.barrierAt(inn, 1), track.barrierAt(inn, -1)) - hw;
   check(bOut > 2.0 && bOut < 2.25, `margem de fora com ${bOut.toFixed(2)} m até à barreira (2,2 m pedidos)`);
-  check(bIn > 0.5 && bIn < 1.05, `margem de dentro com ${bIn.toFixed(2)} m até à barreira (1 m pedido, menos entre troços)`);
+  check(bIn > 0.5 && bIn < 1.25, `margem de dentro com ${bIn.toFixed(2)} m até à barreira (1,2 m pedidos, menos entre troços)`);
   check(track.marginPaintAt(inn, 1) === 'cyan' && track.marginPaintAt(out, 1) === 'apron', 'pintura: ciano dentro, corretor pintado fora');
 
   // roda na margem não abranda: a 60 km/h, 2 s a direito com as rodas de um lado na margem

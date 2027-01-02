@@ -11,6 +11,7 @@ import { buildRocks, buildScannedTrees } from './vegetation';
 import { cachedTerrain, groundY, liftToTerrain } from './terrain';
 import { buildFacility } from './facility';
 import { buildIndoorHall } from './facility/indoor';
+import { buildPartialHall } from './facility/hallPartial';
 
 /**
  * Recinto do clube: palanque com pilotos, boxes com tendas, contentor, torre de
@@ -37,6 +38,7 @@ export function buildEnvironment(track: Track, plan: EnvPlan): THREE.Group {
   // kart: bancada, tendas do paddock e edifícios do recinto
   if (plan.grandstand || plan.buildings.length) addFlat(buildFacility(track, plan));
   if (plan.indoor) g.add(buildIndoorHall(track, plan.indoor));
+  if (plan.hall) g.add(buildPartialHall(track, plan.hall));
   if (plan.vineRows.length) addFlat(buildVines(plan));
   if (plan.solarRows.length) addFlat(buildSolar(plan));
   if (plan.container) addFlat(buildContainer(plan.container));

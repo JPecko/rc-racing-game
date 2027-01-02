@@ -1,5 +1,6 @@
 import { raceSpeed } from './trackWear';
-import { type BuildingKind, type PavedKind, type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
+import { type BuildingKind, type HallDef, type PavedKind, type Track, type TrackQuery, type VenueAreaKind } from '../track/track';
+import { hallWorld } from '../track/hall';
 import { SUN_DIR } from './sky';
 import { mulberry32 } from './textures';
 
@@ -141,6 +142,8 @@ export interface EnvPlan {
   gates: { x: number; z: number; rot: number; w: number }[];
   /** kart: pista coberta (pavilhão [x0, z0, x1, z1] e altura): sem vedação, árvores, colinas nem bandeiras */
   indoor: { hall: [number, number, number, number]; height: number } | null;
+  /** kart: pavilhão por onde passa parte da pista (TrackVenue.hall); o chão dele fica em `paved` */
+  hall: HallDef | null;
 }
 
 const CANOPY_COLORS = ['#2b5fd9', '#e8e8e8', '#d8342c', '#f2b705', '#1f8a4c', '#333a44', '#e86a1c'];
@@ -224,6 +227,7 @@ export function planEnvironment(track: Track): EnvPlan {
     vineRows: [],
     gates: [],
     indoor: track.def.discipline === 'kart' ? track.def.venue?.indoor ?? null : null,
+    hall: track.def.discipline === 'kart' ? track.def.venue?.hall ?? null : null,
   };
 
   // --- ponte e túnel: nada de cenário por baixo ou encostado; sombra pintada no chão
@@ -746,6 +750,11 @@ function planKartVenue(track: Track, plan: EnvPlan, edgeDist: (x: number, z: num
     plan.buildings.push({ pts: b.pts, height: b.height, roof: b.roof ?? '#d8d8d4', wall: b.wall ?? '#e4e1da', kind: b.kind, tower: b.tower, name: b.name });
   }
   for (const p of venue?.paved ?? []) plan.paved.push({ pts: p.pts, color: p.color, kind: p.kind });
+  // pavilhão parcial: chão de betão afagado (sem relva, árvores nem adereços lá dentro)
+  if (plan.hall) {
+    const h = plan.hall;
+    plan.paved.push({ pts: [hallWorld(h, 0, 0), hallWorld(h, h.w, 0), hallWorld(h, h.w, h.d), hallWorld(h, 0, h.d)], color: '#8a8883' });
+  }
   const outside = (x: number, z: number) => {
     track.query(x, z, -1, q);
     return Math.abs(q.lateral) > track.barrierAt(q.index, q.lateral > 0 ? 1 : -1) + 0.4;
