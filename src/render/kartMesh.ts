@@ -220,7 +220,13 @@ export class KartMesh {
     const keep = <M extends THREE.Material>(m: M, reflective = false, colored = false): M => {
       if (ghost) ghostify(m);
       this.materials.push(m);
-      if (reflective && m instanceof THREE.MeshStandardMaterial) this.reflective.push(m);
+      if (reflective && m instanceof THREE.MeshStandardMaterial) {
+        this.reflective.push(m);
+        // a sonda própria é captada do veículo: sem a projeção na caixa do pavilhão
+        // (light/hallShader.ts). Logo na criação: mudar o define depois recompilava os
+        // materiais todos quando a sonda ficava pronta (o jogo parava uns segundos)
+        m.defines = { ...m.defines, HL_OWN_ENV: '' };
+      }
       if (colored && m instanceof THREE.MeshStandardMaterial) this.colored.push(m);
       return m;
     };
@@ -412,11 +418,6 @@ export class KartMesh {
     this.envMap = texture;
     for (const m of this.reflective) {
       if (m.envMap !== texture) m.envMap = texture;
-      // a sonda própria é captada do veículo: sem a projeção na caixa do pavilhão (light/hallShader.ts)
-      if (texture && !m.defines?.HL_OWN_ENV) {
-        m.defines = { ...m.defines, HL_OWN_ENV: '' };
-        m.needsUpdate = true;
-      }
       m.envMapIntensity = intensity;
       if (toggled) m.needsUpdate = true;
     }

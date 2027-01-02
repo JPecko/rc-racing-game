@@ -514,6 +514,7 @@ export class Game {
       this.scene.add(mesh.root);
       this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: new RaceDeltaRef(this.track, lap, this.race.startReversed, this.race.flipAt), onTrack: ghosts.includes(lap) });
     }
+    this.warmHidden(this.raceGhosts.map((g) => g.mesh.root));
     const fastest = this.raceGhosts.reduce<RaceGhost | null>((a, g) => (a == null || g.lap.time < a.lap.time ? g : a), null);
     this.gapRef = fastest && fastest.ref instanceof RaceDeltaRef ? { ref: fastest.ref, ghost: fastest.lap } : null;
     this.hud.setGhostLabels(this.raceGhosts.map((g) => ({ name: g.lap.carName, color: g.lap.color })));
@@ -529,6 +530,7 @@ export class Game {
     mesh.setVisible(false);
     this.scene.add(mesh.root);
     this.raceGhosts.push({ lap, mesh, hint: { index: -1 }, ref: live.rival.log, onTrack: true, live });
+    this.warmHidden([mesh.root]);
     this.hud.setGhostLabels(this.raceGhosts.map((g) => ({ name: g.lap.carName, color: g.lap.color })));
   }
 
@@ -642,6 +644,7 @@ export class Game {
       this.ghostMesh.setName?.(this.best.carName);
       hideFromReflections(this.ghostMesh.root);
       this.scene.add(this.ghostMesh.root);
+      this.warmHidden([this.ghostMesh.root]);
       this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
     }
     this.hud.setBest(this.best?.time ?? null, this.best?.carName);
@@ -673,6 +676,7 @@ export class Game {
           this.scene.add(mesh.root);
           this.kartGhosts.push({ kind, lap, mesh, hint: { index: -1 } });
         }
+        this.warmHidden(this.kartGhosts.map((g) => g.mesh.root));
       }
       this.hud.labelsTag = '';
     }
@@ -983,7 +987,43 @@ export class Game {
   }
 
   /** fantasmas dos outros karts no contra-relógio, com uma etiqueta "kart · piloto" por cima */
+  /**
+   * Compila em segundo plano os materiais de veículos escondidos (fantasmas até ao verde ou
+   * até passarem na meta). O three só compila um material quando o objeto aparece; com os
+   * shaders dos pavilhões isso parava o jogo uns segundos nesse momento. Faz-se uns frames
+   * depois de os criar: logo ao carregar a pista a luz ainda não está no estado final (os
+   * programas compilados aí não serviam).
+   */
+  private warmHidden(roots: THREE.Object3D[]): void {
+    // já (se o fantasma aparecer muito cedo) e outra vez daqui a uns frames, com a luz no
+    // estado final; o que já estiver compilado não se repete
+    this.compileHidden(roots);
+    this.warmQueue.push(...roots);
+    this.warmIn = 10;
+  }
+
+  private compileHidden(roots: THREE.Object3D[]): void {
+    const hidden = roots.filter((r) => !r.visible && r.parent);
+    if (!hidden.length) return;
+    for (const r of hidden) r.visible = true;
+    // a lista de programas faz-se já aqui (síncrono); só a compilação fica em segundo plano
+    this.renderer.compileAsync(this.scene, this.rig.camera).catch(() => undefined);
+    for (const r of hidden) r.visible = false;
+  }
+
+  private warmQueue: THREE.Object3D[] = [];
+  private warmIn = 0;
+
+  /** no ciclo de desenho: passa a fila à compilação em segundo plano quando chega a vez */
+  private flushWarm(): void {
+    if (!this.warmQueue.length || --this.warmIn > 0) return;
+    const roots = this.warmQueue;
+    this.warmQueue = [];
+    this.compileHidden(roots);
+  }
+
   private renderKartGhosts(): void {
+    this.flushWarm();
     if (!this.kartGhosts.length) return;
     const tag = `kart:${this.kartGhostsKey}`;
     if (!this.race && this.hud.labelsTag !== tag) {
