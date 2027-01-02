@@ -201,3 +201,21 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
     fase 1: um passo volumétrico próprio custava mais do que se nota a 500 lx. A luz do dia
     pelo portão do Montijo já vinha da fase 1.
   - Novo id FX `hallHaze` (Alto).
+- **Fase 8 — níveis e desempenho.**
+  - **Política final.** A grelha de luminárias está sempre ligada: sem ela um pavilhão de
+    noite fica às escuras, e o custo não depende do número de luminárias. As sombras das
+    luminárias vêm com o `csm` (Médio e Alto). A GI (`hallGI`) está no Médio e no Alto. O
+    brilho das fontes (`hallHaze`) está só no Alto, onde já há pipeline de pós-processamento.
+    No Baixo o túnel volta à faixa escura pintada.
+  - **Fps.** Medidos no Chrome headless (Metal, 1280×720, máquina carregada; servem para
+    comparar entre si):
+
+    | Nível | kart-indoor | KIRO |
+    |---|---|---|
+    | Baixo | ~42 fps | — |
+    | Médio | ~20 fps | — |
+    | Alto | ~16 fps | ~19 fps |
+
+  - **Verificação.** A suite completa da CI passou (21 testes) e o build está limpo. O
+    exterior fica como estava: a GI, a projeção na caixa, o bloom e a luz do pó só atuam
+    dentro.
