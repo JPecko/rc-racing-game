@@ -140,3 +140,29 @@ export const KART_MONTIJO: TrackDef = {
     ],
   },
 };
+
+/**
+ * Variante só interior: a saída liga à entrada por um laço na faixa leste do pavilhão (onde
+ * fica a pista Kids), em vez de ir lá fora. Como nos dias de chuva ou nas corridas da noite
+ * (em 2025, ~53 s por volta no interior).
+ */
+const i0 = KART_MONTIJO_VERTICES.findIndex((v) => v[0] === p(17.5, 85.65, 0)[0] && v[1] === p(17.5, 85.65, 0)[1]);
+const i1 = KART_MONTIJO_VERTICES.findIndex((v) => v[0] === p(6.5, 95.5, 0)[0] && v[1] === p(6.5, 95.5, 0)[1]);
+export const KART_MONTIJO_INTERIOR_VERTICES: Vertice[] = [
+  ...KART_MONTIJO_VERTICES.slice(0, i0 + 1),
+  // para leste até à faixa leste, para norte, para leste, gancho para sul junto à parede leste
+  p(83.5, 85.65, 5.3),
+  p(83.5, 72, 5.3),
+  p(94.5, 72, 5.3),
+  // e para oeste ao longo da parede sul (por dentro das portas)
+  p(94.5, 95.5, 5.3),
+  ...KART_MONTIJO_VERTICES.slice(i1),
+];
+
+export const KART_MONTIJO_INTERIOR: TrackDef = {
+  ...KART_MONTIJO,
+  id: 'kart-montijo-interior',
+  name: 'Kartódromo do Montijo (só interior)',
+  points: cantos(KART_MONTIJO_INTERIOR_VERTICES),
+  runoff: { width: 1.2, surface: 'asphalt', paint: 'cyan' },
+};

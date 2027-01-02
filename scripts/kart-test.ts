@@ -27,7 +27,7 @@ import { KART_TESTE } from '../src/track/defs/kartTeste';
 import { KART_PALMELA } from '../src/track/defs/kartPalmela';
 import { KART_KIRO } from '../src/track/defs/kartKiro';
 import { KART_INDOOR } from '../src/track/defs/kartIndoor';
-import { KART_MONTIJO } from '../src/track/defs/kartMontijo';
+import { KART_MONTIJO, KART_MONTIJO_INTERIOR } from '../src/track/defs/kartMontijo';
 import { kartVariant } from '../src/track/tracks';
 import type { TrackDef } from '../src/track/track';
 import { LapTimer, type LapEvent, formatTime } from '../src/game/timing';
@@ -402,6 +402,8 @@ const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
   [KART_INDOOR, 35, 60],
   // ~860 m, metade coberta: troços paralelos a ~10 m, ganchos de ~5,3 m, duas retas de ~85 m fora
   [KART_MONTIJO, 68, 82],
+  // só o interior (~650 m): ganchos de ~5 m, troços a ~10 m
+  [KART_MONTIJO_INTERIOR, 45, 75],
   // o elétrico ao ar livre (o kart escolhe-se em qualquer pista): 100 km/h de máxima
   [kartVariant(KART_PALMELA, 'electric'), 60, 100],
 ];

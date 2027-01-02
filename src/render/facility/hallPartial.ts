@@ -256,6 +256,18 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
       b.box('paint', (bu0 + bu1) / 2, 0.55, bv1 - 2.2, bu1 - bu0 - 4, 1.1, 0.6, 0, '#e8782a');
       b.box('paint', (bu0 + bu1) / 2, 1.12, bv1 - 2.2, bu1 - bu0 - 3.8, 0.05, 0.75, 0, '#1c1c1c');
       signs.add('BAR · RECEÇÃO', { bg: '#151515', fg: ORANGE }, [(bu0 + bu1) / 2, 2.4, bv1 - 0.45], [1, 0, 0], [0, 0, 1], 8, 0.9);
+      // pódio de 5 degraus (1 ao meio, 2 e 3 de cada lado, 4 e 5 nas pontas) com o painel por trás
+      {
+        const pu = (bu0 + bu1) / 2, pv = bv1 + 3.5;
+        const steps: [number, number][] = [[4, 0.15], [2, 0.5], [1, 0.75], [3, 0.35], [5, 0.1]];
+        steps.forEach(([place, hgt], k) => {
+          const u = pu + (k - 2) * 1.25;
+          b.box('paint', u, hgt / 2, pv, 1.2, hgt, 1.1, 0, place === 1 ? ORANGE : '#e9e9e6');
+          signs.add(String(place), { bg: place === 1 ? ORANGE : '#e9e9e6', fg: '#151515' }, [u, hgt * 0.5, pv + 0.56], [1, 0, 0], [0, 0, 1], 0.5, Math.min(0.4, hgt * 0.8 + 0.08));
+        });
+        b.box('paint', pu, 1.6, pv - 0.9, 7.2, 3.2, 0.1, 0, '#151515');
+        signs.add('KARTÓDROMO MONTIJO', { bg: ORANGE, fg: '#151515' }, [pu, 2.5, pv - 0.84], [1, 0, 0], [0, 0, 1], 6.8, 1.1);
+      }
       signs.add('PISTA KIDS', { bg: ORANGE, fg: '#ffffff' }, [W - 0.03, 6.8, cv], [0, 0, 1], [-1, 0, 0], 10, 1.6);
     }
   }

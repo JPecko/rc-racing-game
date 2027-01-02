@@ -439,3 +439,17 @@ do kart-test.
   do elétrico, sem nenhum pião.
 - **Volta ao teclado no Montijo**: **1:15.7**, sem toques. O alvo é 68–82 s; o recorde real é
   1:09.35 e um amador fez 1:17.9.
+
+### Fase 6: extras (2027-01-02)
+
+- **Variante só interior** (`kart-montijo-interior`, 613 m): a saída liga à entrada por um laço
+  na faixa leste do pavilhão. O pavilhão fica fechado, sem portas, e a pista Kids sai porque
+  não cabe. Volta ao teclado: **55,2 s**, sem toques (em 2025 o interior real, com outro
+  traçado, fazia ~53 s). Corre com os três karts, como as outras pistas.
+- **Pódio** de 5 degraus (o 1.º laranja) com painel "KARTÓDROMO MONTIJO", junto ao bar.
+- **Não feito**:
+  - **Traçado atual (OSM)**: o interior do OSM (way 1263345031) é um esboço de cantos
+    chanfrados, com faixas a 6–8 m umas das outras. Não cabe com 7 m de pista e barreiras sem
+    o redesenhar à mão, a partir de fotos ou de um mapa novo.
+  - **Partida Le Mans**: precisa de mexer na corrida (pilotos a correr até aos karts).
+  - **Modo noite com LED roxo**: o jogo ainda não tem luz de noite.
