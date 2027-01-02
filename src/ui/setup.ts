@@ -18,7 +18,7 @@ import {
 import { esc, safeColor } from './html';
 import { isCustomId } from '../track/customFormat';
 import { GAME_INFO, gameKey, gameKind } from '../game/gameKind';
-import { KART_KINDS, KART_KIND_LABELS, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from '../track/tracks';
+import { KART_KINDS, KART_KIND_LABELS, kartBase, kartKindOf, trackById, type KartKind } from '../track/tracks';
 
 /** pista que se pode escolher na competição */
 export interface TrackOption {
@@ -84,16 +84,9 @@ export interface SetupState {
 
 /** kart de uma competição: o de cada pista ('track') ou um só para todas as mangas */
 export type KartChoice = 'track' | KartKind;
-export const KART_CHOICE_LABELS: Record<KartChoice, string> = { track: 'Kart de cada pista', ...KART_KIND_LABELS };
+export const KART_CHOICE_LABELS: Record<KartChoice, string> = { track: 'O de cada pista', ...KART_KIND_LABELS };
 /** ordem no menu (as chaves numéricas, como '125', viriam primeiro num objeto) */
 const KART_CHOICES: KartChoice[] = ['track', '125', 'electric'];
-
-/** id da pista de uma manga com o kart escolhido (a versão com o outro kart tem o id com sufixo) */
-export function heatTrackId(id: string, kart: KartChoice): string {
-  const def = trackById(id);
-  if (!def || def.discipline !== 'kart' || kart === 'track') return id;
-  return kartVariant(kartBase(def), kart).id;
-}
 
 /** a pista de origem (lista das mangas) de um id com ou sem o sufixo do kart */
 const baseId = (id: unknown): unknown => {
@@ -195,8 +188,10 @@ export function saveSetup(s: SetupState): void {
 }
 
 /** configuração com os mesmos pilotos e regras de uma competição (para "Nova competição") */
-/** o kart de uma competição já feita: um só se todas as mangas o usaram fora da pista dele */
+/** o kart sugerido de uma competição já feita (as antigas tinham o kart na pista das mangas) */
 function kartOfCompetition(c: Competition): KartChoice {
+  const k = c.config.kart;
+  if (k === 'track' || k === '125' || k === 'electric') return k;
   const defs = Array.from({ length: c.config.heats }, (_, h) => trackById(heatTrack(c, h).id)).filter((d) => d?.discipline === 'kart');
   if (!defs.length) return 'track';
   const kinds = defs.map((d) => kartKindOf(d!));
@@ -232,8 +227,7 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
   const byId = (id: string) => tracks.find((t) => t.id === id) ?? tracks[0];
   const heatTracks = s.tracks.slice(0, s.heats).map((id) => {
     const t = byId(id);
-    // kart: a pista com o kart escolhido (recordes e fantasmas de cada kart à parte)
-    return { id: t.kart ? heatTrackId(t.id, s.kart) : t.id, name: t.name, pointsMultiplier: t.pointsMultiplier };
+    return { id: t.id, name: t.name, pointsMultiplier: t.pointsMultiplier };
   });
   return {
     trackId: heatTracks[0].id,
@@ -248,6 +242,8 @@ export function configFromSetup(s: SetupState, tracks: TrackOption[]): Competiti
     startOrder: s.startOrder,
     drawFirst: s.drawFirst,
     points: s.points,
+    // o kart escolhe-se piloto a piloto antes de cada tentativa; isto é só o sugerido
+    ...(byId(s.tracks[0]).kart ? { kart: s.kart } : {}),
   };
 }
 
@@ -281,7 +277,7 @@ export function renderSetup(
         <label title="Carro RC ou kart: todas as mangas com o mesmo veículo"${vehicles.length < 2 ? ' hidden' : ''}>Veículo <select name="vehicle">${vehicles
           .map((v) => `<option value="${v}">${esc(VEHICLE_LABELS[v])}</option>`)
           .join('')}</select></label>
-        <label title="O kart das mangas: o de cada pista (125 ao ar livre, elétrico no indoor) ou o mesmo em todas"${vehicleNow() === 'kart' ? '' : ' hidden'}>Kart <select name="kart">${KART_CHOICES
+        <label title="Kart sugerido a cada piloto: o de cada pista (125 ao ar livre, elétrico no indoor) ou sempre o mesmo. Cada piloto pode trocar antes de cada manga."${vehicleNow() === 'kart' ? '' : ' hidden'}>Kart <select name="kart">${KART_CHOICES
           .map((k) => `<option value="${k}">${esc(KART_CHOICE_LABELS[k])}</option>`)
           .join('')}</select></label>
         <label title="Muda a pista de todas as mangas; em baixo escolhe-se a de cada uma">Pista <select name="track"><option value="" disabled>Várias pistas</option>${trackOptions}</select></label>

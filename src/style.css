@@ -1209,6 +1209,45 @@ button:focus-visible {
   letter-spacing: -0.01em;
 }
 
+/* Kart: os recordes dos dois karts na pista escolhida */
+.best-lap.kinds {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.best-kinds {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.best-kinds li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--mute);
+}
+.best-kinds li span {
+  font-size: 13px;
+}
+.best-kinds li strong {
+  font-size: 17px;
+  font-weight: 650;
+}
+.best-kinds li.on {
+  color: var(--fg);
+}
+.best-kinds li.on span::before {
+  content: '▸ ';
+  color: var(--accent);
+}
+.best-kinds li.on strong {
+  font-size: 22px;
+  font-weight: 750;
+}
+
 /* rodapé: gráficos e som lado a lado, editor de pistas por baixo */
 .menu-foot {
   display: grid;
@@ -1590,6 +1629,46 @@ button:focus-visible {
   font-weight: 800;
   line-height: 1.1;
   overflow-wrap: anywhere;
+}
+/* kart do piloto nesta manga (competição de kart) */
+.turn .kart-pick {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.turn .kart-pick small {
+  width: 100%;
+  text-align: right;
+}
+.kart-pick button {
+  padding: 7px 12px;
+  font-size: 13.5px;
+  border-radius: 7px;
+  background: var(--well);
+}
+.kart-pick button.on {
+  background: color-mix(in srgb, var(--accent) 18%, var(--well));
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 650;
+}
+.kart-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+  color: var(--mute);
+  border: 1px solid var(--line);
+}
+.kart-tag.e {
+  color: var(--sky);
+  border-color: color-mix(in srgb, var(--sky) 45%, transparent);
 }
 .card .target {
   margin: 0;

@@ -6,11 +6,11 @@ import { GAME_INFO, gameKey, gameKind, setGameKind, type GameKind } from './game
 import { loadSettings, saveSettings } from './game/settings';
 import { formatTime } from './game/timing';
 import { preloadEnvironment } from './render/vegetation';
-import { KART_TRACKS, SAMPLE_TRACK, allTracks, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from './track/tracks';
+import { KART_KINDS, KART_KIND_LABELS, KART_TRACKS, SAMPLE_TRACK, allTracks, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from './track/tracks';
 import { onCustomTracksChanged } from './track/customTracks';
 import { EDITOR_TEST_ID } from './track/customFormat';
 import { courseId } from './track/direction';
-import { clearGhost } from './game/ghost';
+import { clearGhost, loadGhost } from './game/ghost';
 import { createTrackEditor, type EditorHost } from './editor/editor';
 import { audio, SOUND_LEVEL_LABELS, type SoundLevel } from './audio/audio';
 import { GRAPHICS_LEVEL_LABELS, loadGraphicsLevel, saveGraphicsLevel, type GraphicsLevel } from './render/fx/settings';
@@ -104,6 +104,32 @@ const DIR_KEY = 'rc.timeAttack.direction';
 /** pista do contra-relógio: uma por jogo */
 const trackKey = () => gameKey('rc.timeAttack.track');
 const firstTrack = () => (gameKind() === 'kart' ? KART_TRACKS[0] : SAMPLE_TRACK);
+/**
+ * Melhor volta da pista escolhida no contra-relógio. No Kart, os recordes dos dois karts juntos
+ * (cada kart tem o seu), com o kart escolhido marcado.
+ */
+function refreshBest(): void {
+  const g = game;
+  const box = $('menu-best-kinds');
+  const def = g?.trackDef;
+  const kart = !!def && def.discipline === 'kart';
+  $('menu-best').hidden = kart;
+  box.hidden = !kart;
+  box.parentElement!.classList.toggle('kinds', kart);
+  if (!g || !def) return;
+  if (!kart) {
+    $('menu-best').textContent = formatTime(g.bestTime);
+    return;
+  }
+  const base = kartBase(def);
+  const reversed = g.timeAttackReversed;
+  box.innerHTML = KART_KINDS.map((k) => {
+    const mine = kartKindOf(def) === k;
+    const time = mine ? g.bestTime : (loadGhost(courseId(kartVariant(base, k).id, reversed))?.time ?? null);
+    return `<li class="${mine ? 'on' : ''}"><span>${KART_KIND_LABELS[k]}</span><strong>${formatTime(time)}</strong></li>`;
+  }).join('');
+}
+
 /** a pista da lista (no Kart, a de origem: as versões com o outro kart escolhem-se no campo Kart) */
 const listId = (id: string | null | undefined) => {
   const def = trackById(id);
@@ -238,7 +264,7 @@ compAbandonBtn.addEventListener('click', () => {
 });
 
 function showMenu(): void {
-  if (game) $('menu-best').textContent = formatTime(game.bestTime);
+  refreshBest();
   setMode(mode);
   picker.hidden = true;
   menu.hidden = false;
@@ -266,7 +292,7 @@ function applyGame(k: GameKind): void {
   const g = game;
   if (g) {
     if (g.trackDef !== taTrack()) g.loadTrack(taTrack(), true);
-    $('menu-best').textContent = formatTime(g.bestTime);
+    refreshBest();
   }
   startBtn.textContent = 'Correr';
   restartBtn.hidden = true;
@@ -501,7 +527,7 @@ async function init(): Promise<void> {
     $('menu-track').textContent = taTrack().name;
     startBtn.textContent = 'Correr';
     restartBtn.hidden = true;
-    $('menu-best').textContent = formatTime(g.bestTime);
+    refreshBest();
   });
   directionSel.addEventListener('change', () => {
     localStorage.setItem(DIR_KEY, directionSel.value);
@@ -509,10 +535,10 @@ async function init(): Promise<void> {
     // outro sentido, outra sessão: recomeça da partida
     startBtn.textContent = 'Correr';
     restartBtn.hidden = true;
-    $('menu-best').textContent = formatTime(g.bestTime);
+    refreshBest();
   });
   $('menu-track').textContent = g.trackName;
-  $('menu-best').textContent = formatTime(g.bestTime);
+  refreshBest();
 
   function start(): void {
     // a tentativa ao vivo acabou mas o Game ainda está no modo corrida
@@ -539,7 +565,7 @@ async function init(): Promise<void> {
   clearBtn.addEventListener('click', () => {
     if (confirm('Apagar a melhor volta e o fantasma desta pista, neste sentido?')) {
       g.clearBest();
-      $('menu-best').textContent = formatTime(g.bestTime);
+      refreshBest();
     }
   });
 

@@ -43,13 +43,18 @@ const ghostsButton = (c: Competition) =>
   `<button type="button" data-act="ghosts" title="Muda para toda a competição (G esconde e mostra durante a corrida)">Fantasmas: ${esc(GHOST_MODE_LABELS[c.config.ghosts].toLowerCase())}</button>`;
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 
+/** kart de uma tentativa (competições de kart): etiqueta curta ao lado do piloto */
+const KART_TAGS: Record<string, string> = { '125': '125', electric: 'Elétrico' };
+const kartTag = (r: RunResult | null | undefined) =>
+  r?.kart && KART_TAGS[r.kart] ? ` <small class="kart-tag${r.kart === 'electric' ? ' e' : ''}">${KART_TAGS[r.kart]}</small>` : '';
+
 function timeOrDnf(r: RunResult | null | undefined): string {
   if (!r) return '<span class="muted">—</span>';
   return r.time == null ? '<span class="dnf">Desistiu</span>' : formatTime(r.time);
 }
 
 /** a vez de um piloto: quem corre, a ordem de saída da manga e os tempos de quem já correu */
-export function handoverHtml(c: Competition, ghostCount: number, error?: string): string {
+export function handoverHtml(c: Competition, ghostCount: number, error?: string, kart?: string): string {
   const p = currentPlayer(c) as Player;
   const heat = c.heat;
   const cls = heatClassification(c, heat);
@@ -62,7 +67,7 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
       const state = r ? 'done' : i === c.turn ? 'next' : '';
       return `<tr class="${state}">
         <td class="num">${i + 1}</td>
-        <td>${pilot(pl)}</td>
+        <td>${pilot(pl)}${kartTag(r)}</td>
         <td class="t">${i === c.turn ? '<span class="badge">a correr</span>' : timeOrDnf(r)}</td>
         <td class="num">${pos != null ? ordinal(pos) : ''}</td>
       </tr>`;
@@ -81,6 +86,13 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string)
     <div class="turn" style="--c:${safeColor(p.color)}">
       ${swatch(p.color, 'big')}
       <div><small>Vez de</small><strong>${esc(p.name)}</strong></div>
+      ${
+        kart
+          ? `<div class="kart-pick" role="group" aria-label="Kart desta manga"><small>Kart</small>${(['125', 'electric'] as const)
+              .map((k) => `<button type="button" data-act="kart" data-kart="${k}" aria-pressed="${k === kart}" class="${k === kart ? 'on' : ''}">${k === '125' ? 'Kart 125' : 'Kart elétrico'}</button>`)
+              .join('')}</div>`
+          : ''
+      }
     </div>
     ${heat > 0 && c.turn === 0 && heatTrack(c, heat).id !== heatTrack(c, heat - 1).id ? `<p class="dir-warn">Pista nova nesta manga: ${esc(heatTrack(c, heat).name)}</p>` : ''}
     ${heatMultiplier(c, heat) > 1 ? `<p class="dir-warn">Esta manga vale pontos a dobrar (×${heatMultiplier(c, heat)})</p>` : ''}
@@ -121,7 +133,7 @@ export function heatTableHtml(c: Competition, heat: number, highlight?: number):
     .map(
       (e) => `<tr class="${e.player.id === highlight ? 'me' : ''}">
         <td class="num">${e.result.time == null ? '—' : ordinal(e.position)}</td>
-        <td>${pilot(e.player)}</td>
+        <td>${pilot(e.player)}${kartTag(e.result)}</td>
         <td class="t">${timeOrDnf(e.result)}</td>
         <td class="t${e.result.bestLap != null && e.result.bestLap === fastest ? ' best' : ''}">${formatTime(e.result.bestLap)}</td>
         <td class="num pts">${e.points}</td>
@@ -191,7 +203,7 @@ export function resultHtml(c: Competition, heat: number, player: Player, result:
       <p class="eyebrow">${heatLabel(c, heat)} · ${esc(heatTrack(c, heat).name)}</p>
     </header>
     <div class="attempt${complete ? ' compact' : ''}" style="--c:${safeColor(player.color)}">
-      <div class="who">${swatch(player.color, 'big')}<strong>${esc(player.name)}</strong></div>
+      <div class="who">${swatch(player.color, 'big')}<strong>${esc(player.name)}</strong>${kartTag(result)}</div>
       <div class="big-time${result.time == null ? ' dnf' : ''}">${result.time == null ? 'Desistiu' : formatTime(result.time)}</div>
       ${chips ? `<div class="chips">${chips}</div>` : ''}
       <p class="sub">${result.bestLap != null ? `Melhor volta ${formatTime(result.bestLap)} · ` : ''}${place}</p>

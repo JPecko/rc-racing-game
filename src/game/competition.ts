@@ -117,6 +117,11 @@ export interface CompetitionConfig {
   drawFirst?: boolean;
   /** sistema de pontos; em falta = 'rc' (competições gravadas antes da opção) */
   points?: PointsSystem;
+  /**
+   * Kart: o sugerido a cada piloto antes de correr ('track' = o de cada pista, '125',
+   * 'electric'); cada piloto pode trocar em cada manga. Em falta = o de cada pista.
+   */
+  kart?: string;
 }
 
 /** resultado de uma tentativa (uma manga de um piloto) */
@@ -127,6 +132,8 @@ export interface RunResult {
   laps: number[];
   /** melhor volta da tentativa (s) */
   bestLap: number | null;
+  /** kart com que correu ('125' / 'electric'; só nas competições de kart) */
+  kart?: string;
 }
 
 export interface HeatEntry {
@@ -238,6 +245,18 @@ export function heatDirectionLabel(c: Competition, heat: number): string {
 /** pista da manga `heat` */
 export function heatTrack(c: Competition, heat: number): HeatTrack {
   return c.config.heatTracks?.[heat] ?? { id: c.config.trackId, name: c.config.trackName };
+}
+
+/**
+ * O kart que o piloto usou da última vez numa manga anterior na mesma pista (`sameTrack`
+ * diz se a pista de outra manga é a mesma, com qualquer kart), ou null.
+ */
+export function lastKart(c: Competition, playerId: number, heat: number, sameTrack: (heat: number) => boolean): string | null {
+  for (let h = Math.min(heat, c.config.heats) - 1; h >= 0; h--) {
+    const k = c.results[h]?.[playerId]?.kart;
+    if (k && sameTrack(h)) return k;
+  }
+  return null;
 }
 
 /** a competição corre-se toda na mesma pista? */

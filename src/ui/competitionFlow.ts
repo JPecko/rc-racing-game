@@ -5,11 +5,13 @@ import {
   currentPlayer,
   emptyGhosts,
   ghostsForRun,
+  heatCourseId,
   heatFlipAt,
   heatFlips,
   heatReversed,
   heatTrack,
   isFinished,
+  lastKart,
   loadCompetition,
   loadRaceGhosts,
   provisionalStandings,
@@ -23,7 +25,7 @@ import {
   type RunResult,
 } from '../game/competition';
 import type { Game } from '../game/game';
-import { trackById } from '../track/tracks';
+import { KART_KINDS, kartBase, kartKindOf, kartVariant, trackById, type KartKind } from '../track/tracks';
 import type { RunOutcome } from '../game/run';
 import { blurActive } from './html';
 import { finalHtml, handoverHtml, pauseHtml, resultHtml } from './screens';
@@ -57,6 +59,8 @@ export interface FlowDeps {
 export class CompetitionFlow {
   comp: Competition | null;
   private ghosts: RaceGhosts;
+  /** kart escolhido no ecrã da vez, por `${manga}:${piloto}` (até correr; depois fica no resultado) */
+  private kartPick = new Map<string, KartKind>();
   /** false nas capturas de depuração (?screen, ?race): não mexe no que está gravado */
   persist = true;
   private screen: Screen | null = null;
@@ -82,7 +86,7 @@ export class CompetitionFlow {
 
     deps.card.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
-      if (btn && !btn.disabled) this.act(btn.dataset.act as string);
+      if (btn && !btn.disabled) this.act(btn.dataset.act as string, btn.dataset.kart);
     });
     window.addEventListener('keydown', (e) => {
       if (deps.overlay.hidden || e.repeat || !this.screen || this.screen === 'setup') return;
@@ -123,6 +127,7 @@ export class CompetitionFlow {
   abandon(): void {
     this.comp = null;
     this.ghosts = emptyGhosts();
+    this.kartPick.clear();
     if (this.persist) clearCompetition();
   }
 
@@ -153,6 +158,7 @@ export class CompetitionFlow {
     this.persist = false;
     this.comp = c;
     this.ghosts = emptyGhosts();
+    this.kartPick.clear();
     if (screen === 'result' && last) this.result(last.heat, last.player, last.result);
     else if (screen === 'final') this.final();
     else this.handover();
@@ -191,7 +197,27 @@ export class CompetitionFlow {
     const c = this.comp;
     const p = c && currentPlayer(c);
     if (!c || !p) return this.final();
-    this.show('handover', handoverHtml(c, ghostsForRun(c, this.ghosts, p.id).length, error));
+    this.show('handover', handoverHtml(c, ghostsForRun(c, this.ghosts, p.id).length, error, this.kartFor(c, p.id) ?? undefined));
+  }
+
+  /**
+   * Kart do piloto nesta manga (null se não for de kart): o que escolheu no ecrã da vez; senão o
+   * da última manga em que correu nesta pista; senão o sugerido na configuração; senão o da pista.
+   */
+  private kartFor(c: Competition, playerId: number): KartKind | null {
+    const def = trackById(heatTrack(c, c.heat).id);
+    if (!def || def.discipline !== 'kart') return null;
+    const picked = this.kartPick.get(`${c.heat}:${playerId}`);
+    if (picked) return picked;
+    const base = kartBase(def).id;
+    const last = lastKart(c, playerId, c.heat, (h) => {
+      const d = trackById(heatTrack(c, h).id);
+      return !!d && kartBase(d).id === base;
+    });
+    const isKind = (k: unknown): k is KartKind => KART_KINDS.includes(k as KartKind);
+    if (isKind(last)) return last;
+    if (isKind(c.config.kart)) return c.config.kart;
+    return kartKindOf(def);
   }
 
   private result(heat: number, player: Player, result: RunResult): void {
@@ -206,9 +232,16 @@ export class CompetitionFlow {
 
   /* ---------- ações dos botões ---------- */
 
-  private act(a: string): void {
+  private act(a: string, kart?: string): void {
     const game = this.deps.game();
     switch (a) {
+      case 'kart': {
+        // troca de kart no ecrã da vez (só para esta manga deste piloto)
+        const c = this.comp;
+        const p = c && currentPlayer(c);
+        if (c && p && KART_KINDS.includes(kart as KartKind)) this.kartPick.set(`${c.heat}:${p.id}`, kart as KartKind);
+        return this.handover();
+      }
       case 'run':
         return this.run();
       case 'next':
@@ -260,8 +293,10 @@ export class CompetitionFlow {
     const game = this.deps.game();
     if (!c || !p) return;
     if (!game) return this.handover('O cenário ainda está a carregar… tenta daqui a pouco.');
-    // a competição pode ser noutra pista que não a carregada
-    const def = trackById(heatTrack(c, c.heat).id);
+    // a competição pode ser noutra pista que não a carregada; no kart, com o kart do piloto
+    const heatDef = trackById(heatTrack(c, c.heat).id);
+    const kart = this.kartFor(c, p.id);
+    const def = heatDef && kart ? kartVariant(kartBase(heatDef), kart) : heatDef;
     // pista do editor apagada entretanto: não corre noutra pista
     if (!def) return this.handover('A pista desta manga já não existe.');
     // mesmo id mas outra definição (pista do editor alterada): recarrega
@@ -332,8 +367,11 @@ export class CompetitionFlow {
     this.runToken++;
     if (!c || !p) return;
     const heat = c.heat;
-    recordRun(c, outcome.result);
-    if (outcome.ghost) addRaceGhost(this.ghosts, p.id, outcome.ghost);
+    const kart = this.kartFor(c, p.id);
+    recordRun(c, kart ? { ...outcome.result, kart } : outcome.result);
+    // o fantasma fica no percurso da manga (o mesmo para os dois karts: quem corre com outro
+    // kart vê-o na mesma)
+    if (outcome.ghost) addRaceGhost(this.ghosts, p.id, { ...outcome.ghost, trackId: heatCourseId(c, heat) });
     this.save();
     this.result(heat, p, outcome.result);
   }
