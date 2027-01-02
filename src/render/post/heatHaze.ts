@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { INDOOR } from '../light/hallLight';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Track } from '../../track/track';
 import { buildHeatMask, buildNoiseTexture, type HeatMask } from './heatHazeMask';
@@ -110,6 +111,7 @@ const HeatHazeShader = {
         }
       }
       vec4 base = texture2D(tDiffuse, uv0);
+      if (gain <= 0.0) { gl_FragColor = base; return; }
 
       // raios que sobem (céu, acima do horizonte) nunca passam junto ao chão
       if (dir.y > -1e-4) { gl_FragColor = base; return; }
@@ -218,6 +220,9 @@ export function createHeatHaze(ctx: PostContext): PostEffect | null {
       // volta a zero a cada 100 s para não perder precisão: com as velocidades do
       // ruído (0,22 / 0,03 / 0,41 por s) dá deslocamentos inteiros, sem salto visível
       u.time.value = (u.time.value + frame.dt) % 100;
+      // num pavilhão não há asfalto ao sol: sem tremor nem miragem (a cor da miragem é a
+      // do céu de dia, em valor absoluto: dentro, ~200× mais escuro, dava uma faixa branca)
+      u.gain.value = GAIN * (1 - INDOOR.mix);
       u.cameraNear.value = ctx.camera.near;
       u.cameraFar.value = ctx.camera.far;
       const ex = frame.exhaust;

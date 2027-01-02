@@ -111,6 +111,8 @@ export class LightRig {
     private readonly sun: THREE.DirectionalLight,
   ) {
     installHallShader();
+    // depuração (?debug): os parâmetros da luz dos pavilhões na consola (window.rcHL)
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')) (window as unknown as { rcHL: typeof HL }).rcHL = HL;
     renderer.toneMapping = installToneMapping();
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.rebuild(true);

@@ -219,3 +219,21 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   - **Verificação.** A suite completa da CI passou (21 testes) e o build está limpo. O
     exterior fica como estava: a GI, a projeção na caixa, o bloom e a luz do pó só atuam
     dentro.
+- **Depois (queixas do utilizador: névoa no horizonte e lag).**
+  - **Névoa.** Era a "miragem" do ar quente (`post/heatHaze.ts`): mistura uma cor de céu
+    em valor absoluto, afinada para o dia. Dentro, com ~200× menos luz, ficava uma faixa
+    branca no asfalto ao fundo. O ar quente do asfalto ao sol passa a zero dentro dos
+    pavilhões (o tremor do escape mantém-se).
+  - **Desempenho.** Medi por partes, com `window.rcHL` em `?debug`: a grelha pesava ~25 %,
+    as réguas do túnel ~15 % (eram avaliadas em todo o pavilhão) e a GI ~30 % (as caixas
+    das rampas são grandes, por isso quase todas eram calculadas exatamente em todo o
+    lado). Mudou:
+    - as réguas só se avaliam dentro da caixa do túnel com o alcance delas (`hlInfo[7]`);
+    - a GI usa o fator de forma exato só perto (2,5× o tamanho da caixa) e, mais longe,
+      cada face como fonte pontual;
+    - na grelha, os limites do ciclo são por fragmento (à altura dele), o material só se
+      copia uma vez e o GGX completo só corre dentro do lobo especular.
+  - **Resultado.** A luz dos pavilhões passou de ~40 % para ~24 % do frame.
+  - A GI sai do Médio (fica só no Alto).
+  - Um alcance mais curto das luminárias foi experimentado e abandonado: cortava luz real
+    e a ponte ficava com 4–5× a luz do chão.

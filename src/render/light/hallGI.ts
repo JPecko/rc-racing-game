@@ -37,6 +37,8 @@ export interface HallOccluder {
 }
 
 export const MAX_OCC = 24;
+/** a partir desta distância (× o maior meio lado da caixa) o fator de forma é o aproximado */
+const FAR = 2.5;
 
 export const HALL_GI = {
   on: tune('luz · pavilhão', 'GI: luz indireta tapada pela ponte, túnel e varanda (0/1)', 1, 0, 1, 1),
@@ -72,7 +74,24 @@ export function boxFormFactor(o: HallOccluder, p: readonly number[], n: readonly
   if (dv[0] ** 2 + dv[1] ** 2 + dv[2] ** 2 > 25 * m * m) return 0;
   // a caixa toda atrás do plano da superfície não se vê
   if (Math.abs(N[0]) * H[0] + Math.abs(N[1]) * H[1] + Math.abs(N[2]) * H[2] - (L[0] * N[0] + L[1] * N[1] + L[2] * N[2]) < 0) return 0;
+  // longe (mais de FAR × o tamanho): cada face como uma fonte pontual no centro dela
+  // (A·cos θ_face·cos θ_n / π d²), umas 15 contas em vez das 12 arestas exatas
+  const far = dv[0] ** 2 + dv[1] ** 2 + dv[2] ** 2 > FAR * FAR * m * m;
   let F = 0;
+  for (let k = 0; k < 3; k++) {
+    if (!far) continue;
+    if (Math.abs(L[k]) <= H[k] || (k === 0 && o.hx < 0)) continue;
+    const a = (k + 1) % 3, b = (k + 2) % 3;
+    const w = [0, 0, 0];
+    w[k] = Math.sign(L[k]) * H[k] - L[k];
+    w[a] = -L[a];
+    w[b] = -L[b];
+    const d2 = w[0] ** 2 + w[1] ** 2 + w[2] ** 2;
+    const d = Math.sqrt(d2);
+    const cn = Math.max(0, (N[0] * w[0] + N[1] * w[1] + N[2] * w[2]) / d);
+    F += (4 * H[a] * H[b] * (Math.abs(w[k]) / d) * cn) / (Math.PI * d2);
+  }
+  if (far) return clamp(F, 0, 1);
   for (let k = 0; k < 3; k++) {
     // hx < 0: os topos (faces ±x) estão encostados a outra caixa e não contam (bocados de rampa)
     if (Math.abs(L[k]) <= H[k] || (k === 0 && o.hx < 0)) continue;
@@ -136,6 +155,13 @@ float hlFace( vec3 L, vec3 H, vec3 N ) {
 	float f = hlEdge( v0, v1, N ) + hlEdge( v1, v2, N ) + hlEdge( v2, v3, N ) + hlEdge( v3, v0, N );
 	return max( 0.0, - sg * f ) * 0.15915494;
 }
+// a mesma face vista de longe: fonte pontual no centro dela (A·cos θ_face·cos θ_n / π d²)
+float hlFaceFar( vec3 L, vec3 H, vec3 N ) {
+	vec3 w = vec3( ( L.x > 0.0 ? H.x : - H.x ) - L.x, - L.y, - L.z );
+	float d2 = dot( w, w );
+	float id = inversesqrt( d2 );
+	return 4.0 * H.y * H.z * abs( w.x ) * id * max( 0.0, dot( N, w ) * id ) / ( 3.14159265 * d2 );
+}
 `;
 
 /** a mesma conta em GLSL (no início de `lights_fragment_maps`); define `float hlGIVis` (1 fora dos pavilhões) */
@@ -164,9 +190,16 @@ export const GI_GLSL = /* glsl */ `
 			// a caixa toda atrás do plano da superfície não se vê
 			if ( dot( abs( N ), H ) - dot( L, N ) < 0.0 ) continue;
 			float F = 0.0;
-			if ( abs( L.x ) > H.x && gb.x >= 0.0 ) F += hlFace( L, H, N );
-			if ( abs( L.y ) > H.y ) F += hlFace( L.yzx, H.yzx, N.yzx );
-			if ( abs( L.z ) > H.z ) F += hlFace( L.zxy, H.zxy, N.zxy );
+			if ( dot( dv, dv ) > ${(FAR * FAR).toFixed(2)} * m * m ) {
+				// longe: cada face como fonte pontual no centro dela
+				if ( abs( L.x ) > H.x && gb.x >= 0.0 ) F += hlFaceFar( L, H, N );
+				if ( abs( L.y ) > H.y ) F += hlFaceFar( L.yzx, H.yzx, N.yzx );
+				if ( abs( L.z ) > H.z ) F += hlFaceFar( L.zxy, H.zxy, N.zxy );
+			} else {
+				if ( abs( L.x ) > H.x && gb.x >= 0.0 ) F += hlFace( L, H, N );
+				if ( abs( L.y ) > H.y ) F += hlFace( L.yzx, H.yzx, N.yzx );
+				if ( abs( L.z ) > H.z ) F += hlFace( L.zxy, H.zxy, N.zxy );
+			}
 			hlGIVis *= 1.0 - saturate( F );
 			if ( hlGIVis <= hlInfo[ 6 ].z ) break;
 		}

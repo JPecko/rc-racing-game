@@ -72,7 +72,7 @@ export const GRAPHICS_LEVEL_LABELS: Record<GraphicsLevel, string> = {
 export const LEVEL_FX: Record<GraphicsLevel, FxId[]> = {
   high: [...FX_IDS],
   // Médio: só as sombras melhoram (penumbra física e mapas maiores); AO, contacto e SSR ficam no Alto
-  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage', 'hallGI'],
+  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage'],
   low: [],
 };
 

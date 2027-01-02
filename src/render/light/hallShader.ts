@@ -33,6 +33,7 @@ import { GI_GLSL, GI_PARS, MAX_OCC, uploadOccluders } from './hallGI';
  *      w: sombras das luminárias (0/1: as cascatas estão na vertical — fx/csmCascades.ts)
  *  [6] x: número de luminárias extra (fora da grelha: as réguas do túnel),
  *      y: número de caixas que tapam a luz indireta, z: mínimo dela, w: afastamento (hallGI.ts)
+ *  [7] caixa (x, z mín., x, z máx.) das luminárias extra com o alcance delas
  * `HL.extra` (vec4 ×3 por luminária extra, até `MAX_EXTRA`): como [1..4] para uma só —
  *  posição + n, I0·cor + raio, eixo do tubo (x, z) + meio comprimento + 1/alcance
  */
@@ -136,6 +137,15 @@ export function uploadHallLamps(info: HallInfo | null, lum = 0, tint: [number, n
     HL.extra.set([lamp.x, lamp.y, lamp.z, p.n, i0 * tint[0], i0 * tint[1], i0 * tint[2], p.tube ? Math.min(lamp.sx, lamp.sz) / 2 : p.radius, ax[0], ax[1], half, 1 / r], i * 12);
   });
   I[24] = ex.length;
+  // caixa (x, z) das luminárias extra com o alcance delas
+  const bx = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { lamp, range: r } of ex) {
+    bx[0] = Math.min(bx[0], lamp.x - r);
+    bx[1] = Math.min(bx[1], lamp.z - r);
+    bx[2] = Math.max(bx[2], lamp.x + r);
+    bx[3] = Math.max(bx[3], lamp.z + r);
+  }
+  I.set(ex.length ? bx : [0, 0, -1, -1], 28);
   uploadOccluders(info.occluders, I, HL.occ);
   return { lamps: l.nu * l.nv, ku, kv, range };
 }
@@ -216,7 +226,8 @@ const LAMP_MACRO = [
   '			hlLight.color = col;',
   '			hlLight.visible = true;',
   '			hlLight.direction = normalize( ( viewMatrix * vec4( Lr / dr, 0.0 ) ).xyz );',
-  '			HL_DIRECT( hlLight, ( RAD ) / ( 2.0 * dr ) );',
+  '			if ( dot( hlR, Lr ) > hlSpecCut * dr ) { HL_DIRECT( hlLight, ( RAD ) / ( 2.0 * dr ) ); }',
+  '			else { reflectedLight.directDiffuse += saturate( dot( geometryNormal, hlLight.direction ) ) * col * BRDF_Lambert( material.diffuseColor ); }',
   '		}',
   '	}',
   '}',
@@ -227,7 +238,8 @@ const LAMPS = /* glsl */ `
 #if defined( RE_Direct ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) ) && ! defined( HL_NO_LAMPS )
 	#ifdef STANDARD
 		// rugosidade alargada pelo tamanho aparente da fonte (energia de uma fonte pequena)
-		#define HL_DIRECT( L, WIDEN ) { PhysicalMaterial hlMat = material; hlMat.roughness = sqrt( saturate( hlMat.roughness * hlMat.roughness + ( WIDEN ) ) ); RE_Direct( L, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, hlMat, reflectedLight ); }
+		// (hlMat: o material com a rugosidade alargada uma vez por fragmento, pela luminária mais perto)
+		#define HL_DIRECT( L, WIDEN ) RE_Direct( L, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, hlMat, reflectedLight );
 	#else
 		#define HL_DIRECT( L, WIDEN ) RE_Direct( L, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	#endif
@@ -254,22 +266,37 @@ const LAMPS = /* glsl */ `
 		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS >= 3
 			if ( hlInfo[ 5 ].w > 0.5 ) hlVis = csmLastVis;
 		#endif
-		if ( hlVis > 0.0 ) {
-			for ( int di = - 3; di <= 3; di ++ ) {
-				if ( di < - hlKu || di > hlKu ) continue;
-				int ii = hlC.x + di;
-				if ( ii < 0 || ii > hlMax.x ) continue;
-				for ( int dj = - 3; dj <= 3; dj ++ ) {
-					if ( dj < - hlKv || dj > hlKv ) continue;
-					int jj = hlC.y + dj;
-					if ( jj < 0 || jj > hlMax.y ) continue;
+		#ifdef STANDARD
+			// rugosidade alargada pelo tamanho aparente da fonte (energia de uma fonte pequena):
+			// uma vez por fragmento, à distância da luminária mais perto (copiar o material por
+			// luminária pesava)
+			PhysicalMaterial hlMat = material;
+			hlMat.roughness = sqrt( saturate( hlMat.roughness * hlMat.roughness + hlInfo[ 3 ].z / ( 2.0 * max( hlY - hlP.y, 1.0 ) ) ) );
+			// GGX completo só nas luminárias dentro do lobo especular (~2,5 α à volta do raio
+			// refletido); as outras só com a difusa de Lambert, que é o que delas se vê
+			float hlSpecCut = cos( min( 1.5, 2.5 * hlMat.roughness * hlMat.roughness + 0.1 ) );
+		#else
+			float hlSpecCut = - 2.0;
+		#endif
+		// só as lâmpadas a menos do alcance na horizontal, à altura deste fragmento (o chão
+		// precisa de menos do que a ponte); limites por fragmento: o ciclo não se desenrola
+		float hlDy = hlY - hlP.y;
+		float hlReach = sqrt( max( 1.0 / ( hlInfo[ 4 ].a * hlInfo[ 4 ].a ) - hlDy * hlDy, 0.0 ) );
+		int hlI0 = max( max( int( ceil( hlUV.x - hlReach / hlInfo[ 2 ].x ) ), hlC.x - hlKu ), 0 );
+		int hlI1 = min( min( int( floor( hlUV.x + hlReach / hlInfo[ 2 ].x ) ), hlC.x + hlKu ), hlMax.x );
+		int hlJ0 = max( max( int( ceil( hlUV.y - hlReach / hlInfo[ 2 ].y ) ), hlC.y - hlKv ), 0 );
+		int hlJ1 = min( min( int( floor( hlUV.y + hlReach / hlInfo[ 2 ].y ) ), hlC.y + hlKv ), hlMax.y );
+		if ( hlVis > 0.0 && hlDy > 0.0 ) {
+			for ( int ii = hlI0; ii <= hlI1; ii ++ ) {
+				for ( int jj = hlJ0; jj <= hlJ1; jj ++ ) {
 					vec2 lxz = hlInfo[ 1 ].xy + float( ii ) * hlInfo[ 2 ].x * hlAu.xz + float( jj ) * hlInfo[ 2 ].y * hlAv.xz;
 					HL_LAMP( vec3( lxz.x, hlY, lxz.y ) - hlP, hlInfo[ 4 ].rgb, hlInfo[ 3 ].y, hlInfo[ 4 ].a, hlInfo[ 3 ].z, hlTube, hlVis )
 				}
 			}
 		}
 		// luminárias extra (o túnel: por baixo da ponte, sem a sombra das cascatas verticais)
-		int hlNx = int( hlInfo[ 6 ].x );
+		// só dentro da caixa que as contém com o alcance delas (não em todo o pavilhão)
+		int hlNx = all( greaterThanEqual( hlP.xz, hlInfo[ 7 ].xy ) ) && all( lessThanEqual( hlP.xz, hlInfo[ 7 ].zw ) ) ? int( hlInfo[ 6 ].x ) : 0;
 		for ( int e = 0; e < ${MAX_EXTRA}; e ++ ) {
 			if ( e >= hlNx ) break;
 			vec4 ea = hlExtra[ e * 3 ];
