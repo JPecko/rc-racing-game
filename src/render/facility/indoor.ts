@@ -211,8 +211,11 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
 /**
  * Chão do pavilhão: betão afagado com tinta epóxi cinzenta (manchas, juntas de
  * retração a cada 6 m, borracha dos pneus) e as faixas amarelas de circulação junto
- * às paredes. Um plano em quadrados de 20 m (profundidade estável com a câmara baixa).
+ * às paredes. Brilhante (rugosidade ~0,3, com um mapa: manchas, borracha e juntas mates). Um plano em quadrados de 20 m (profundidade estável com a câmara baixa).
  */
+/** rugosidade base do chão do pavilhão (epóxi afagado) */
+const FLOOR_ROUGH = 0.3;
+
 export function buildIndoorFloor(hall: Hall): THREE.Mesh {
   const [x0, z0, x1, z1] = hall.hall;
   const M = 2;
@@ -221,54 +224,90 @@ export function buildIndoorFloor(hall: Hall): THREE.Mesh {
   const k = N / Math.max(w, d);
   const c = makeCanvas(Math.round(w * k), Math.round(d * k));
   const ctx = c.getContext('2d')!;
+  // rugosidade (canal G do roughnessMap), mais pequena: epóxi afagado brilhante (~0,3), com
+  // manchas mais baças ou mais polidas, borracha e juntas mates — os reflexos das luminárias
+  // no chão ficam partidos como num pavilhão a sério
+  const kr = 1024 / Math.max(w, d);
+  const rc = makeCanvas(Math.round(w * kr), Math.round(d * kr));
+  const rctx = rc.getContext('2d')!;
+  const R = (r: number) => Math.round(r * 255);
+  rctx.fillStyle = `rgb(0,${R(FLOOR_ROUGH)},0)`;
+  rctx.fillRect(0, 0, rc.width, rc.height);
+  rctx.setTransform(kr, 0, 0, kr, -(x0 - M) * kr, -(z0 - M) * kr);
   const rnd = mulberry32(99);
   ctx.fillStyle = '#7a7873';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.setTransform(k, 0, 0, k, -(x0 - M) * k, -(z0 - M) * k);
-  // manchas (afagamento desigual, humidade)
+  // manchas (afagamento desigual, humidade): as escuras mais polidas, as claras mais baças
   for (let i = 0; i < 900; i++) {
     const r = 0.6 + rnd() * rnd() * 6;
-    ctx.fillStyle = `rgba(${rnd() < 0.5 ? '40,42,45' : '150,152,150'},${0.03 + rnd() * 0.05})`;
+    const dark = rnd() < 0.5;
+    const a = 0.03 + rnd() * 0.05;
+    const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0), e = r * (0.5 + rnd()), ang = rnd() * 3;
+    ctx.fillStyle = `rgba(${dark ? '40,42,45' : '150,152,150'},${a})`;
     ctx.beginPath();
-    ctx.ellipse(x0 + rnd() * (x1 - x0), z0 + rnd() * (z1 - z0), r, r * (0.5 + rnd()), rnd() * 3, 0, Math.PI * 2);
+    ctx.ellipse(x, z, r, e, ang, 0, Math.PI * 2);
     ctx.fill();
+    rctx.fillStyle = `rgba(0,${dark ? R(0.16) : R(0.55)},0,${Math.min(1, a * 6)})`;
+    rctx.beginPath();
+    rctx.ellipse(x, z, r, e, ang, 0, Math.PI * 2);
+    rctx.fill();
   }
-  // borracha: riscas escuras de karts a manobrar
+  // borracha: riscas escuras de karts a manobrar (mates)
   ctx.lineCap = 'round';
+  rctx.lineCap = 'round';
   for (let i = 0; i < 160; i++) {
     const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0);
     const a = rnd() * Math.PI * 2, L = 1 + rnd() * 5;
-    ctx.strokeStyle = `rgba(20,20,22,${0.05 + rnd() * 0.1})`;
-    ctx.lineWidth = 0.12 + rnd() * 0.08;
-    ctx.beginPath();
-    ctx.moveTo(x, z);
-    ctx.quadraticCurveTo(x + Math.cos(a) * L * 0.5 + (rnd() - 0.5), z + Math.sin(a) * L * 0.5 + (rnd() - 0.5), x + Math.cos(a) * L, z + Math.sin(a) * L);
-    ctx.stroke();
+    const al = 0.05 + rnd() * 0.1;
+    const lw = 0.12 + rnd() * 0.08;
+    const cx = x + Math.cos(a) * L * 0.5 + (rnd() - 0.5), cz = z + Math.sin(a) * L * 0.5 + (rnd() - 0.5);
+    for (const [g, style] of [
+      [ctx, `rgba(20,20,22,${al})`],
+      [rctx, `rgba(0,${R(0.7)},0,${Math.min(1, al * 5)})`],
+    ] as const) {
+      g.strokeStyle = style;
+      g.lineWidth = lw;
+      g.beginPath();
+      g.moveTo(x, z);
+      g.quadraticCurveTo(cx, cz, x + Math.cos(a) * L, z + Math.sin(a) * L);
+      g.stroke();
+    }
   }
-  // juntas de retração
-  ctx.strokeStyle = 'rgba(35,36,38,0.55)';
-  ctx.lineWidth = 0.02;
-  for (let x = x0; x <= x1; x += 6) {
-    ctx.beginPath();
-    ctx.moveTo(x, z0);
-    ctx.lineTo(x, z1);
-    ctx.stroke();
+  // juntas de retração (cortadas: ásperas)
+  for (const [g, style, lw] of [
+    [ctx, 'rgba(35,36,38,0.55)', 0.02],
+    [rctx, `rgb(0,${R(0.85)},0)`, 0.04],
+  ] as const) {
+    g.strokeStyle = style;
+    g.lineWidth = lw;
+    for (let x = x0; x <= x1; x += 6) {
+      g.beginPath();
+      g.moveTo(x, z0);
+      g.lineTo(x, z1);
+      g.stroke();
+    }
+    for (let z = z0; z <= z1; z += 6) {
+      g.beginPath();
+      g.moveTo(x0, z);
+      g.lineTo(x1, z);
+      g.stroke();
+    }
   }
-  for (let z = z0; z <= z1; z += 6) {
-    ctx.beginPath();
-    ctx.moveTo(x0, z);
-    ctx.lineTo(x1, z);
-    ctx.stroke();
-  }
-  // faixas de circulação (amarelo) a 1,2 m das paredes
+  // faixas de circulação (amarelo) a 1,2 m das paredes (tinta de marcação, acetinada)
   ctx.strokeStyle = 'rgba(226,182,34,0.9)';
   ctx.lineWidth = 0.1;
   ctx.strokeRect(x0 + 1.2, z0 + 1.2, x1 - x0 - 2.4, z1 - z0 - 2.4);
+  rctx.strokeStyle = `rgb(0,${R(0.45)},0)`;
+  rctx.lineWidth = 0.1;
+  rctx.strokeRect(x0 + 1.2, z0 + 1.2, x1 - x0 - 2.4, z1 - z0 - 2.4);
   const tex = canvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   const geo = new THREE.PlaneGeometry(w, d, Math.ceil(w / 20), Math.ceil(d / 20));
   geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+  const rough = canvasTexture(rc, false, false);
+  rough.wrapS = rough.wrapT = THREE.ClampToEdgeWrapping;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughnessMap: rough, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set((x0 + x1) / 2, -0.005, (z0 + z1) / 2);
   mesh.receiveShadow = true;

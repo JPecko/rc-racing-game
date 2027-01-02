@@ -180,3 +180,10 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   - As luminárias continuam fora do cubo e da sonda, de propósito: o brilho de cada uma
     vem da grelha analítica, com a forma e a posição certas, sem aparecer a dobrar.
   - O SSR não precisou de mudanças.
+- **Fase 6 — piso.** O chão do pavilhão (epóxi afagado) passa de uma rugosidade de 0,55
+  igual em todo o lado a um mapa de rugosidade com base 0,3, brilhante. As manchas escuras
+  são mais polidas (0,16) e as claras mais baças (0,55). A borracha (0,7), as juntas
+  cortadas (0,85) e a tinta das faixas (0,45) são mates. Os reflexos das luminárias e das
+  paredes no chão ficam partidos, como num pavilhão a sério. O asfalto da pista já tinha a
+  trajetória emborrachada mais lisa (0,84 → ~0,6), pó e "marbles" junto às barreiras:
+  ficou como estava.
