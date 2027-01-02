@@ -14,6 +14,7 @@ import { createVehicleMesh, type VehicleMesh } from '../render/vehicleMesh';
 import { Dust } from '../render/dust';
 import { SkySystem, SUN_DIR } from '../render/sky';
 import { LightRig } from '../render/light/lightRig';
+import { findHallInfo } from '../render/light/hallLight';
 import { SkidMarks } from '../render/skidMarks';
 import { CarReflections, defaultReflectionQuality, excludeClutterFromReflections, hideFromReflections, NO_REFLECTION_LAYER, reflectionQualityFromUrl } from '../render/reflections';
 // luz fotorrealista (materiais e reflexos): intensidade da sonda, afinação dos materiais, ?matdebug
@@ -215,7 +216,7 @@ export class Game {
 
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
-    this.light.setIndoor(!!this.track.def.venue?.indoor);
+    this.light.setHall(findHallInfo(this.trackScene));
     this.light.setIndoorMix(0);
     this.hallMix = -1;
     this.carMesh = createVehicleMesh(this.track.disc, settings.color);
@@ -351,7 +352,7 @@ export class Game {
     this.timer = new LapTimer(this.track, this.taReversed);
     this.trackScene = buildTrackScene(this.track);
     this.scene.add(this.trackScene);
-    this.light.setIndoor(!!this.track.def.venue?.indoor);
+    this.light.setHall(findHallInfo(this.trackScene));
     this.light.setIndoorMix(0);
     this.hallMix = -1;
     excludeClutterFromReflections(this.scene);

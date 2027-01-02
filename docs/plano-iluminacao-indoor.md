@@ -1,0 +1,132 @@
+# Iluminação dos pavilhões — plano de implementação
+
+Pedido do utilizador (2027-01-02): refazer a luz e as sombras das partes **interiores** dos
+kartódromos, como espaço fechado, **só com luz artificial** (noite lá fora). A referência é o
+GT7 e as filmagens de kartódromos indoor a sério. Prioridade: a câmara de bordo, com reflexos
+das luminárias a passar no volante, no painel, nas luvas e na carenagem da frente.
+
+Pistas abrangidas: `kart-indoor` (pavilhão inteiro, 172 × 98 m, 13 m de pé-direito) e o
+pavilhão parcial do Montijo (`kart-montijo` e `kart-montijo-interior`, 8 m).
+
+Estado: em curso (registo por fase no fim).
+
+---
+
+## 1. Como está hoje
+
+- **Luz direta:** só o sol (`SunShadows`, com CSM e PCSS). Dentro, entra pelas 3 faixas de
+  clarabóias. As luminárias são `MeshBasicMaterial` com cor ≈ 1,0: não iluminam nada e são
+  pouco brilhantes para os reflexos.
+- **Luz indireta:** `RoomEnvironment` (a sala genérica do three) × 0,08, igual em todo o
+  pavilhão. É a luz "uniforme de armazém" que o pedido quer eliminar.
+- **Exposição:** EV100 fixo de dia (15) + adaptação do olho numa janela estreita
+  (−0,4…+0,6 EV). Não dá para os ~6 EV de diferença entre o sol e um pavilhão.
+- **Reflexos:** sonda cúbica dinâmica no kart do jogador (só no Alto) + SSR. Fora disso, o
+  ambiente global.
+- **Montijo:** `setIndoorMix(f)` troca o IBL do céu pelo da sala conforme a câmara entra.
+
+## 2. Números de referência
+
+| Grandeza | Valor alvo | De onde vem |
+|---|---|---|
+| Iluminância média na pista | 500 lx (afinável 300–750) | EN 12193: treino/competição indoor |
+| Uniformidade Emin/Emed | ≥ 0,5 na pista, menos nas zonas de boxes e nos cantos | EN 12193, classe II |
+| Temperatura de cor | LED 4000–5000 K (indoor), fluorescente 5000–6500 K (Montijo, época do mapa) | fichas técnicas |
+| Luminância das luminárias | LED high-bay ~30–60 kcd/m², tubo fluorescente ~10 kcd/m² | fichas técnicas |
+| Refletância | betão/asfalto 0,12–0,2, painel sandwich branco 0,7, chapa do teto 0,5, bloco escuro 0,1 | tabelas CIE |
+| EV100 de uma câmara indoor | ≈ 8–9 | 500 lx, K = 12,5 |
+
+Tudo fica nas unidades físicas da cena (as do sol: `UNIT`, `EV_BASE`), para o Montijo
+passar do dia para o pavilhão sem truques.
+
+## 3. Arquitetura escolhida
+
+O three só tem iluminação *forward*: cada luz a mais entra no shader de todos os materiais.
+Com 100–200 luminárias, luzes normais do three ficavam impossíveis. Por isso:
+
+1. **Grelha de luminárias no shader (luz direta).** As luminárias são dados: uma
+   `DataTexture` (posição, tamanho, direção, fluxo, cor, tipo) e uma grelha 2D no chão
+   (célula → até 8 luminárias). Cada fragmento lê só as luminárias da sua célula, como num
+   *clustered forward*. É um gancho no `ShaderChunk`, como o AO e o CSM, sem mexer em
+   materiais.
+   - Difusa: atenuação pelo inverso do quadrado (com janela) e distribuição da luminária
+     (cos^n: high-bay de feixe largo, refletor estreito, tubo lambertiano).
+   - Especular: "ponto representativo" (Karis) de luzes retangulares e de tubos. É isto que
+     dá os brilhos a correr na carenagem, no capacete e no volante, também no Médio.
+2. **Uma luz de sombra por cima (sombras dinâmicas).** É uma `DirectionalLight` vertical
+   que não ilumina nada (intensidade 0, como as cascatas): só tem mapa de sombras, à volta do
+   kart e numa cascata média. A grelha de luminárias multiplica pela visibilidade dela.
+   - Usa a penumbra física (PCSS) do CSM com um "disco" largo (~25–35°, o conjunto das
+     luminárias vistas do chão): a sombra do kart fica nítida junto aos pneus e esbatida à
+     volta; uma asna a 12 m quase não deixa marca, como na realidade.
+   - Fazem sombra: karts, pilotos, pneus e blocos, pilares, a ponte e a varanda.
+   - Não há trocas de "luz mais próxima com sombra", por isso as sombras não saltam nem
+     tremem (centro agarrado à grelha de texels, como já se faz no sol).
+3. **Luz indireta pré-calculada (GI).** É um volume de irradiância (*ambient cube*: 6
+   direções por voxel, ~2 m × 1,5 m) calculado no arranque da pista por radiosidade num
+   modelo simples do pavilhão: chão, paredes, teto, ponte, túnel e varanda, com as
+   refletâncias reais.
+   - Dá tetos escuros entre as luminárias, cantos mais escuros, o chão claro a devolver luz
+     para baixo dos karts e o túnel escuro.
+   - Substitui o `RoomEnvironment` uniforme. O GTAO do ecrã continua a escurecer só esta luz
+     indireta.
+   - Faz-se num Web Worker, com o resultado em cache por pista. O objetivo é < 300 ms.
+4. **Sondas de reflexos pré-calculadas.** No arranque, capturam-se 3 a 6 cubos HDR do
+   pavilhão já iluminado (luminárias a brilhar com a luminância certa), passados pelo PMREM.
+   - Projeção na caixa do pavilhão (*box projection*): os reflexos das luminárias ficam no
+     sítio certo e deslizam na carenagem quando o kart anda.
+   - A sonda dinâmica do kart do jogador (Alto) mantém-se e passa a ver as luminárias HDR.
+5. **Exposição por zona.** Há uma EV100 interior (~8,5) e a exterior (15). No Montijo
+   mistura-se em log pelo `hallMix`, em ~1 s, como uma câmara a entrar num pavilhão: de
+   dentro, a porta aberta vê-se estourada; de fora, o interior vê-se escuro.
+
+## 4. Fases
+
+Um commit por fase. Em cada uma: capturas antes/depois com a GPU a sério (de bordo, de
+perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da área tocada.
+
+| # | Fase | O que entra | Como se verifica |
+|---|---|---|---|
+| 1 | **Pavilhão de noite** | `LightRig` com modo `hall`: o sol não entra (clarabóias fechadas e escuras, vidro a refletir o interior; no kart-indoor lá fora é noite); EV100 interior e mistura no Montijo; luminárias com luminância física e CCT; painel `?tune` "luz · pavilhão"; primeiro IBL capturado do próprio pavilhão em vez do `RoomEnvironment` | capturas; `?lightdebug` (falsa cor) com a pista perto do cinzento médio e as luminárias no topo sem magenta |
+| 2 | **Luminárias a sério** | módulo `render/light/fixtures.ts`: tipos (LED high-bay, painel LED, régua fluorescente, projetor), fluxo, CCT, distribuição; novo traçado das luminárias por cima da pista em cada pavilhão (kart-indoor: high-bays a ~7 m; Montijo: réguas fluorescentes + LED azul nas barreiras); grelha no shader (difusa + especular) | teste headless `hall-light-test`: iluminância na linha da pista (média, Emin/Emed), túnel; capturas dos brilhos no volante e na carenagem |
+| 3 | **Sombras das luminárias** | luz de sombra vertical com PCSS largo, cascata do cockpit (braços e mãos no volante), kart, piloto, barreiras, pilares, ponte; iluminação própria do túnel (réguas LED nas paredes) | capturas: sombra por baixo do kart, pilares, túnel; sem tremer a andar (vídeo curto por CDP) |
+| 4 | **GI pré-calculada** | `render/light/hallBake.ts` (Worker): radiosidade + volume de ambient cube em textura 3D; gancho no `lights_fragment_maps`; tempo do bake e cache | teste headless do bake (energia conservada, túnel mais escuro, teto entre luminárias mais escuro, cantos); capturas com e sem (`?fx=-hallGI`) |
+| 5 | **Reflexos** | sondas na caixa do pavilhão, escolha por proximidade com mistura suave; sonda dinâmica do jogador com as luminárias HDR; afinar SSR no interior (carroçaria, viseira, vidro do painel, metal) | capturas de bordo a passar por baixo de uma fila de luminárias (3–4 frames seguidos) |
+| 6 | **Piso** | asfalto indoor e betão afagado: rugosidade variável (mapa procedural), linha de borracha mais escura e mais lisa (brilho ténue), marcas de pneus, juntas e imperfeições; os brilhos das luminárias no chão (SSR + sonda) | capturas rasantes de bordo; `surface-test` não muda (é só render) |
+| 7 | **Atmosfera e câmara** | neblina ténue com dispersão nos cones das luminárias (pós-processo analítico sobre a profundidade, só as luminárias perto); pó no ar a cintilar debaixo das luzes; *bloom* físico de pouca energia (só as fontes, sem halo geral); afinação da adaptação e da cor; luz do dia a entrar pelo portão do Montijo (sol + céu pela abertura) | capturas; falsa cor; tempo de frame |
+| 8 | **Níveis e desempenho** | política por nível: Baixo (grelha só difusa, GI, sem sombra das luminárias), Médio (+ especular, + sombra), Alto (tudo); novos ids FX (`hallLights`, `hallShadows`, `hallGI`, `hallProbes`, `hallHaze`); medir fps nas duas pistas; suite completa + build | fps antes/depois; suite completa |
+
+## 5. Decisões tomadas por omissão (confirmar)
+
+- **Noite lá fora no kart-indoor:** as clarabóias ficam escuras (noite). Alternativa: cobertura
+  cega, sem clarabóias.
+- **Montijo:** o exterior continua de dia. Só o pavilhão passa a luz artificial, e a luz do dia
+  entra pelo portão (o último ponto do pedido). Um "modo noite" geral (Montijo de noite, com o
+  LED roxo da `hero.jpg`) fica como extra, fora deste plano.
+- **Montijo, tipo de luz:** réguas fluorescentes frias (a época do mapa, 2022), com a fita LED
+  azul das barreiras a dar alguma luz ao chão junto a elas.
+- **Pilotos e karts dos outros** (fantasmas, online) recebem a luz da grelha e a GI, mas sem
+  sonda dinâmica própria (como hoje).
+
+## 6. Riscos
+
+- **Custo no shader:** a grelha lê até 8 luminárias por fragmento. Se pesar no Médio, baixa
+  para 4 e usa a GI para o resto.
+- **Bake no arranque:** se passar de ~300 ms, reduz a resolução do volume ou guarda-o em
+  IndexedDB.
+- **Sombra vertical única:** sob uma fila de luminárias, um kart real tem 2 ou 3 sombras
+  fracas, e aqui vai haver uma só, esbatida. Aceitável; se não convencer, junta-se uma
+  segunda luz de sombra inclinada só na cascata do kart.
+- **Reflexos nos karts dos outros:** sem sonda própria, usam as sondas fixas (box projection).
+  Ficam bem a média distância; de perto notam-se menos do que os do kart do jogador.
+
+## 7. Registo
+
+- **Fase 1 — pavilhão de noite.** `light/hallLight.ts` (descrição `HallInfo` que os construtores
+  dos pavilhões anexam, materiais das luminárias, CCT, luminância calibrada para `HALL.lux`),
+  `light/hallEnv.ts` (IBL do próprio pavilhão em vez do `RoomEnvironment`), `light/hallShader.ts`
+  (gancho comum; por agora só a escala dos emissivos). `LightRig.setHall`: sol apagado num
+  pavilhão inteiro, EV100 interior 8,6 (mistura pela posição no Montijo), neblina interior, a
+  adaptação do olho com a referência escalada. Clarabóias fechadas (placas escuras). Fita LED
+  das barreiras com luminância física (900 cd/m²). Luminárias: kart-indoor 4500 K, Montijo
+  (réguas) 5800 K, ~45 kcd/m² para 500 lx.

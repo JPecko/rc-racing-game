@@ -6,6 +6,7 @@ import { FacBuilder, type V3 } from './builder';
 import { buildCrowd, type Spectator } from './crowd';
 import { buildProps, type PropSpot } from './props';
 import { SignAtlas } from './signs';
+import { attachHallInfo, lampMaterial, type HallLamp } from '../light/hallLight';
 
 type Hall = NonNullable<EnvPlan['indoor']>;
 
@@ -16,8 +17,9 @@ type Hall = NonNullable<EnvPlan['indoor']>;
  * chão), luminárias LED penduradas, faixas publicitárias nas paredes, a varanda do bar
  * (com público) a meio da parede norte e uma zona de boxes com karts nos cavaletes.
  *
- * As paredes e a cobertura fazem sombra: dentro, a luz é a do céu (ambiente) e a das
- * clarabóias, como num pavilhão a sério.
+ * É de noite e o pavilhão está fechado: as clarabóias são placas de policarbonato escuras
+ * (lá fora não há luz) e toda a luz vem das luminárias (light/hallLight.ts, que recebe a
+ * descrição do que aqui se constrói em `HallInfo`).
  */
 export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
   const g = new THREE.Group();
@@ -81,35 +83,32 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
     b.box('paint', (x0 + x1) / 2, RIDGE - 0.02, z, x1 - x0, 0.16, 0.1, 0, '#8d939b');
   }
 
-  // --- cobertura: chapa (por baixo e por cima) com três faixas de clarabóias ao longo do pavilhão
+  // --- cobertura: chapa (por baixo e por cima), inteira; as três faixas de clarabóias são
+  // placas de policarbonato alveolar por baixo da chapa, escuras à noite (brilham só com o
+  // reflexo das luminárias)
   const skyW = 3.2;
   const skyZ = [0.25, 0.5, 0.75].map((f) => z0 + span * f);
-  const cuts = [z0, ...skyZ.flatMap((z) => [z - skyW / 2, z + skyW / 2]), z1];
-  for (let c = 0; c + 1 < cuts.length; c += 2) {
-    const za = cuts[c], zb = cuts[c + 1];
-    const y = RIDGE + 0.08;
-    // por baixo: chapa perfilada lacada (não metálica: refletia o verde do céu de fora)
-    b.face('render', [x0, y, za], [x1, y, za], [x1, y, zb], [x0, y, zb], [0, -1, 0], '#e6e7e8', [1, 0, 0], [0, 0, 1], [x0, y, za]);
-    b.face('roofSheet', [x0, y + 0.12, za], [x1, y + 0.12, za], [x1, y + 0.12, zb], [x0, y + 0.12, zb], UP, '#9ea3a8', [1, 0, 0], [0, 0, 1], [x0, y, za]);
-  }
-  const glass = new THREE.Group();
   {
-    const geo = new THREE.BufferGeometry();
+    const y = RIDGE + 0.08;
+    b.face('render', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [0, -1, 0], '#e6e7e8', [1, 0, 0], [0, 0, 1], [x0, y, z0]);
+    b.face('roofSheet', [x0, y + 0.12, z0], [x1, y + 0.12, z0], [x1, y + 0.12, z1], [x0, y + 0.12, z1], UP, '#9ea3a8', [1, 0, 0], [0, 0, 1], [x0, y, z0]);
     const p: number[] = [];
     for (const z of skyZ) {
-      const y = RIDGE + 0.15;
+      const yy = RIDGE + 0.06;
       const a = z - skyW / 2, c = z + skyW / 2;
-      p.push(x0, y, a, x1, y, c, x1, y, a, x0, y, a, x0, y, c, x1, y, c);
+      p.push(x0, yy, a, x1, yy, c, x1, yy, a, x0, yy, a, x0, yy, c, x1, yy, c);
     }
+    const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dfe9ee', transparent: true, opacity: 0.35, roughness: 0.2, side: THREE.DoubleSide, depthWrite: false }));
-    glass.add(m);
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#1a2026', roughness: 0.25, metalness: 0, side: THREE.DoubleSide }));
+    m.name = 'claraboias';
+    g.add(m);
   }
-  g.add(glass);
 
   // --- luminárias LED penduradas (corpo escuro, face de baixo a acender)
   const lamps: THREE.Matrix4[] = [];
+  const hallLamps: HallLamp[] = [];
   for (let k = 0; k < bays; k++) {
     const x = x0 + ((x1 - x0) * (k + 0.5)) / bays;
     for (let p = 1; p < panels; p += 2) {
@@ -118,11 +117,12 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
       b.box('paint', x, H - 0.55, z, 1.3, 0.12, 0.5, 0, '#2d3034', undefined, false);
       b.cyl('metal', x, H - 0.25, z, 0.015, 0.5, '#9da2a8', 0, 0, 0, 6, false);
       lamps.push(new THREE.Matrix4().makeTranslation(x, H - 0.62, z));
+      hallLamps.push({ x, y: H - 0.63, z, sx: 1.2, sz: 0.42, rot: 0, kind: 'ledBay' });
     }
   }
   {
     const geo = new THREE.BoxGeometry(1.2, 0.02, 0.42);
-    const mat = new THREE.MeshBasicMaterial({ color: '#fff8e6' });
+    const mat = lampMaterial();
     const im = new THREE.InstancedMesh(geo, mat, lamps.length);
     lamps.forEach((m, i) => im.setMatrixAt(i, m));
     im.name = 'luminarias';
@@ -193,6 +193,20 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
   const s = signs.build();
   if (s) g.add(s);
   g.add(buildProps(spots));
+  attachHallInfo(g, {
+    kind: 'full',
+    cx: (x0 + x1) / 2,
+    cz: (z0 + z1) / 2,
+    rot: 0,
+    w: x1 - x0,
+    d: z1 - z0,
+    eaves: H,
+    ridge: RIDGE,
+    wallBand: 2.4,
+    cct: 4500,
+    albedo: { floor: 0.14, wallLow: 0.05, wallHigh: 0.65, ceiling: 0.7 },
+    lamps: hallLamps,
+  });
   return g;
 }
 

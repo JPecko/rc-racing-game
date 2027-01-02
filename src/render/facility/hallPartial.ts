@@ -5,6 +5,7 @@ import { FacBuilder, type V3 } from './builder';
 import { SignAtlas } from './signs';
 import { buildProps, type PropSpot } from './props';
 import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
+import { attachHallInfo, lampMaterial, type HallLamp } from '../light/hallLight';
 
 /**
  * Pavilhão por onde só passa parte da pista (TrackVenue.hall), como no Montijo:
@@ -137,31 +138,32 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
   }
   for (let p = 0; p <= panels; p++) b.box('paint', W / 2, RIDGE - 0.02, (span * p) / panels, W, 0.14, 0.1, 0, '#8d939b');
 
-  // --- cobertura: chapa com três faixas de clarabóias ao longo de u
+  // --- cobertura: chapa inteira; as faixas de clarabóias são placas escuras por baixo dela
+  // (o pavilhão é fechado: dentro só há luz artificial e a do dia que entra pelos portões)
   const skyW = 2.6;
   const skyV = [0.22, 0.5, 0.78].map((f) => span * f);
-  const vcuts = [0, ...skyV.flatMap((v) => [v - skyW / 2, v + skyW / 2]), span];
-  for (let c = 0; c + 1 < vcuts.length; c += 2) {
-    const va = vcuts[c], vb = vcuts[c + 1];
-    const y = RIDGE + 0.08;
-    b.face('render', [0, y, va], [W, y, va], [W, y, vb], [0, y, vb], [0, -1, 0], '#e4e5e6', [1, 0, 0], [0, 0, 1], [0, y, va]);
-    b.face('roofSheet', [0, y + 0.12, va], [W, y + 0.12, va], [W, y + 0.12, vb], [0, y + 0.12, vb], UP, '#c8cbce', [1, 0, 0], [0, 0, 1], [0, y, va]);
-  }
   {
+    const y = RIDGE + 0.08;
+    b.face('render', [0, y, 0], [W, y, 0], [W, y, span], [0, y, span], [0, -1, 0], '#e4e5e6', [1, 0, 0], [0, 0, 1], [0, y, 0]);
+    b.face('roofSheet', [0, y + 0.12, 0], [W, y + 0.12, 0], [W, y + 0.12, span], [0, y + 0.12, span], UP, '#c8cbce', [1, 0, 0], [0, 0, 1], [0, y, 0]);
     const p: number[] = [];
     for (const v of skyV) {
-      const y = RIDGE + 0.15;
+      const yy = RIDGE + 0.06;
       const a = v - skyW / 2, c = v + skyW / 2;
-      p.push(0, y, a, W, y, c, W, y, a, 0, y, a, 0, y, c, W, y, c);
+      p.push(0, yy, a, W, yy, c, W, yy, a, 0, yy, a, 0, yy, c, W, yy, c);
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     geo.computeVertexNormals();
-    g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#dfe9ee', transparent: true, opacity: 0.35, roughness: 0.2, side: THREE.DoubleSide, depthWrite: false })));
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#2a3036', roughness: 0.3, side: THREE.DoubleSide }));
+    m.name = 'claraboias';
+    g.add(m);
   }
 
   // --- luminárias (réguas fluorescentes, luz fria) em filas ao longo de u
   const lamps: THREE.Matrix4[] = [];
+  const hallLamps: HallLamp[] = [];
+  const rotY = hallRotation(h);
   for (let k = 0; k < bays; k++) {
     const u = (W * (k + 0.5)) / bays;
     for (let v = 6; v < span - 3; v += 8) {
@@ -169,10 +171,12 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
       b.box('paint', u, H - 0.5, v, 1.6, 0.1, 0.35, 0, '#2d3034', undefined, false);
       b.cyl('metal', u, H - 0.22, v, 0.012, 0.45, '#9da2a8', 0, 0, 0, 6, false);
       lamps.push(new THREE.Matrix4().makeTranslation(u, H - 0.56, v));
+      const [wx, wz] = hallWorld(h, u, v);
+      hallLamps.push({ x: wx, y: H - 0.57, z: wz, sx: 1.5, sz: 0.28, rot: rotY, kind: 'tube' });
     }
   }
   {
-    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.02, 0.28), new THREE.MeshBasicMaterial({ color: '#eef4ff' }), lamps.length);
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.02, 0.28), lampMaterial(), lamps.length);
     lamps.forEach((m, i) => im.setMatrixAt(i, m));
     im.name = 'luminarias';
     g.add(im);
@@ -290,6 +294,21 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
   out.name = 'pavilhao-parcial';
   out.add(g);
   if (spots.length) out.add(buildProps(spots));
+  const [cx, cz] = hallWorld(h, W / 2, D / 2);
+  attachHallInfo(out, {
+    kind: 'partial',
+    cx,
+    cz,
+    rot: rotY,
+    w: W,
+    d: D,
+    eaves: H,
+    ridge: RIDGE,
+    wallBand: 2.4,
+    cct: 5800,
+    albedo: { floor: 0.16, wallLow: 0.05, wallHigh: 0.6, ceiling: 0.7 },
+    lamps: hallLamps,
+  });
   return out;
 }
 

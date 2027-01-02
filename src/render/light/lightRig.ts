@@ -1,11 +1,14 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { tune, type TuneParam } from '../kart/tuning';
 import { SUN_DIR, type SkySystem } from '../sky';
 import { buildSkyTable, DEFAULT_ATMOSPHERE, EV_BASE, luminance, sunLight, UNIT, whiteBalanceGains, type AtmosphereParams, type SkyTable } from './atmosphere';
 import { CLASSIC_FOG, installAerialPerspective } from './aerial';
 import { afternoonHourFor } from './solar';
 import { installToneMapping } from './toneMapping';
+import { HALL, HALL_REBUILD, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
+import { buildHallEnvironment } from './hallEnv';
+import { HL, installHallShader } from './hallShader';
+import { ADAPT_KEY_SCALE } from '../post/eyeAdaptation';
 
 /**
  * Luz natural toda a partir da mesma atmosfera (atmosphere.ts):
@@ -47,8 +50,6 @@ const T = {
 };
 
 /** os parâmetros que obrigam a refazer o céu (os outros leem-se em cada frame) */
-/** pista coberta: intensidade do ambiente de sala (RoomEnvironment) nas unidades da cena */
-const INDOOR_IBL = tune('luz · IBL', 'pavilhão (ambiente de sala)', 0.08, 0, 1, 0.005);
 /**
  * pavilhão parcial: fração do céu que ainda ilumina à porta, quando o ambiente passa do céu
  * para o de sala (a troca faz-se aí, com as duas luzes parecidas)
@@ -71,6 +72,8 @@ export interface LightSummary {
   exposure: number;
   /** ms para refazer a tabela do céu + o PMREM (CPU) */
   rebuildMs: number;
+  /** luminância das luminárias do pavilhão (cd/m²), se houver */
+  hallLampCdM2?: number;
 }
 
 function scaleTable(t: SkyTable, wb: [number, number, number]): SkyTable {
@@ -99,6 +102,7 @@ export class LightRig {
     private readonly sky: SkySystem,
     private readonly sun: THREE.DirectionalLight,
   ) {
+    installHallShader();
     renderer.toneMapping = installToneMapping();
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.rebuild(true);
@@ -130,6 +134,7 @@ export class LightRig {
 
     // sol: iluminância normal ao sol (lx → unidades da cena), cor física × balanço de brancos
     const sunE = sl.lux * UNIT * T.sunScale.value;
+    this.sunLux = sl.lux * T.sunScale.value;
     const sc = sl.color.map((c, k) => c * wb[k]);
     const sl2 = luminance(sc);
     this.sun.color.setRGB(sc[0] / sl2, sc[1] / sl2, sc[2] / sl2, THREE.LinearSRGBColorSpace);
@@ -142,10 +147,8 @@ export class LightRig {
     this.sky.setTable(table, p.mieG, disc, cloudSun);
     this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
     this.skyEnv = this.scene.environment;
-    if (this.indoor && this.roomEnv) {
-      this.scene.environment = this.roomEnv.texture;
-      this.scene.environmentIntensity = INDOOR_IBL.value;
-    } else if (this.mix > 0) this.applyMix();
+    this.sunBase = sunE;
+    this.applyMix();
 
     // neblina física (perspetiva aérea)
     if (first) {
@@ -178,94 +181,136 @@ export class LightRig {
     if (!(fog instanceof THREE.Fog) || CLASSIC_FOG || !this.table) return;
     const t = this.table;
     // β total a 550 nm pela visibilidade (Koschmieder: 3,912 / V), sem o Rayleigh
-    const beta = Math.max(0, 3.912 / (T.visibility.value * 1000) - 13.558e-6);
+    const betaOut = Math.max(0, 3.912 / (T.visibility.value * 1000) - 13.558e-6);
     // luz do céu dispersa (isotrópica): média da esfera = metade céu (E/π) e metade chão (ρ·E/π)
     const a = (k: number) => 0.5 * (t.skyIrradiance[k] / Math.PI) + (0.5 * T.groundAlbedo.value * (t.sunIrradiance[k] + t.skyIrradiance[k])) / Math.PI;
-    fog.color.setRGB(a(0), a(1), a(2), THREE.LinearSRGBColorSpace);
-    fog.near = beta;
-    fog.far = this.sun.intensity;
+    // dentro do pavilhão: uma neblina fina (pó, fumo) iluminada pelas luminárias, sem céu nem sol
+    const f = this.hall ? this.mix : 0;
+    const betaIn = Math.max(0, 3.912 / (HALL.visibility.value * 1000) - 13.558e-6);
+    const hazeIn = this.hallHaze;
+    const tint = this.hallTint;
+    // o céu e o sol (centenas de vezes mais claros do que o pavilhão) só contam até meio da
+    // porta: a neblina é a do sítio onde está a câmara
+    const out = Math.max(0, 1 - 2 * f);
+    const c = (k: number) => a(k) * out + hazeIn * tint[k] * f;
+    fog.color.setRGB(c(0), c(1), c(2), THREE.LinearSRGBColorSpace);
+    fog.near = betaOut * (1 - f) + betaIn * f;
+    fog.far = this.sun.intensity * out;
   }
 
   /** exposição da câmara: EV100 fixo (as unidades da cena já estão em EV_BASE) + compensação */
   private exposure(): number {
-    return Math.pow(2, EV_BASE - T.ev100.value + T.compensation.value);
+    return Math.pow(2, EV_BASE - this.ev100() + T.compensation.value);
+  }
+
+  /** EV100 da câmara: a de dia lá fora, a do pavilhão lá dentro (mistura em log pela posição) */
+  private ev100(): number {
+    const f = this.hall ? this.mix : 0;
+    return T.ev100.value + (HALL.ev100.value - T.ev100.value) * f;
   }
 
   /**
-   * Pista coberta: a luz ambiente (IBL) passa a ser a de uma sala (RoomEnvironment: paredes
-   * claras e painéis de luz por cima) em vez do céu com o chão verde — dentro de um pavilhão,
-   * as faces viradas para baixo não apanham o verde da relva nem o chão o azul do céu. O sol
-   * continua (entra pelas clarabóias); a exposição automática compensa a luz mais fraca.
+   * Pavilhão da pista (facility/*: HallInfo) ou null ao ar livre. Dentro, só há luz
+   * artificial: as luminárias acendem-se com a luminância física (para `HALL.lux` na pista),
+   * o ambiente (IBL) passa a ser o do próprio pavilhão (hallEnv.ts), a câmara passa à EV100
+   * de um pavilhão e a neblina à do ar lá dentro. Num pavilhão inteiro o sol apaga-se (noite
+   * lá fora); num parcial continua lá fora e a cobertura tapa-o lá dentro.
    */
-  setIndoor(on: boolean): void {
-    if (on === this.indoor) return;
-    this.indoor = on;
-    if (!on) {
-      this.roomEnv?.dispose();
-      this.roomEnv = null;
-      this.mix = 0;
-      this.sky.applyEnvironment(this.renderer, this.scene, T.iblIntensity.value);
-      this.skyEnv = this.scene.environment;
-      return;
-    }
-    this.buildRoomEnv();
-    this.scene.environment = this.roomEnv!.texture;
-    this.scene.environmentIntensity = INDOOR_IBL.value;
+  setHall(info: HallInfo | null): void {
+    if (info === this.hall) return;
+    this.hallEnv?.dispose();
+    this.hallEnv = null;
+    this.hall = info;
+    this.mix = info?.kind === 'full' ? 1 : 0;
+    if (info) this.buildHall();
+    this.applyMix();
   }
 
   /**
-   * Pavilhão parcial (TrackVenue.hall): 0 = fora (céu), 1 = dentro (ambiente de sala). Até
-   * meio o céu vai-se atenuando (as paredes e a cobertura tapam-no); daí para dentro é a sala.
-   * A adaptação do olho (post/eyeAdaptation) trata da exposição.
+   * Pavilhão parcial: 0 = fora (céu), 1 = dentro (ambiente do pavilhão). Até meio o céu
+   * vai-se atenuando (as paredes e a cobertura tapam-no); daí para dentro é o pavilhão.
    */
   setIndoorMix(f: number): void {
-    if (this.indoor) return;
+    if (!this.hall || this.hall.kind === 'full') return;
     const v = Math.max(0, Math.min(1, f));
     if (Math.abs(v - this.mix) < 1e-3 && !(v === 0 && this.mix !== 0)) return;
     this.mix = v;
     this.applyMix();
   }
 
+  /** quanto a câmara está dentro de um pavilhão (0–1) */
+  get indoorMix(): number {
+    return this.hall ? this.mix : 0;
+  }
+
   private applyMix(): void {
-    const f = this.mix;
+    const f = this.hall ? this.mix : 0;
+    // o sol: num pavilhão inteiro é noite
+    this.sun.intensity = this.hall?.kind === 'full' ? 0 : this.sunBase;
+    if (!this.hall || !this.hallEnv) {
+      this.scene.environment = this.skyEnv;
+      this.scene.environmentIntensity = T.iblIntensity.value;
+      return;
+    }
     if (f >= 0.5) {
-      if (!this.roomEnv) this.buildRoomEnv();
-      this.scene.environment = this.roomEnv!.texture;
-      // à porta, a sala recebe ainda um pouco mais de luz (a que entra pela abertura)
-      this.scene.environmentIntensity = INDOOR_IBL.value * (1 + (1 - f) * 2 * 0.6);
+      this.scene.environment = this.hallEnv.texture;
+      // à porta entra ainda um pouco da luz do dia (de dentro, a abertura é muito mais clara)
+      this.scene.environmentIntensity = 1 + (1 - f) * 2 * this.doorBoost;
     } else {
       this.scene.environment = this.skyEnv;
       this.scene.environmentIntensity = T.iblIntensity.value * (1 + (DOOR_SKY.value - 1) * f * 2);
     }
   }
 
-  private buildRoomEnv(): void {
-    if (this.roomEnv) return;
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const room = new RoomEnvironment();
-    // as paredes da sala são MeshLambertMaterial: sem o AO/SSR do gancho de luz (aoHook.ts), que
-    // usa vViewPosition e o Lambert deste three não declara (o shader não compilava)
-    room.traverse((o) => {
-      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (m) {
-        m.defines = { ...m.defines, LB_NO_AO: '' };
-        m.needsUpdate = true;
-      }
-    });
-    this.roomEnv = pmrem.fromScene(room, 0.04);
-    room.dispose();
-    pmrem.dispose();
+  /** acende as luminárias e refaz o ambiente do pavilhão (no arranque e quando os parâmetros mudam) */
+  private buildHall(): void {
+    const info = this.hall;
+    if (!info) return;
+    this.hallSig = HALL_REBUILD.map((p) => p.value).join(',');
+    const lux = HALL.lux.value;
+    const lum = lampLuminanceFor(info, lux);
+    const tint = lampTint(info);
+    this.hallTint = tint;
+    setLampRadiance(lum * UNIT, tint);
+    const rad = surfaceRadiance(info, lux);
+    // a neblina dispersa a luz média do pavilhão (chão e paredes): ~ E/π × um albedo médio
+    this.hallHaze = (lux * 0.12 * UNIT) / Math.PI;
+    // a luz do dia à porta: quanto mais clara do que o pavilhão (em fração, limitada)
+    this.doorBoost = Math.min(2, (0.3 * this.sunLux) / Math.max(1, lux) / 60);
+    this.hallEnv?.dispose();
+    const eye = new THREE.Vector3(info.cx, 1.2, info.cz);
+    this.hallEnv = buildHallEnvironment(this.renderer, info, rad, lum * UNIT, tint, eye);
+    this.hallLum = lum;
+    if (this.summary) this.summary.hallLampCdM2 = Math.round(lum);
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lightdebug')) {
+      console.log('LUZ pavilhão', JSON.stringify({ kind: info.kind, lamps: info.lamps.length, lux, lampCdM2: Math.round(lum), cct: info.cct }));
+    }
   }
-  private indoor = false;
-  /** pavilhão parcial: quanto a câmara está dentro (0–1) */
+
+  private hall: HallInfo | null = null;
+  private hallEnv: THREE.WebGLRenderTarget | null = null;
+  private hallSig = '';
+  private hallTint: [number, number, number] = [1, 1, 1];
+  private hallHaze = 0;
+  /** luminância das luminárias (cd/m²) */
+  hallLum = 0;
+  private doorBoost = 0.6;
+  private sunBase = 0;
+  private sunLux = 0;
+  /** pavilhão parcial: quanto a câmara está dentro (0–1); inteiro: 1 */
   private mix = 0;
   private skyEnv: THREE.Texture | null = null;
-  private roomEnv: THREE.WebGLRenderTarget | null = null;
 
   /** em cada frame: exposição e neblina ao vivo; o céu refaz-se se os parâmetros mudaram */
   update(): void {
     this.renderer.toneMappingExposure = this.exposure();
+    // a adaptação do olho mede a luz relativa à exposição da câmara (dentro: muito menos luz)
+    const dEv = this.ev100() - T.ev100.value;
+    ADAPT_KEY_SCALE.value = Math.pow(2, dEv);
+    // emissivos (afinados para o dia): dentro ficam mais fortes do que lá fora, mas não 80×
+    HL.info[0] = Math.pow(2, dEv * 0.8);
     this.applyFog();
+    if (this.hall && HALL_REBUILD.map((p) => p.value).join(',') !== this.hallSig) this.buildHall();
     const sig = REBUILD.map((p) => p.value).join(',');
     if (sig !== this.signature) {
       const now = performance.now();

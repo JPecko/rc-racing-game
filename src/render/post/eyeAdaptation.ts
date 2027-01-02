@@ -36,6 +36,13 @@ const P = {
   tauClose: tune('luz · exposição', 'adaptação: fechar ao sol (s)', 0.8, 0.1, 6, 0.05),
 };
 
+/**
+ * Escala da luminância de referência, posta pela LightRig: a referência é a de uma cena ao
+ * sol com a EV100 de dia; com a câmara a outra EV100 (num pavilhão) a referência desce na
+ * mesma proporção (2^(EV − EV de dia)).
+ */
+export const ADAPT_KEY_SCALE = { value: 1 };
+
 /** ?lightdebug: luminância em falsa cor */
 export const LIGHT_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('lightdebug');
 
@@ -171,7 +178,7 @@ export class EyeAdaptationPass extends Pass {
     const dt = Math.max(0, Math.min(0.25, this.dt));
     a.tAvg.value = src.texture;
     a.tPrev.value = this.adaptRT[this.cur].texture;
-    a.key.value = P.key.value;
+    a.key.value = P.key.value * ADAPT_KEY_SCALE.value;
     a.strength.value = P.strength.value;
     a.minE.value = Math.pow(2, P.minEV.value);
     a.maxE.value = Math.pow(2, P.maxEV.value);

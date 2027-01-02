@@ -3,6 +3,7 @@ import type { Track } from '../track/track';
 import { mulberry32 } from './textures';
 import { raceSpeed } from './trackWear';
 import { hallLocal } from '../track/hall';
+import { emitterMaterial } from './light/hallLight';
 
 /**
  * Parede de pneus de um kartódromo, pneu a pneu: pneus de automóvel velhos deitados
@@ -363,7 +364,7 @@ function buildPvcWall(track: Track, sign: 1 | -1): THREE.Group | null {
   // plástico rotomoldado: acetinado
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.55 });
   const blocks = new THREE.InstancedMesh(geo, mat, cols.length);
-  const led = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.025, L), new THREE.MeshBasicMaterial({ color: '#3d8bff' }), cols.length);
+  const led = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.025, L), emitterMaterial('#3d8bff', 900), cols.length);
   const orange = new THREE.Color('#e06a22');
   const grey = new THREE.Color('#7d8287');
   const m = new THREE.Matrix4();
