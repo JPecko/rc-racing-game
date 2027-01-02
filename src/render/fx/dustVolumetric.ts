@@ -37,6 +37,15 @@ const D = 4; // alpha, semente, altura do chão, idade (s)
  * as nuvens esbatem-se quando estão muito perto da câmara ou quando ocupam mais
  * de ~1/3 da altura do ecrã, e as mortas colapsam no vertex shader (zero píxeis).
  */
+/**
+ * A luz do sítio, escrita pela LightRig: as cores acima estão afinadas para o dia. Num
+ * pavilhão a luz vem das luminárias, por cima, com a cor delas e muito menos intensa do que
+ * o sol. `scale` = luz do sítio / luz do dia (com a cor das luminárias); `overhead` faz vir a
+ * luz de cima em vez do sol.
+ */
+export const DUST_LIGHT = { scale: new THREE.Color(1, 1, 1), overhead: false };
+const UP = new THREE.Vector3(0, 1, 0);
+
 export class VolumetricDust {
   readonly mesh: THREE.Mesh;
   private readonly pos = new Float32Array(MAX * P);
@@ -79,6 +88,7 @@ export class VolumetricDust {
         skyColor: { value: new THREE.Color('#d6e8ff').multiplyScalar(0.8) },
         // luz que vem do chão: terra (acastanhada), para o pó não ficar esverdeado por baixo
         groundColor: { value: new THREE.Color('#5c5242').multiplyScalar(0.55) },
+        lightScale: { value: DUST_LIGHT.scale },
       },
       vertexShader: /* glsl */ `
         attribute vec4 iPos;
@@ -126,6 +136,7 @@ export class VolumetricDust {
         uniform vec3 sunColor;
         uniform vec3 skyColor;
         uniform vec3 groundColor;
+        uniform vec3 lightScale;
         varying vec2 vUv;
         varying vec3 vColor;
         varying vec3 vView;
@@ -184,7 +195,7 @@ export class VolumetricDust {
           float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5) * 0.0796;
           float forward = hg * (1.0 - thick * 0.6) * 9.0;
 
-          vec3 c = vColor * (amb + sunColor * lit) + vColor * sunColor * forward;
+          vec3 c = ( vColor * (amb + sunColor * lit) + vColor * sunColor * forward ) * lightScale;
 
           // partícula suave: some onde a esfera entra no chão
           float soft = smoothstep(0.0, max(0.05, vRadius * 0.55), vAboveGround + z * vRadius * 0.4);
@@ -198,7 +209,7 @@ export class VolumetricDust {
     this.mesh.frustumCulled = false;
     // sol em espaço de vista, por câmara (também serve a câmara do replay/estádio)
     this.mesh.onBeforeRender = (_r, _s, camera) => {
-      this.sunView.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);
+      this.sunView.copy(DUST_LIGHT.overhead ? UP : SUN_DIR).transformDirection(camera.matrixWorldInverse);
       (this.mat.uniforms.sunView.value as THREE.Vector3).copy(this.sunView);
     };
   }

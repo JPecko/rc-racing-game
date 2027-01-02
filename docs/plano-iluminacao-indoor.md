@@ -187,3 +187,17 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   paredes no chão ficam partidos, como num pavilhão a sério. O asfalto da pista já tinha a
   trajetória emborrachada mais lisa (0,84 → ~0,6), pó e "marbles" junto às barreiras:
   ficou como estava.
+- **Fase 7 — atmosfera e câmara.**
+  - **Brilho das fontes.** Novo `post/hallBloom.ts`, só dentro dos pavilhões (o exterior
+    continua sem bloom). O limiar é relativo à exposição (12× o branco), por isso só as
+    luminárias passam. A energia é pouca (0,004, raio 0,15): um 0,035 fazia um véu geral,
+    porque as fontes estão ~2500× acima do branco. No Montijo acende com a mistura
+    interior/exterior.
+  - **Pó, fumo e detritos.** Tinham as cores do dia fixas no código e dentro ficavam ~85×
+    claros demais, iluminados de lado pelo "sol". Agora seguem a luz do sítio
+    (`DUST_LIGHT`: luz do pavilhão / luz do dia, com a cor das luminárias) e, dentro, a
+    luz vem de cima.
+  - **O que não foi preciso fazer.** A neblina nos cones das luminárias ficou a da névoa da
+    fase 1: um passo volumétrico próprio custava mais do que se nota a 500 lx. A luz do dia
+    pelo portão do Montijo já vinha da fase 1.
+  - Novo id FX `hallHaze` (Alto).

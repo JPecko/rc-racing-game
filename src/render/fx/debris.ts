@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DUST_LIGHT } from './dustVolumetric';
 import type { Surface } from '../../physics/surfaces';
 import { tune } from '../kart/tuning';
 
@@ -96,7 +97,7 @@ export class Debris {
     this.geo.setAttribute('psize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('shape', new THREE.BufferAttribute(this.shape, 2).setUsage(THREE.DynamicDrawUsage));
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { scale: { value: 600 } },
+      uniforms: { scale: { value: 600 }, lightScale: { value: DUST_LIGHT.scale } },
       vertexColors: true,
       vertexShader: /* glsl */ `
         uniform float scale;
@@ -113,6 +114,7 @@ export class Debris {
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
+        uniform vec3 lightScale; // a luz do sítio (fx/dustVolumetric.ts: DUST_LIGHT)
         varying vec3 vColor;
         varying vec2 vShape;
         void main() {
@@ -130,7 +132,7 @@ export class Debris {
             // luz de cima: o lado de baixo do torrão/pedra mais escuro
             shade = 1.05 - 0.6 * max(0.0, p.y + 0.1);
           }
-          gl_FragColor = vec4(vColor * shade, 1.0);
+          gl_FragColor = vec4(vColor * shade * lightScale, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,

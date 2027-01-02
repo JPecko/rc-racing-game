@@ -31,9 +31,10 @@ export type FxId =
   | 'terrain'
   | 'groundDetail'
   | 'groundDamage'
-  | 'hallGI';
+  | 'hallGI'
+  | 'hallHaze';
 
-export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage', 'hallGI'];
+export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage', 'hallGI', 'hallHaze'];
 
 export const FX_LABELS: Record<FxId, string> = {
   pom: 'Relevo do piso (parallax occlusion mapping)',
@@ -56,6 +57,7 @@ export const FX_LABELS: Record<FxId, string> = {
   groundDetail: 'Chão em PBR: terra, pedras, zonas secas e transições suaves',
   groundDamage: 'Estragos dos pneus na relva e na terra (sulcos, relva arrancada)',
   hallGI: 'Pavilhões: luz indireta tapada pela ponte, túnel e varanda',
+  hallHaze: 'Pavilhões: brilho à volta das luminárias',
 };
 
 export type GraphicsLevel = 'high' | 'medium' | 'low';

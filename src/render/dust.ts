@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DUST_LIGHT } from './fx/dustVolumetric';
 import type { Surface } from '../physics/surfaces';
 import { FX } from './fx/settings';
 import { VolumetricDust } from './fx/dustVolumetric';
@@ -46,7 +47,7 @@ export class Dust {
     this.mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { scale: { value: 600 }, light: { value: 1.25 } },
+      uniforms: { scale: { value: 600 }, light: { value: 1.25 }, lightScale: { value: DUST_LIGHT.scale } },
       vertexShader: /* glsl */ `
         attribute float alpha;
         attribute float size;
@@ -65,6 +66,7 @@ export class Dust {
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
+        uniform vec3 lightScale; // a luz do sítio (fx/dustVolumetric.ts: DUST_LIGHT)
         uniform float light;
         varying float vAlpha;
         varying float vSeed;
@@ -80,7 +82,7 @@ export class Dust {
           // iluminação barata: topo (p.y < 0 em gl_PointCoord) mais claro
           float shade = mix(1.08, 0.78, gl_PointCoord.y);
           vec3 c = vColor * light * shade;
-          gl_FragColor = vec4(c, vAlpha * m);
+          gl_FragColor = vec4(c * lightScale, vAlpha * m);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,

@@ -9,6 +9,7 @@ import { createHeatHaze } from './heatHaze';
 import { createGodRays } from './godRays';
 import { createMotionBlur } from './motionBlur';
 import { createCockpitLight } from './cockpitLight';
+import { createHallBloom } from './hallBloom';
 import { createAdaptiveOutputPass, EyeAdaptationPass, LIGHT_DEBUG } from './eyeAdaptation';
 import { LightBuffers } from '../light/aoPass';
 import { SHADOW_DIR } from '../fx/csmCascades';
@@ -91,7 +92,7 @@ export class PostPipeline {
       depthTexture,
     });
     const ctx: PostContext = { renderer, scene, camera, depthTexture, sunDir, playerCar };
-    const made = [createCockpitLight(ctx), FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
+    const made = [createCockpitLight(ctx), FX.heatHaze ? createHeatHaze(ctx) : null, FX.godRays ? createGodRays(ctx) : null, FX.hallHaze ? createHallBloom(ctx) : null, FX.motionBlur ? createMotionBlur(ctx) : null];
     for (const e of made) if (e) this.effects.push(e);
     // a luz do cockpit sozinha não justifica o pipeline (só se liga com outro efeito)
     if (this.effects.length === 1 && !force && !screenLight) {

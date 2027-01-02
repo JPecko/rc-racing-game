@@ -8,6 +8,7 @@ import { installToneMapping } from './toneMapping';
 import { HALL, HALL_REBUILD, INDOOR, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
 import { buildHallEnvironment } from './hallEnv';
 import { HALL_GI } from './hallGI';
+import { DUST_LIGHT } from '../fx/dustVolumetric';
 
 /** afinações que obrigam a refazer a luz do pavilhão */
 function hallSignature(): string {
@@ -336,6 +337,12 @@ export class LightRig {
     ADAPT_KEY_SCALE.value = Math.pow(2, dEv);
     // emissivos (afinados para o dia): dentro ficam mais fortes do que lá fora, mas não 80×
     HL.info[0] = Math.pow(2, dEv * 0.8);
+    // pó no ar: a luz do sítio em relação à do dia (para a qual as cores dele estão afinadas)
+    const inside = this.hall ? this.mix : 0;
+    const ratio = Math.pow(Math.min(1, HALL.lux.value / Math.max(1000, this.sunLux * 1.2)), inside);
+    const tint = inside > 0 ? this.hallTint : [1, 1, 1];
+    DUST_LIGHT.scale.setRGB(ratio * (1 + (tint[0] - 1) * inside), ratio * (1 + (tint[1] - 1) * inside), ratio * (1 + (tint[2] - 1) * inside));
+    DUST_LIGHT.overhead = this.overhead;
     this.applyFog();
     if (this.hall && hallSignature() !== this.hallSig) this.buildHall();
     const sig = REBUILD.map((p) => p.value).join(',');
