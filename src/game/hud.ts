@@ -54,6 +54,7 @@ export class Hud {
     wrongWay: $('hud-wrongway'),
     sectors: $('hud-sectors'),
     bestLabel: $('hud-best-label'),
+    kartBests: $('hud-kart-bests'),
     raceTitle: $('hud-race-title'),
     raceColor: $('hud-race-color'),
     raceLabel: $('hud-race-label'),
@@ -247,7 +248,9 @@ export class Hud {
     this.el.raceTitle.hidden = !on;
     this.el.raceLabel.textContent = label;
     this.el.raceColor.style.background = color;
-    this.el.bestLabel.textContent = on ? 'Melhor volta' : 'Melhor';
+    this.el.bestLabel.textContent = on ? 'Melhor volta' : this.bestName;
+    this.raceMode = on;
+    this.el.kartBests.hidden = on || !this.el.kartBests.childElementCount;
     document.getElementById('hud')?.classList.toggle('race', on);
     this.el.right.hidden = !on;
     if (!on) {
@@ -275,8 +278,40 @@ export class Hud {
     el.innerHTML = `<span class="big">${text}</span>${sub ? `<span class="sub">${sub}</span>` : ''}`;
   }
 
+  /**
+   * Contra-relógio no kart: a linha "Melhor" fica com o nome do kart em uso e, por baixo, os
+   * recordes dos outros karts na mesma pista (com a cor do fantasma). null = só "Melhor".
+   */
+  setKartBests(current: string | null, others: { label: string; time: number | null; who?: string; color?: string }[]): void {
+    this.bestName = current ? `Melhor · ${current}` : 'Melhor';
+    if (!this.raceMode) this.el.bestLabel.textContent = this.bestName;
+    this.el.kartBests.replaceChildren(
+      ...others.map((o) => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const l = document.createElement('label');
+        if (o.color && o.time != null) {
+          const dot = document.createElement('i');
+          dot.style.background = o.color;
+          l.appendChild(dot);
+        }
+        l.append(o.label);
+        const v = document.createElement('span');
+        v.textContent = formatTime(o.time) + (o.who ? ` · ${o.who}` : '');
+        row.append(l, v);
+        return row;
+      }),
+    );
+    this.el.kartBests.hidden = this.raceMode || others.length === 0;
+  }
+  private bestName = 'Melhor';
+  private raceMode = false;
+  /** de quem são as etiquetas dos fantasmas ('' = da corrida) */
+  labelsTag = '';
+
   /** etiquetas com o nome por cima dos fantasmas dos adversários */
-  setGhostLabels(ghosts: { name: string; color: string }[]): void {
+  setGhostLabels(ghosts: { name: string; color: string }[], tag = ''): void {
+    this.labelsTag = tag;
     this.el.ghostLabels.replaceChildren();
     this.labels = ghosts.map((g) => {
       const el = document.createElement('div');

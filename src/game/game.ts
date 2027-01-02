@@ -44,6 +44,8 @@ import { gridIndex, RaceSession, type RaceEvent } from './race';
 import { courseId, directionSign, indexAtProgress, progressDistance, raceHeading } from '../track/direction';
 import type { LiveRace } from '../net/liveRace';
 import { hallInside } from '../track/hall';
+import { KART_KINDS, KART_KIND_LABELS, kartBase, kartKindOf, kartVariant, type KartKind } from '../track/tracks';
+import { disciplineOf } from '../discipline';
 
 /** passo fixo da física: determinístico e estável para os pneus */
 const PHYSICS_DT = 1 / 360;
@@ -161,6 +163,12 @@ export class Game {
   /** duração do último frame (s) */
   private frameDt = 0;
   private readonly labelPos = new THREE.Vector3();
+  /**
+   * Contra-relógio no kart: os fantasmas das melhores voltas dos outros karts na mesma pista
+   * (cada um com o seu kart e a sua velocidade), ao lado do fantasma da melhor volta do kart em uso.
+   */
+  private kartGhosts: { kind: KartKind; lap: GhostLap; mesh: VehicleMesh; hint: { index: number } }[] = [];
+  private kartGhostsKey = '';
   private readonly minimap = new Minimap(document.getElementById('hud-minimap') as HTMLCanvasElement);
   private readonly dots: MapDot[] = [];
   private readonly q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
@@ -636,6 +644,48 @@ export class Game {
       this.deltaRef = new DeltaRef(this.track, this.best, this.taReversed);
     }
     this.hud.setBest(this.best?.time ?? null, this.best?.carName);
+    this.loadKartGhosts();
+  }
+
+  /** recordes e fantasmas dos outros karts nesta pista e neste sentido (só no kart) */
+  private loadKartGhosts(): void {
+    const def = this.track.def;
+    const key = `${def.id}|${this.taReversed}`;
+    if (key !== this.kartGhostsKey) {
+      this.kartGhostsKey = key;
+      for (const g of this.kartGhosts) {
+        g.mesh.root.removeFromParent();
+        g.mesh.dispose();
+      }
+      this.kartGhosts = [];
+      if (def.discipline === 'kart') {
+        const base = kartBase(def);
+        for (const kind of KART_KINDS) {
+          if (kind === kartKindOf(def)) continue;
+          const v = kartVariant(base, kind);
+          const lap = loadGhost(courseId(v.id, this.taReversed));
+          if (!lap) continue;
+          const mesh = createVehicleMesh(disciplineOf(v), lap.color, true);
+          mesh.setName?.(lap.carName);
+          mesh.setVisible(false);
+          hideFromReflections(mesh.root);
+          this.scene.add(mesh.root);
+          this.kartGhosts.push({ kind, lap, mesh, hint: { index: -1 } });
+        }
+      }
+      this.hud.labelsTag = '';
+    }
+    if (def.discipline !== 'kart') {
+      this.hud.setKartBests(null, []);
+      return;
+    }
+    const base = kartBase(def);
+    const others = KART_KINDS.filter((k) => k !== kartKindOf(def)).map((kind) => {
+      const g = this.kartGhosts.find((x) => x.kind === kind);
+      const lap = g?.lap ?? loadGhost(courseId(kartVariant(base, kind).id, this.taReversed));
+      return { label: KART_KIND_LABELS[kind], time: lap?.time ?? null, who: lap?.carName, color: g ? lap!.color : undefined };
+    });
+    this.hud.setKartBests(KART_KIND_LABELS[kartKindOf(def)], others);
   }
 
   /** coloca o carro antes da meta, para fazer a volta lançada (na grelha, se a pista a tiver) */
@@ -931,6 +981,37 @@ export class Game {
     this.recorder.start();
   }
 
+  /** fantasmas dos outros karts no contra-relógio, com uma etiqueta "kart · piloto" por cima */
+  private renderKartGhosts(): void {
+    if (!this.kartGhosts.length) return;
+    const tag = `kart:${this.kartGhostsKey}`;
+    if (!this.race && this.hud.labelsTag !== tag) {
+      this.hud.setGhostLabels(this.kartGhosts.map((g) => ({ name: `${KART_KIND_LABELS[g.kind]} · ${g.lap.carName}`, color: g.lap.color })), tag);
+    }
+    const cam = this.rig.camera;
+    this.kartGhosts.forEach((g, i) => {
+      const pose = !this.race && this.showGhost && this.timer.running ? ghostPoseAt(g.lap, this.timer.lapTime, this.ghostPose) : null;
+      g.mesh.setVisible(pose != null);
+      if (!pose) {
+        if (!this.race) this.hud.placeGhostLabel(i, null);
+        return;
+      }
+      this.dots.push({ x: pose.x, z: pose.z, color: g.lap.color });
+      g.mesh.update(pose.x, pose.z, pose.yaw, pose.steer, null);
+      let gy = 0;
+      if (this.track.hasElevation) {
+        const gq = this.ghostGround(pose.x, pose.z, g.hint);
+        gy = this.track.heightAtDistance(gq.distance);
+        this.placeOnGround(g.mesh, gy, gq.distance, pose.yaw);
+      }
+      const p = this.labelPos.set(pose.x, gy + 0.42, pose.z);
+      const far = p.distanceToSquared(cam.position) > 45 * 45;
+      p.project(cam);
+      if (far || p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) return this.hud.placeGhostLabel(i, null);
+      this.hud.placeGhostLabel(i, ((p.x + 1) / 2) * window.innerWidth, ((1 - p.y) / 2) * window.innerHeight);
+    });
+  }
+
   private emitDust(dt: number): void {
     const car = this.car;
     // cada roda levanta o pó do piso que tem por baixo (nada na alcatifa)
@@ -990,6 +1071,8 @@ export class Game {
         }
       }
     }
+
+    this.renderKartGhosts();
 
     this.skidMarks.update(car, this.surfaces.wheels, this.carY);
     this.updateGroundDamage(dt);
