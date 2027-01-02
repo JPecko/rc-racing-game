@@ -456,6 +456,75 @@ function touch(kmh: number, angleDeg: number) {
   check(big.vLoss > 0.2, `embate forte (90 km/h a 35°) tira ${(big.vLoss * 100).toFixed(0)}% da velocidade (> 20%: a parede absorve a componente normal)`);
 }
 
+/* ---------- margem de asfalto (Montijo): piso igual ao da pista e barreira no sítio certo ---------- */
+{
+  const track = new Track(KART_MONTIJO);
+  const hw = track.halfWidth;
+  const step = track.length / track.count;
+  const at = (m: number) => Math.round(m / step) % track.count;
+  // reta de fora (junto à fachada, ~255 m) e reta da meta (dentro, 10 m depois da meta)
+  const out = at(255);
+  const inn = at(10);
+  const same = track.surfaceAtLateral(out, hw + 0.6) === track.surfaceAtLateral(out, 0) && track.surfaceAtLateral(inn, -(hw + 0.4)) === track.surfaceAtLateral(inn, 0);
+  check(same, 'a margem é do mesmo asfalto que a pista (dentro e fora)');
+  const bOut = Math.max(track.barrierAt(out, 1), track.barrierAt(out, -1)) - hw;
+  const bIn = Math.min(track.barrierAt(inn, 1), track.barrierAt(inn, -1)) - hw;
+  check(bOut > 2.0 && bOut < 2.25, `margem de fora com ${bOut.toFixed(2)} m até à barreira (2,2 m pedidos)`);
+  check(bIn > 0.5 && bIn < 1.05, `margem de dentro com ${bIn.toFixed(2)} m até à barreira (1 m pedido, menos entre troços)`);
+  check(track.marginPaintAt(inn, 1) === 'cyan' && track.marginPaintAt(out, 1) === 'apron', 'pintura: ciano dentro, corretor pintado fora');
+
+  // roda na margem não abranda: a 60 km/h, 2 s a direito com as rodas de um lado na margem
+  const coast = (lat: number) => {
+    const car = new Kart(P);
+    const sampler = new WheelSurfaceSampler(track);
+    const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+    let idx = out;
+    const yaw = track.headingAt(idx);
+    car.reset(track.px[idx] + track.leftX(idx) * lat, track.pz[idx] + track.leftZ(idx) * lat, yaw);
+    const v = 60 / 3.6;
+    car.vx = Math.cos(yaw) * v;
+    car.vz = -Math.sin(yaw) * v;
+    car.omega = v / P.wheelRadiusRear;
+    car.clutchLocked = true;
+    car.rpm = (car.omega * P.gearRatio * 60) / (2 * Math.PI);
+    for (let t = 0; t < 2; t += dt) {
+      car.step(dt, { throttle: 1, brake: 0, steer: 0 }, sampler.update(car, idx));
+      track.query(car.x, car.z, idx, q);
+      idx = q.index;
+    }
+    return car.speed;
+  };
+  const vMid = coast(0);
+  const vMargin = coast(hw + 0.2);
+  check(Math.abs(vMargin - vMid) / vMid < 0.01, `roda na margem não abranda (${kmh(vMargin)} vs ${kmh(vMid)} km/h no meio)`);
+
+  // a barreira bate onde está: a 40 km/h, 15° para fora, o toque dá-se na barreira e não antes
+  {
+    const car = new Kart(P);
+    const sampler = new WheelSurfaceSampler(track);
+    const contact: BarrierContact = { speed: 0, x: 0, z: 0, nx: 0, nz: 0, side: 0 };
+    const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+    let idx = out;
+    const side = track.barrierAt(out, 1) > track.barrierAt(out, -1) ? 1 : -1;
+    const yaw = track.headingAt(idx) + side * (15 * Math.PI) / 180;
+    car.reset(track.px[idx], track.pz[idx], yaw);
+    const v = 40 / 3.6;
+    car.vx = Math.cos(yaw) * v;
+    car.vz = -Math.sin(yaw) * v;
+    car.omega = v / P.wheelRadiusRear;
+    let latHit = NaN;
+    for (let t = 0; t < 3 && isNaN(latHit); t += dt) {
+      car.step(dt, { throttle: 0.5, brake: 0, steer: 0 }, sampler.update(car, idx));
+      const h = collideWithBarriers(car, track, idx, contact, dt);
+      track.query(car.x, car.z, idx, q);
+      idx = q.index;
+      if (h > 0) latHit = Math.abs(q.lateral);
+    }
+    const b = track.barrierAt(idx, side);
+    check(latHit > b - 1.0 && latHit < b + 0.2, `a barreira bate para lá da margem (toque a ${latHit.toFixed(2)} m do eixo, barreira a ${b.toFixed(2)} m)`);
+  }
+}
+
 if (failed) {
   console.log('✗ kart com problemas');
   process.exit(1);

@@ -188,7 +188,7 @@ function wearCode(UV: string, XZ: string): string {
             // falhas onde se vê o asfalto e borracha por cima
             {
               float ws = uTrackGeom.w;
-              float dl = abs(abs(lat) - (hwT - 0.2 * ws));
+              float dl = abs(abs(lat) - (hwT - (uLineInset >= 0.0 ? uLineInset : 0.2 * ws)));
               float lhw = 0.026 * ws;
               float la = fwidth(dl) + 1e-4;
               float paint = (1.0 - smoothstep(lhw - la, lhw + la, dl)) * min(1.0, lhw * 2.0 / la) * wAsph;
@@ -402,6 +402,11 @@ export interface TrackGeom {
    * quando a borda da fita encosta ao chão (kart com escapatória); 0 = borda direita
    */
   edgeRag?: number;
+  /**
+   * distância (m) do eixo da linha branca à borda da pista; sem ela 0,2 · ws (linha junto
+   * às barreiras); numa margem de asfalto a linha fica na própria borda
+   */
+  lineInset?: number;
 }
 
 export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, classMap: THREE.Texture, pom?: PomInputs, geom?: TrackGeom): void {
@@ -414,6 +419,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
     uAsphAlb: tunedUniform(TRACK.asphaltAlbedo),
     uSurfRoughMin: tunedUniform(TRACK.roughMin),
     uTrackGeom: { value: new THREE.Vector4(geom?.length ?? 1, geom?.edge ?? 1, geom?.halfWidth ?? 1, geom?.ws ?? 1) },
+    uLineInset: { value: geom?.lineInset ?? -1 },
     ...damageUniforms,
     ...(pom ? pomUniforms(pom) : {}),
     ...(gd ? { ...gdUniforms(!!geom?.kart), uEdgeRag: { value: geom?.edgeRag ?? 0 } } : {}),
@@ -452,6 +458,7 @@ export function patchTrackSurfaceMaterial(mat: THREE.MeshStandardMaterial, class
         float surfNi = 0.0;
         // desgaste do asfalto (FX.trackWear): rugosidade dos remendos e betume das juntas e fissuras
         uniform vec4 uTrackGeom;
+        uniform float uLineInset;
         float wearRoughAdd = 0.0;
         float wearSeal = 0.0;
         vec4 gDmg = vec4(0.0);

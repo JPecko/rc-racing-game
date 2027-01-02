@@ -93,7 +93,15 @@ export const KART_MONTIJO: TrackDef = {
   kart: 'electric',
   width: 7,
   // margem de asfalto entre a linha branca e a barreira (afinada por troço na fase 2)
-  runoff: { width: 1.2, surface: 'asphalt' },
+  // margens de asfalto até à barreira (fotos de 2022): dentro ~1 m pintado de ciano; fora
+  // mais largas, com corretores pintados (blocos vermelhos e brancos). A pista sai pela
+  // porta leste a 0,241 da volta e volta a entrar pela porta oeste a 0,604.
+  runoff: {
+    width: 1.0,
+    surface: 'asphalt',
+    paint: 'cyan',
+    spans: [{ from: 0.247, to: 0.598, width: 2.2, paint: 'apron' }],
+  },
   // numa pista coberta os troços passam a ~10 m de eixo a eixo: só margem e barreira
   // entre eles (nas portas, a 9 m)
   sectionGap: 2,

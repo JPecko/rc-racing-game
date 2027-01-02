@@ -29,7 +29,21 @@ export interface TrackDef {
    * a sério), e no interior das curvas apertadas a barreira não passa do centro
    * da curva (ver `Track.barrierAt`).
    */
-  runoff?: { width: number; surface: SurfaceId };
+  runoff?: {
+    width: number;
+    surface: SurfaceId;
+    /**
+     * Pintura da margem (só com escapatória de asfalto, `surface: 'asphalt'`): a fita do
+     * piso vai até à barreira e a linha branca marca a borda da pista. Predefinição 'none'.
+     */
+    paint?: MarginPaint;
+    /**
+     * Troços com outra largura e/ou outra pintura (frações da volta, como os corretores;
+     * `from > to` dá a volta pela meta). Sem `side` vale para os dois lados. O último
+     * troço que cobre uma amostra ganha.
+     */
+    spans?: RunoffSpan[];
+  };
   /**
    * Distância mínima entre as bordas do asfalto de dois troços não adjacentes (m), no lugar
    * da regra da disciplina (`rules.sectionGap`, 6 m no kart: relva e parede de pneus).
@@ -201,6 +215,24 @@ export interface Crossing {
   deckTo: number;
 }
 
+/**
+ * Pintura de uma margem de asfalto:
+ *  - 'none': asfalto à vista até à barreira
+ *  - 'cyan': toda a margem pintada de ciano (pistas cobertas, como o Montijo)
+ *  - 'apron': faixa junto à borda com blocos vermelhos e brancos (corretor pintado, plano)
+ */
+export type MarginPaint = 'none' | 'cyan' | 'apron';
+
+export interface RunoffSpan {
+  from: number;
+  to: number;
+  /** lado (1 = esquerda, -1 = direita); sem ele, os dois */
+  side?: 1 | -1;
+  /** largura da margem (m); sem ela, `runoff.width` */
+  width?: number;
+  paint?: MarginPaint;
+}
+
 export class Track {
   readonly def: TrackDef;
   /** disciplina da pista: escala do veículo, pisos, barreiras, regras */
@@ -216,6 +248,15 @@ export class Track {
   readonly barrierRight: Float64Array | null = null;
   /** piso da escapatória (null = sem escapatória) */
   private readonly runoffSurface: Surface | null;
+  /**
+   * Margem de asfalto até à barreira (escapatória com `surface: 'asphalt'`): a fita do
+   * piso cobre a margem e a linha branca fica na borda da pista.
+   */
+  readonly pavedMargin: boolean;
+  /** largura pedida da margem por amostra, à esquerda e à direita (antes de encolher) */
+  private readonly runoffWant: [Float64Array, Float64Array] | null = null;
+  /** pintura da margem por amostra, à esquerda e à direita */
+  private readonly marginPaint: [MarginPaint[], MarginPaint[]] | null = null;
   /** amostras do eixo, espaçadas uniformemente */
   readonly px: Float64Array;
   readonly pz: Float64Array;
@@ -253,8 +294,10 @@ export class Track {
     const SURFACES = this.disc.surfaces;
     this.halfWidth = def.width / 2;
     const ro = def.runoff && def.runoff.width > 0 ? def.runoff : null;
-    this.barrierHalf = this.halfWidth + (ro ? ro.width : 0);
+    const widest = ro ? Math.max(ro.width, ...(ro.spans ?? []).map((sp) => sp.width ?? 0)) : 0;
+    this.barrierHalf = this.halfWidth + widest;
     this.runoffSurface = ro ? SURFACES[ro.surface] : null;
+    this.pavedMargin = !!ro && ro.surface === 'asphalt';
 
     // 1) amostragem densa da spline
     const dense = sampleCatmullRom(def.points, 40);
@@ -338,6 +381,21 @@ export class Track {
 
     // 6) barreiras: a escapatória encolhe onde outro troço passa perto e no interior das curvas apertadas
     if (ro) {
+      const want: [Float64Array, Float64Array] = [new Float64Array(n).fill(ro.width), new Float64Array(n).fill(ro.width)];
+      const paint: [MarginPaint[], MarginPaint[]] = [new Array(n).fill(ro.paint ?? 'none'), new Array(n).fill(ro.paint ?? 'none')];
+      for (const sp of ro.spans ?? []) {
+        const a = Math.floor(sp.from * n) % n;
+        const b = Math.floor(sp.to * n) % n;
+        for (let i = a; i !== b; i = (i + 1) % n) {
+          for (let k = 0; k < 2; k++) {
+            if (sp.side && sp.side !== (k === 0 ? 1 : -1)) continue;
+            if (sp.width !== undefined) want[k][i] = sp.width;
+            if (sp.paint) paint[k][i] = sp.paint;
+          }
+        }
+      }
+      this.runoffWant = want;
+      this.marginPaint = paint;
       this.barrierLeft = this.runoffBarrier(1);
       this.barrierRight = this.runoffBarrier(-1);
     }
@@ -513,6 +571,12 @@ export class Track {
    * Distância (m) do eixo à barreira na amostra `index`, do lado `side`
    * (1 = esquerda, -1 = direita). Sem escapatória é sempre `barrierHalf`.
    */
+  /** pintura da margem na amostra `index`, do lado `side` ('none' sem escapatória) */
+  marginPaintAt(index: number, side: number): MarginPaint {
+    if (!this.marginPaint) return 'none';
+    return this.marginPaint[side > 0 ? 0 : 1][((index % this.count) + this.count) % this.count];
+  }
+
   barrierAt(index: number, side: number): number {
     const arr = side > 0 ? this.barrierLeft : this.barrierRight;
     if (!arr) return this.barrierHalf;
@@ -535,7 +599,9 @@ export class Track {
     const hw = this.halfWidth;
     const base = this.barrierHalf;
     const wall = this.disc.track.barrierRadius;
-    const lim = new Float64Array(n).fill(base);
+    const want = this.runoffWant![side > 0 ? 0 : 1];
+    const lim = new Float64Array(n);
+    for (let i = 0; i < n; i++) lim[i] = hw + want[i];
     const stride = Math.max(1, Math.round(1 / step));
     for (let i = 0; i < n; i++) {
       const k = this.curvature[i] * side;

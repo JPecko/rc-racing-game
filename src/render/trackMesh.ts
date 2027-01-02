@@ -108,6 +108,8 @@ function rgb(hex: string): [number, number, number] {
 function baseSurface(track: Track, index: number, lateral: number): Surface {
   const n = track.count;
   const i = ((index % n) + n) % n;
+  // margem de asfalto: o piso da escapatória
+  if (track.pavedMargin && Math.abs(lateral) > track.halfWidth) return track.surfaceAtLateral(i, lateral);
   for (let k = track.lateralZones.length - 1; k >= 0; k--) {
     const z = track.lateralZones[k];
     const inside = z.from <= z.to ? i >= z.from && i < z.to : i >= z.from || i < z.to;
@@ -254,6 +256,13 @@ function surfaceMaps(
   const dirtOnAsph = rgb('#7d6a4a');
   // giz/cal das linhas: albedo ~0,72 (a cal fresca não passa de ~0,8)
   const chalk = rgb('#dcddd4');
+  // margem de asfalto: tinta ciano, vermelha e branca
+  const paved = track.pavedMargin;
+  const cyan = rgb(MARGIN_CYAN);
+  const red = rgb(MARGIN_RED);
+  // linha branca: na borda (margem de asfalto) ou junto às barreiras
+  const lineAt = hw - (paved ? EDGE_LINE_HALF : 0.2 * ws);
+  const lineHalf = paved ? EDGE_LINE_HALF : 0.026 * ws;
 
   const color = new Uint8Array(W * H * 4);
   const classes = new Uint8Array(W * H * 4);
@@ -348,7 +357,7 @@ function surfaceMaps(
             mix(dust, 1.0 + gn * 0.1, 0.22 * clamp01(dusty));
             rough = 0.84 - rub * 0.7 + 0.06 * dusty;
             // terra arrastada para o asfalto nas saídas largas (as rodas de fora saem da pista)
-            if (wExit > 0.02 && Math.sign(L) === wExitSide) {
+            if (wExit > 0.02 && Math.sign(L) === wExitSide && !paved) {
               const reach = 0.65 * ws;
               const streak = tile(warpA, s * 0.12, L * 1.6, 8) * 0.7 + tile(grain, s * 0.5, L * 2, 8) * 0.6;
               const dirt = clamp01(wExit * smoothstep(hw - reach, hw - 0.05 * ws, aL) * (streak - 0.1) * 1.6);
@@ -358,12 +367,32 @@ function surfaceMaps(
             // trajetória ligeiramente cavada pelo uso
             if (depth) dep = Math.min(POM_MACRO.asphalt, 0.0005 + 0.0025 * g2(o, 0.45 * ws));
             // linha branca pintada
-            const ln = smoothstep(0.034 * ws, 0.018 * ws, Math.abs(aL - (hw - 0.2 * ws))) * (0.85 + gn * 0.3);
+            const ln = smoothstep(lineHalf + 0.008 * ws, lineHalf - 0.008 * ws, Math.abs(aL - lineAt)) * (0.85 + gn * 0.3);
             // com FX.trackWear a linha é desenhada (e gasta) no shader
             if (ln > 0 && !FX.trackWear) {
               mix(paint, 0.92 + gn * 0.15, ln);
               // tinta de estrada: mais lisa do que o asfalto à volta (e um pouco brilhante)
               rough += (0.5 - rough) * ln;
+            }
+            // pintura da margem (para lá da borda da pista)
+            if (paved && aL > hw) {
+              const style = track.marginPaintAt(i, L > 0 ? 1 : -1);
+              // a tinta começa logo a seguir à linha e esbate ~2 cm
+              const inM = smoothstep(hw, hw + 0.02, aL);
+              if (style === 'cyan') {
+                // gasta onde as rodas de fora passam (junto à borda) e aos bocados
+                const worn = clamp01(0.25 * (1 - smoothstep(hw, hw + 0.5, aL)) + (mt + 0.2) * 0.35);
+                const a = inM * (0.92 - worn * 0.5);
+                mix(cyan, 0.95 + gn * 0.12, a);
+                rough += (0.55 - rough) * a;
+              } else if (style === 'apron') {
+                // corretor pintado e plano: blocos de 1 m, vermelhos e brancos, numa faixa de 0,9 m
+                const band = inM * (1 - smoothstep(hw + 0.88, hw + 0.92, aL));
+                const blk = Math.floor(s / 1.0) % 2 === 0;
+                const a = band * (0.9 - Math.max(0, mt) * 0.3);
+                mix(blk ? red : paint, 0.93 + gn * 0.12, a);
+                rough += (0.55 - rough) * a;
+              }
             }
             break;
           }
@@ -401,7 +430,8 @@ function surfaceMaps(
         if (ch >= 0) classes[p * 4 + ch] = Math.round(w * 255);
       }
       // sombra de contacto e piso por baixo das barreiras
-      const sh = 1 - 0.27 * smoothstep(hw - 0.12, hw + 0.04, aL);
+      const bw = paved ? track.barrierAt(i, L > 0 ? 1 : -1) : hw;
+      const sh = 1 - 0.27 * smoothstep(bw - 0.12, bw + 0.04, aL);
       color[p * 4] = clamp255(r * sh * 255);
       color[p * 4 + 1] = clamp255(g * sh * 255);
       color[p * 4 + 2] = clamp255(b * sh * 255);
@@ -441,10 +471,29 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Meia largura da fita do piso: até debaixo das barreiras; com escapatória de relva só até à
+ * borda (o resto é o chão); com margem de asfalto até debaixo da barreira mais afastada.
+ */
+export function ribbonEdge(track: Track): number {
+  const R = track.disc.track.barrierRadius;
+  if (track.pavedMargin) return track.barrierHalf + R;
+  return track.barrierHalf > track.halfWidth ? track.halfWidth : track.halfWidth + R;
+}
+
+/** meia largura (m) da linha branca da borda numa margem de asfalto (linha de ~13 cm) */
+const EDGE_LINE_HALF = 0.065;
+
+/** cores da pintura das margens (sRGB; tinta de chão gasta, nada de cores puras) */
+const MARGIN_CYAN = '#3a9fb8';
+const MARGIN_RED = '#b8352c';
+
 function buildSurface(track: Track): THREE.Mesh {
   const n = track.count;
-  // o piso passa por baixo das barreiras (com escapatória acaba na borda: o resto é o chão)
-  const hw = track.barrierHalf > track.halfWidth ? track.halfWidth : track.halfWidth + track.disc.track.barrierRadius;
+  // o piso passa por baixo das barreiras (com escapatória acaba na borda: o resto é o chão;
+  // com margem de asfalto vai até debaixo da barreira, que muda de distância ao longo da volta)
+  const hw = ribbonEdge(track);
+  const paved = track.pavedMargin;
   const pos = new Float32Array((n + 1) * 2 * 3);
   const uv = new Float32Array((n + 1) * 2 * 2);
   const nrm = new Float32Array((n + 1) * 2 * 3);
@@ -458,13 +507,16 @@ function buildSurface(track: Track): THREE.Mesh {
     for (let side = 0; side < 2; side++) {
       const sign = side === 0 ? 1 : -1;
       const v = (k * 2 + side) * 3;
-      pos[v] = track.px[i] + lx * hw * sign;
+      // margem de asfalto: a borda da fita segue a barreira; a textura continua a ir de
+      // -hw a +hw, por isso o v é o do lateral do vértice
+      const off = paved ? Math.min(hw, track.barrierAt(i, sign) + track.disc.track.barrierRadius) : hw;
+      pos[v] = track.px[i] + lx * off * sign;
       pos[v + 1] = track.py[i] + 0.002;
-      pos[v + 2] = track.pz[i] + lz * hw * sign;
+      pos[v + 2] = track.pz[i] + lz * off * sign;
       nrm[v + 1] = 1;
       const t = (k * 2 + side) * 2;
       uv[t] = s / track.length;
-      uv[t + 1] = side;
+      uv[t + 1] = (1 - (off * sign) / hw) / 2;
       if (dir) {
         dir[t] = track.tx[i];
         dir[t + 1] = track.tz[i];
@@ -499,7 +551,9 @@ function buildSurface(track: Track): THREE.Mesh {
       ws: track.disc.track.curvatureWindow > 1 ? 2.5 : 1,
       kart: track.disc.id === 'kart',
       // borda recortada só onde a fita encosta ao chão (kart com escapatória)
-      edgeRag: track.disc.id === 'kart' && track.barrierHalf > track.halfWidth ? 0.07 : 0,
+      edgeRag: track.disc.id === 'kart' && track.barrierHalf > track.halfWidth && !paved ? 0.07 : 0,
+      // linha branca: na borda da pista com margem de asfalto, um pouco para dentro sem ela
+      lineInset: paved ? EDGE_LINE_HALF : undefined,
     },
   );
   const mesh = new THREE.Mesh(geo, mat);

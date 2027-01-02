@@ -52,6 +52,8 @@ export interface GrassMask {
 
 /** largura da fita do piso (como em trackMesh.buildSurface) */
 function ribbonHalf(track: Track, barrierR: number): number {
+  // margem de asfalto: a fita vai até debaixo da barreira mais afastada
+  if (track.pavedMargin) return track.barrierHalf + barrierR;
   return track.barrierHalf > track.halfWidth ? track.halfWidth : track.halfWidth + barrierR;
 }
 
@@ -217,7 +219,7 @@ export function buildGrassMask(track: Track, plan: EnvPlan, x0: number, z0: numb
     disc(oc, track.px[i], track.pz[i], hw + 0.12);
   }
   // kart: berma gasta junto ao asfalto (as rodas de fora pisam-na), aos bocados
-  if (kart && track.barrierHalf > track.halfWidth) {
+  if (kart && track.barrierHalf > track.halfWidth && !track.pavedMargin) {
     let sd = 3;
     const r2 = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < track.count; i += 1) {

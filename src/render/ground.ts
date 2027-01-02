@@ -573,14 +573,17 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
   const edge = track.halfWidth + barrierR;
   const spots: [number, number, number][] = [];
   const ok = (x: number, z: number) => {
-    if (Math.abs(track.query(x, z, -1, q).lateral) < edge + 0.06) return false;
+    const lat = Math.abs(track.query(x, z, -1, q).lateral);
+    if (lat < edge + 0.06) return false;
+    // margem de asfalto: nada de relva antes da barreira
+    if (track.pavedMargin && lat < track.barrierAt(q.index, q.lateral > 0 ? 1 : -1) + 2 * barrierR + 0.06) return false;
     return !plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r);
   };
   // densos junto às barreiras, onde ninguém corta a relva
   for (let i = 0; i < track.count; i += 2) {
     for (let n = 0; n < 3; n++) {
       const side = rnd() < 0.5 ? 1 : -1;
-      const off = edge + 0.08 + rnd() * rnd() * 2.2;
+      const off = (track.pavedMargin ? track.barrierAt(i, side) + 2 * barrierR : edge) + 0.08 + rnd() * rnd() * 2.2;
       const x = track.px[i] + track.leftX(i) * off * side + (rnd() - 0.5) * 0.3;
       const z = track.pz[i] + track.leftZ(i) * off * side + (rnd() - 0.5) * 0.3;
       if (ok(x, z)) spots.push([x, z, 1]);

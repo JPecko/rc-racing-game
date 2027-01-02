@@ -351,3 +351,28 @@ do kart-test.
   - Os scripts são `design.py`, `draw2.py` e `export.ts`.
 - **Ainda como provisório**: as margens aparecem como relva (fase 2), não há pavilhão
   (fase 3) e o kart é o elétrico atual (fase 5).
+
+### Fase 2: margens (2027-01-02)
+
+- **Motor** (`track.ts`):
+  - `runoff.paint` (`'none' | 'cyan' | 'apron'`) e `runoff.spans` (`{ from, to, side?, width?, paint? }`,
+    frações da volta como os corretores).
+  - A largura pedida por amostra alimenta `barrierAt`, que continua a encolher entre troços e
+    no interior das curvas.
+  - `Track.pavedMargin` (escapatória de asfalto) e `marginPaintAt(i, lado)`.
+- **Render**:
+  - Com margem de asfalto, a fita do piso vai até debaixo da barreira, que muda de distância
+    ao longo da volta; a textura mantém a escala lateral.
+  - A linha branca (13 cm) passa para a própria borda da pista: no mapa e no shader
+    (`lineInset`).
+  - Ciano gasto junto à borda; `apron` são blocos de 1 m, vermelhos e brancos, numa faixa de
+    0,9 m.
+  - Sem franja de terra, sem terra arrastada nas saídas e sem tufos de relva antes da
+    barreira.
+- **Montijo**: dentro, 1 m pintado de ciano; fora (0,247–0,598 da volta), 2,2 m com
+  corretor pintado.
+- **Testes** (kart-test): a margem é do mesmo asfalto, as larguras e a pintura estão certas,
+  a roda na margem não abranda e a barreira bate para lá da margem.
+- **Volta ao teclado**: 1:10.1, sem toques (as margens de dentro passaram de 1,2 para 1 m).
+- **Ficou para a fase 4**: os corretores em relevo nas curvas de dentro continuam como nas
+  outras pistas; as barreiras ainda são de pneus, e dentro serão de PVC.
