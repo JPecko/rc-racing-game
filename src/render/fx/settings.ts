@@ -30,9 +30,10 @@ export type FxId =
   | 'tyreWall'
   | 'terrain'
   | 'groundDetail'
-  | 'groundDamage';
+  | 'groundDamage'
+  | 'hallGI';
 
-export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage'];
+export const FX_IDS: FxId[] = ['pom', 'leafTranslucency', 'csm', 'softShadows', 'ssao', 'contactShadows', 'ssr', 'puddles', 'volumetricDust', 'heatHaze', 'godRays', 'motionBlur', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage', 'hallGI'];
 
 export const FX_LABELS: Record<FxId, string> = {
   pom: 'Relevo do piso (parallax occlusion mapping)',
@@ -54,6 +55,7 @@ export const FX_LABELS: Record<FxId, string> = {
   terrain: 'Terreno ondulado à volta da pista',
   groundDetail: 'Chão em PBR: terra, pedras, zonas secas e transições suaves',
   groundDamage: 'Estragos dos pneus na relva e na terra (sulcos, relva arrancada)',
+  hallGI: 'Pavilhões: luz indireta tapada pela ponte, túnel e varanda',
 };
 
 export type GraphicsLevel = 'high' | 'medium' | 'low';
@@ -68,7 +70,7 @@ export const GRAPHICS_LEVEL_LABELS: Record<GraphicsLevel, string> = {
 export const LEVEL_FX: Record<GraphicsLevel, FxId[]> = {
   high: [...FX_IDS],
   // Médio: só as sombras melhoram (penumbra física e mapas maiores); AO, contacto e SSR ficam no Alto
-  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage'],
+  medium: ['pom', 'leafTranslucency', 'csm', 'softShadows', 'puddles', 'volumetricDust', 'noTile', 'trackWear', 'grassField', 'tyreWall', 'terrain', 'groundDetail', 'groundDamage', 'hallGI'],
   low: [],
 };
 

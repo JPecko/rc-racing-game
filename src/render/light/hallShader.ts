@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { addGlobalUniforms } from './shadowUniforms';
 import { LAMP_PHOTOMETRY, lampRange, type HallInfo } from './hallLight';
 import { UNIT } from './atmosphere';
+import { GI_GLSL, GI_PARS, MAX_OCC, uploadOccluders } from './hallGI';
 
 /**
  * Código partilhado pelos shaders de todos os materiais iluminados para a luz dos
@@ -30,7 +31,8 @@ import { UNIT } from './atmosphere';
  *  [4] rgb: I0 × cor (unidades da cena), a: 1 / alcance
  *  [5] x: tubo ao longo de v (0/1), y, z: vizinhança em u e em v (lâmpadas para cada lado),
  *      w: sombras das luminárias (0/1: as cascatas estão na vertical — fx/csmCascades.ts)
- *  [6] x: número de luminárias extra (fora da grelha: as réguas do túnel)
+ *  [6] x: número de luminárias extra (fora da grelha: as réguas do túnel),
+ *      y: número de caixas que tapam a luz indireta, z: mínimo dela, w: afastamento (hallGI.ts)
  * `HL.extra` (vec4 ×3 por luminária extra, até `MAX_EXTRA`): como [1..4] para uma só —
  *  posição + n, I0·cor + raio, eixo do tubo (x, z) + meio comprimento + 1/alcance
  */
@@ -38,6 +40,7 @@ export const MAX_EXTRA = 8;
 export const HL = {
   info: new Float32Array(32),
   extra: new Float32Array(MAX_EXTRA * 12),
+  occ: new Float32Array(MAX_OCC * 8),
 };
 
 let installed = false;
@@ -49,8 +52,19 @@ export function installHallShader(): void {
   const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
   chunks.lights_pars_begin = PARS + chunks.lights_pars_begin;
   chunks.lights_fragment_begin = EMIT + chunks.lights_fragment_begin + LAMPS;
+  // luz indireta tapada pelos volumes grandes (hallGI.ts): a difusa e os reflexos do ambiente
+  const maps = chunks.lights_fragment_maps;
+  const irr = 'irradiance += getIBLIrradiance( geometryNormal );';
+  const rad = 'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );';
+  if (maps.includes(irr) && maps.includes(rad)) {
+    chunks.lights_fragment_maps = GI_GLSL + maps
+      .replace(irr, 'irradiance += getIBLIrradiance( geometryNormal ) * hlGIVis;')
+      .replace(rad, 'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * hlGIVis;');
+  } else {
+    console.warn('[luz] lights_fragment_maps inesperado: GI do pavilhão desligada');
+  }
   HL.info[0] = 1;
-  addGlobalUniforms({ hlInfo: { value: HL.info }, hlExtra: { value: HL.extra } });
+  addGlobalUniforms({ hlInfo: { value: HL.info }, hlExtra: { value: HL.extra }, hlOcc: { value: HL.occ } });
 }
 
 /** resultado do carregamento (para a depuração e os testes) */
@@ -99,13 +113,15 @@ export function uploadHallLamps(info: HallInfo | null, lum = 0, tint: [number, n
     HL.extra.set([lamp.x, lamp.y, lamp.z, p.n, i0 * tint[0], i0 * tint[1], i0 * tint[2], p.tube ? Math.min(lamp.sx, lamp.sz) / 2 : p.radius, ax[0], ax[1], half, 1 / r], i * 12);
   });
   I[24] = ex.length;
+  uploadOccluders(info.occluders, I, HL.occ);
   return { lamps: l.nu * l.nv, ku, kv, range };
 }
 
 const PARS = /* glsl */ `
 uniform vec4 hlInfo[ 8 ];
 uniform vec4 hlExtra[ ${MAX_EXTRA * 3} ];
-`;
+uniform vec4 hlOcc[ ${MAX_OCC * 2} ];
+${GI_PARS}`;
 
 /** emissivos com a escala da exposição (no início do bloco da luz: o emissivo já está calculado) */
 const EMIT = /* glsl */ `

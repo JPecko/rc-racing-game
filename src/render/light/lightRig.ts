@@ -7,6 +7,12 @@ import { afternoonHourFor } from './solar';
 import { installToneMapping } from './toneMapping';
 import { HALL, HALL_REBUILD, INDOOR, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
 import { buildHallEnvironment } from './hallEnv';
+import { HALL_GI } from './hallGI';
+
+/** afinações que obrigam a refazer a luz do pavilhão */
+function hallSignature(): string {
+  return [...HALL_REBUILD, HALL_GI.on, HALL_GI.floor, HALL_GI.offset].map((p) => p.value).join(',');
+}
 import { HL, installHallShader, uploadHallLamps, type LampUpload } from './hallShader';
 import { setShadowOverhead } from '../fx/csmCascades';
 import { ADAPT_KEY_SCALE } from '../post/eyeAdaptation';
@@ -279,7 +285,7 @@ export class LightRig {
   private buildHall(): void {
     const info = this.hall;
     if (!info) return;
-    this.hallSig = HALL_REBUILD.map((p) => p.value).join(',');
+    this.hallSig = hallSignature();
     const lux = HALL.lux.value;
     const lum = lampLuminanceFor(info, lux);
     const tint = lampTint(info);
@@ -327,7 +333,7 @@ export class LightRig {
     // emissivos (afinados para o dia): dentro ficam mais fortes do que lá fora, mas não 80×
     HL.info[0] = Math.pow(2, dEv * 0.8);
     this.applyFog();
-    if (this.hall && HALL_REBUILD.map((p) => p.value).join(',') !== this.hallSig) this.buildHall();
+    if (this.hall && hallSignature() !== this.hallSig) this.buildHall();
     const sig = REBUILD.map((p) => p.value).join(',');
     if (sig !== this.signature) {
       const now = performance.now();

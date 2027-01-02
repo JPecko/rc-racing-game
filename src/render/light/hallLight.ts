@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { tune } from '../kart/tuning';
+import type { HallOccluder } from './hallGI';
 import { luminance, UNIT, whiteBalanceGains } from './atmosphere';
 import type { HallDef } from '../../track/track';
 import { hallRotation, hallWorld } from '../../track/hall';
@@ -104,6 +105,8 @@ export interface HallInfo {
    * da ponte (sem sombra; no máximo `MAX_EXTRA` — hallShader.ts)
    */
   extras?: { lamp: HallLamp; cdm2: number; range: number }[];
+  /** volumes que tapam a luz indireta (hallGI.ts) */
+  occluders?: HallOccluder[];
 }
 
 /** quanto a câmara está dentro de um pavilhão (0–1), posto pela LightRig em cada frame: os efeitos do sol (brilho na viseira, raios de sol) apagam-se lá dentro */

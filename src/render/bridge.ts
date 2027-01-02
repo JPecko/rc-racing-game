@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type Crossing, type Track, type TrackQuery } from '../track/track';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
 import { emitterMaterial, type HallLamp } from './light/hallLight';
+import type { HallOccluder } from './light/hallGI';
 import { FX } from './fx/settings';
 
 /**
@@ -87,7 +88,8 @@ export function buildCrossings(track: Track, barrierR: number): THREE.Group {
   darkMat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <lights_fragment_end>',
-      '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= 0.3;\n\treflectedLight.indirectSpecular *= 0.3;',
+      // num pavilhão com a GI (light/hallGI.ts) o escuro já vem do teto e das paredes do túnel
+      '#include <lights_fragment_end>\n\tfloat tnK = hlInfo[ 0 ].y > 0.5 && hlInfo[ 6 ].y > 0.5 ? 1.0 : 0.3;\n\treflectedLight.indirectDiffuse *= tnK;\n\treflectedLight.indirectSpecular *= tnK;',
     );
   };
   darkMat.customProgramCacheKey = () => 'tunnel-interior';
@@ -129,6 +131,89 @@ export function tunnelLightSpots(track: Track, barrierR: number): HallLamp[] {
   return out;
 }
 
+/** a amostra i do tabuleiro (meia largura W) fica por cima do túnel? */
+function overTunnel(track: Track, c: Crossing, barrierR: number, W: number, d: BridgeDims): (i: number) => boolean {
+  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
+  const tunnelOuter = track.halfWidth + 2 * barrierR + 0.03 + d.wall;
+  return (i: number) => {
+    for (const s of [1, -1, 0]) {
+      const x = track.px[i] + track.leftX(i) * W * s;
+      const z = track.pz[i] + track.leftZ(i) * W * s;
+      track.query(x, z, c.lower, q);
+      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < track.disc.track.tunnelLength / 2 + 0.5) return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * Os volumes dos cruzamentos que tapam a luz indireta de um pavilhão (light/hallGI.ts): o
+ * teto e as paredes do túnel e as rampas maciças, aos bocados (caixas rodadas ao longo da
+ * pista, com o topo à altura mais baixa do bocado para o piso de cima não ficar dentro).
+ * `max` caixas ao todo. Puro.
+ */
+export function crossingOccluders(track: Track, barrierR: number, max: number): HallOccluder[] {
+  const d = DIMS[track.disc.id === 'kart' ? 'kart' : 'rc'];
+  const n = track.count;
+  const out: HallOccluder[] = [];
+  const W = d.solid ? track.halfWidth + 2 * barrierR + d.curb : track.halfWidth + barrierR + d.curb;
+  const Wi = track.halfWidth + 2 * barrierR + 0.03;
+  const half = track.disc.track.tunnelLength / 2;
+  const ramps: number[][] = [];
+  for (const c of track.crossings) {
+    // túnel: teto e duas paredes, ao longo da tangente no cruzamento
+    const i = c.lower;
+    const rot = Math.atan2(-track.tz[i], track.tx[i]);
+    const lx = track.leftX(i), lz = track.leftZ(i);
+    const roofTop = c.upperY - 0.03;
+    const roofBottom = roofTop - d.roof;
+    const y0 = c.lowerY;
+    // eixo x local = tangente; z local = (sen rot, cos rot) = ± a esquerda
+    out.push({ x: track.px[i], y: (roofTop + roofBottom) / 2, z: track.pz[i], hx: half, hy: (roofTop - roofBottom) / 2, hz: Wi + d.wall, rot });
+    for (const s of [1, -1]) {
+      const o = (Wi + d.wall / 2) * s;
+      out.push({ x: track.px[i] + lx * o, y: (y0 + roofBottom) / 2, z: track.pz[i] + lz * o, hx: half, hy: (roofBottom - y0) / 2, hz: d.wall / 2, rot });
+    }
+    // rampas (maciças até ao chão; as de RC são um tabuleiro fino e não contam)
+    if (!d.solid) continue;
+    const over = overTunnel(track, c, barrierR, W, d);
+    let run: number[] = [];
+    for (let k = c.deckFrom; ; k = (k + 1) % n) {
+      const ok = track.py[k] > 0.35 && !over(k);
+      if (ok) run.push(k);
+      if ((!ok || k === c.deckTo) && run.length > 1) {
+        ramps.push(run);
+        run = [];
+      } else if (!ok) run = [];
+      if (k === c.deckTo) break;
+    }
+  }
+  // o que sobra do orçamento vai para as rampas, aos bocados de comprimento igual
+  const total = ramps.reduce((a, r) => a + r.length, 0);
+  const room = Math.max(0, max - out.length);
+  if (!total || !room) return out.slice(0, max);
+  const per = Math.max(2, Math.ceil(total / Math.max(1, room - ramps.length)));
+  for (const r of ramps) {
+    for (let a = 0; a < r.length - 1 && out.length < max; a += per) {
+      const b = Math.min(r.length - 1, a + per);
+      const ia = r[a], ib = r[b];
+      const dx = track.px[ib] - track.px[ia], dz = track.pz[ib] - track.pz[ia];
+      let top = Infinity;
+      for (let k = a; k <= b; k++) top = Math.min(top, track.py[r[k]] - 0.05);
+      out.push({
+        x: (track.px[ia] + track.px[ib]) / 2,
+        y: top / 2,
+        z: (track.pz[ia] + track.pz[ib]) / 2,
+        hx: -(Math.hypot(dx, dz) / 2 + 0.05), // topos encostados ao bocado seguinte: não contam
+        hy: top / 2,
+        hz: W,
+        rot: Math.atan2(-dz, dx),
+      });
+    }
+  }
+  return out.slice(0, max);
+}
+
 /* ------------------------------------------------------------------ ponte */
 
 /** tabuleiro (ilhargas, fundo e bordo por fora das barreiras), guardas e pilares do troço elevado */
@@ -143,17 +228,7 @@ function buildDeck(track: Track, c: Crossing, barrierR: number, concrete: Builde
   const top = (i: number) => track.py[i] + 0.002;
   const bottom = (i: number) => Math.max(-0.005, track.py[i] - D.deck);
   // por cima do troço de baixo (túnel): aí a rampa maciça não desce até ao chão
-  const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
-  const tunnelOuter = track.halfWidth + 2 * barrierR + 0.03 + D.wall;
-  const overTunnelAt = (i: number) => {
-    for (const s of [1, -1, 0]) {
-      const x = track.px[i] + track.leftX(i) * W * s;
-      const z = track.pz[i] + track.leftZ(i) * W * s;
-      track.query(x, z, c.lower, q);
-      if (Math.abs(q.lateral) < tunnelOuter + 0.35 && Math.abs(track.signedAlong(q.index, c.lower)) < track.disc.track.tunnelLength / 2 + 0.5) return true;
-    }
-    return false;
-  };
+  const overTunnelAt = overTunnel(track, c, barrierR, W, D);
   const tone = { side: 0.86, bottom: 0.62, curb: 1.02 };
   for (const s of [1, -1] as const) {
     // bordo (por fora da fita, por baixo das guardas)

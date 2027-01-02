@@ -154,3 +154,18 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   luminárias extra no shader (até 8, 12 kcd/m², alcance 7 m); a faixa escura pintada no chão do
   túnel deixou de ser usada no pavilhão. Nota: `?lightbuf=` (depuração das sombras) fica branco
   dentro dos pavilhões (a exposição interior é ~90× a de fora).
+- **Fase 4 — luz indireta (GI).** Em vez de um volume pré-calculado em textura (o material
+  do asfalto não tem unidades de textura livres), os volumes grandes que tapam a luz
+  refletida são caixas: as rampas maciças aos bocados, o teto e as paredes do túnel e a
+  varanda do bar (`light/hallGI.ts`, `bridge.ts: crossingOccluders`). No shader, cada ponto
+  perde a fração da luz do ambiente que essas caixas ocupam no hemisfério dele. É o fator de
+  forma exato de Lambert das faces visíveis, com o integral de aresta de Heitz (LTC), sem
+  acos. Escurece a difusa indireta e os reflexos do ambiente.
+  - O teste confere com raios (Monte Carlo) a ±0,15. Valores: no chão do túnel 0,18, no
+    topo da ponte 1, junto à rampa 0,35–0,65, na pista aberta 1.
+  - O escurecimento fixo (×0,3) do interior do túnel deixa de se aplicar quando a GI está
+    ligada.
+  - Novo id FX `hallGI` (Alto e Médio; `?fx=-hallGI` desliga).
+  - Custo medido no Chrome headless, com a máquina carregada: ~11 % no kart-indoor. Quase
+    não depende do número de caixas (12 ou 23), por isso ficam 13: é o peso do próprio
+    shader. A rever na fase 8.

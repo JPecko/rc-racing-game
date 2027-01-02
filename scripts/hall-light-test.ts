@@ -6,6 +6,8 @@
  *    da luz de todas as lâmpadas com a janela de alcance (não há falhas ao passar de célula)
  *  - na ponte há mais luz (está mais perto das luminárias), até 2,3× a do chão
  *  - a luminância das luminárias é plausível (LED / fluorescente: 5 k–400 k cd/m²)
+ *  - GI (hallGI.ts): o túnel quase sem luz indireta, o topo da ponte e a pista aberta com
+ *    ela toda, e o fator de forma das caixas confere com raios (Monte Carlo) a ±0,15
  *
  *   npm run hall-light-test
  */
@@ -25,6 +27,8 @@ import {
   type HallInfo,
 } from '../src/render/light/hallLight';
 import { uploadHallLamps } from '../src/render/light/hallShader';
+import { giVisibility, HALL_GI, MAX_OCC, type HallOccluder } from '../src/render/light/hallGI';
+import { crossingOccluders } from '../src/render/bridge';
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -104,6 +108,95 @@ function testHall(trackId: string): void {
 }
 
 for (const id of ['kart-indoor', 'kart-montijo', 'kart-montijo-interior']) testHall(id);
+
+/** GI (hallGI.ts): o túnel e o pé das rampas perdem luz indireta; a pista aberta e o topo da ponte não */
+function testGI(trackId: string): void {
+  const def = trackById(trackId)!;
+  const track = new Track(def);
+  const occ = crossingOccluders(track, track.disc.track.barrierRadius, 13);
+  const UP: [number, number, number] = [0, 1, 0];
+  const tag = `${trackId} GI (${occ.length} caixas)`;
+  check(`${tag}: há caixas (túnel e rampas) dentro do limite`, occ.length > 3 && occ.length <= MAX_OCC);
+  const c = track.crossings[0];
+  const at = (i: number, lat: number, y: number): [number, number, number] => [track.px[i] - track.tz[i] * lat, y, track.pz[i] + track.tx[i] * lat];
+  const tunnel = giVisibility(occ, at(c.lower, 0, c.lowerY), UP);
+  check(`${tag}: no chão do túnel quase não há luz indireta`, tunnel < 0.3, tunnel.toFixed(2));
+  const deck = giVisibility(occ, at(c.upper, 0, c.upperY), UP);
+  check(`${tag}: no topo da ponte fica toda`, deck > 0.95, deck.toFixed(2));
+  // o ponto da pista mais longe de todas as caixas: fica como estava
+  let far = 1, best = -1;
+  for (let i = 0; i < track.count; i += 3) {
+    if (track.py[i] > 0.05) continue;
+    let dmin = Infinity;
+    for (const o of occ) dmin = Math.min(dmin, Math.hypot(track.px[i] - o.x, track.pz[i] - o.z) - Math.max(o.hx, o.hz));
+    if (dmin > best) {
+      best = dmin;
+      far = giVisibility(occ, at(i, 0, track.py[i]), UP);
+    }
+  }
+  check(`${tag}: na pista aberta fica quase toda`, far > 0.9, `${far.toFixed(2)} a ${best.toFixed(0)} m das caixas`);
+  // confere com raios (Monte Carlo, ponderados pelo cosseno) contra as mesmas caixas
+  const ramp = occ.filter((o) => o.hx < 0).sort((a, b) => Math.hypot(b.x - c.x, b.z - c.z) - Math.hypot(a.x - c.x, a.z - c.z))[0];
+  const rs = Math.sin(ramp.rot), rc = Math.cos(ramp.rot);
+  const cases: [string, [number, number, number], [number, number, number]][] = [
+    ['túnel, chão a 2 m do emboque', at((c.tunnelTo - 3 + track.count) % track.count, 0, c.lowerY), UP],
+    ['túnel, face de lado', at(c.lower, 1, c.lowerY + 0.4), [-track.tz[c.lower], 0, track.tx[c.lower]]],
+  ];
+  for (const dd of [0.3, 1, 3, 6]) {
+    const lz = ramp.hz + dd;
+    const q: [number, number, number] = [ramp.x + rs * lz, 0, ramp.z + rc * lz];
+    cases.push([`chão a ${dd} m da rampa`, q, UP]);
+    cases.push([`face virada para a rampa a ${dd} m`, [q[0], 0.5, q[2]], [-rs, 0, -rc]]);
+  }
+  let worst = 0, worstName = '';
+  for (const [name, p, n] of cases) {
+    const e = Math.abs(giVisibility(occ, p, n) - raysVisibility(occ, p, n));
+    if (e > worst) [worst, worstName] = [e, name];
+  }
+  check(`${tag}: confere com os raios (${cases.length} pontos) a ±0,15`, worst <= 0.15, `pior ${worst.toFixed(2)} (${worstName})`);
+}
+
+/** visibilidade por raios ponderados pelo cosseno (o chão não conta como tapado: devolve luz) */
+function raysVisibility(occ: HallOccluder[], p: number[], n: number[]): number {
+  const t = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const cr = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const b1 = cr(n, t);
+  const l1 = Math.hypot(b1[0], b1[1], b1[2]);
+  for (let k = 0; k < 3; k++) b1[k] /= l1;
+  const b2 = cr(n, b1);
+  const q = [0, 1, 2].map((k) => p[k] + n[k] * HALL_GI.offset.value);
+  const N = 3000;
+  let vis = 0;
+  for (let i = 0; i < N; i++) {
+    const u = (i + 0.5) / N, ph = i * 2.39996;
+    const r = Math.sqrt(u), z = Math.sqrt(1 - u);
+    const d = [0, 1, 2].map((k) => b1[k] * r * Math.cos(ph) + b2[k] * r * Math.sin(ph) + n[k] * z);
+    if (!occ.some((o) => rayHitsBox(o, q, d))) vis++;
+  }
+  return vis / N;
+}
+
+function rayHitsBox(o: HallOccluder, p: number[], d: number[]): boolean {
+  const c = Math.cos(o.rot), s = Math.sin(o.rot);
+  const r = [p[0] - o.x, p[1] - o.y, p[2] - o.z];
+  const lp = [r[0] * c - r[2] * s, r[1], r[0] * s + r[2] * c];
+  const ld = [d[0] * c - d[2] * s, d[1], d[0] * s + d[2] * c];
+  const h = [Math.abs(o.hx), o.hy, o.hz];
+  let t0 = 0, t1 = Infinity;
+  for (let k = 0; k < 3; k++) {
+    if (Math.abs(ld[k]) < 1e-9) {
+      if (Math.abs(lp[k]) > h[k]) return false;
+      continue;
+    }
+    let a = (-h[k] - lp[k]) / ld[k], b = (h[k] - lp[k]) / ld[k];
+    if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, b);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+testGI('kart-indoor');
 
 if (failures) {
   console.log(`\n${failures} falha(s)`);

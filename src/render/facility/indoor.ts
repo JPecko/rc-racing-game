@@ -7,7 +7,11 @@ import { buildCrowd, type Spectator } from './crowd';
 import { buildProps, type PropSpot } from './props';
 import { SignAtlas } from './signs';
 import { attachHallInfo, fullHallInfo, lampMaterial } from '../light/hallLight';
-import { TUNNEL_LAMP_CDM2, tunnelLightSpots } from '../bridge';
+import { crossingOccluders, TUNNEL_LAMP_CDM2, tunnelLightSpots } from '../bridge';
+import { MAX_OCC } from '../light/hallGI';
+
+/** caixas do cruzamento para a luz indireta (menos = mais leve; bocados de rampa mais compridos) */
+const OCC_BUDGET = Math.min(MAX_OCC - 1, 13);
 
 type Hall = NonNullable<EnvPlan['indoor']>;
 
@@ -195,6 +199,11 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
   g.add(buildProps(spots));
   // o túnel debaixo da ponte: as réguas do teto são a luz lá dentro (as do pavilhão ficam tapadas)
   info.extras = tunnelLightSpots(track, track.disc.track.barrierRadius).map((lamp) => ({ lamp, cdm2: TUNNEL_LAMP_CDM2, range: 7 }));
+  // volumes que tapam a luz indireta: a varanda do bar (com o bar por baixo) e o cruzamento
+  info.occluders = [
+    { x: (bx0 + bx1) / 2, y: FLOOR / 2, z: (z0 + bz1) / 2, hx: (bx1 - bx0) / 2, hy: FLOOR / 2, hz: (bz1 - z0) / 2, rot: 0 },
+    ...crossingOccluders(track, track.disc.track.barrierRadius, OCC_BUDGET),
+  ];
   attachHallInfo(g, info);
   return g;
 }
