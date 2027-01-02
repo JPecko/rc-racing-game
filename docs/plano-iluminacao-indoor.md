@@ -8,7 +8,7 @@ das luminárias a passar no volante, no painel, nas luvas e na carenagem da fren
 Pistas abrangidas: `kart-indoor` (pavilhão inteiro, 172 × 98 m, 13 m de pé-direito) e o
 pavilhão parcial do Montijo (`kart-montijo` e `kart-montijo-interior`, 8 m).
 
-Estado: em curso (registo por fase no fim).
+Estado: concluído, fases 1–8 (registo por fase no fim).
 
 ---
 
