@@ -132,6 +132,13 @@ export interface TrackVenue {
    * sozinhas onde a pista atravessa as paredes.
    */
   hall?: HallDef;
+  /**
+   * Barreiras (render/tyreBarrier.ts): `tyres: 'redWhite'` pinta as colunas de pneus
+   * alternadamente de vermelho e branco (em vez de quase todas pretas); `belt: 'all'` põe a
+   * tela de borracha à frente dos pneus na volta toda. Dentro de `hall` as barreiras são
+   * blocos de PVC laranja e cinzentos com uma fita de LED azul em cima.
+   */
+  barriers?: { tyres?: 'redWhite'; belt?: 'all' };
 }
 
 export interface HallDef {

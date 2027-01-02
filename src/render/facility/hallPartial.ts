@@ -3,6 +3,7 @@ import type { HallDef, Track, TrackQuery } from '../../track/track';
 import { hallDoors, hallRotation, hallWorld, type HallDoor } from '../../track/hall';
 import { FacBuilder, type V3 } from './builder';
 import { SignAtlas } from './signs';
+import { buildProps, type PropSpot } from './props';
 import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
 
 /**
@@ -127,6 +128,9 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
       for (const dv of [0, -4, 4, -8, 8]) {
         if (!clearOfTrack(u, v + dv, 0.5)) continue;
         b.box('paint', u, H / 2, v + dv, 0.35, H, 0.35, 0, STEEL);
+        // proteção de espuma laranja à volta do pilar (fotos de 2022)
+        b.box('paint', u, 0.9, v + dv, 0.8, 1.8, 0.8, 0, ORANGE);
+        b.box('paint', u, 1.82, v + dv, 0.82, 0.05, 0.82, 0, '#1c1c1c');
         break;
       }
     }
@@ -193,14 +197,88 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
     }
   });
 
+  // --- boxes: faixa pintada de ciano entre a reta da meta e a parede norte, com karts
+  //     parados de frente para a pista (os de aluguer, todos iguais)
+  const spots: PropSpot[] = [];
+  {
+    let u0 = -1;
+    const strip = (ua: number, ub: number) => {
+      if (ub - ua < 6) return;
+      b.face('paint', [ua, 0.012, 1.2], [ub, 0.012, 1.2], [ub, 0.012, 5.4], [ua, 0.012, 5.4], UP, '#3a9fb8', [1, 0, 0], [0, 0, 1], [ua, 0, 1.2], [1, 1, 1, 1], [0, 0, 0, 0], false);
+      for (let u = ua + 1.5; u < ub - 1; u += 2.1) {
+        const [x, z] = hallWorld(h, u, 3.3);
+        spots.push({ t: 'kartStand', x, z, rot: hallRotation(h), color: rnd() < 0.5 ? '#c8302a' : '#1c1c1c' });
+      }
+    };
+    for (let u = 2; u <= W - 2; u += 1) {
+      const ok = clearOfTrack(u, 3.3, 1.0) && clearOfTrack(u, 5.4, 0.2);
+      if (ok && u0 < 0) u0 = u;
+      if ((!ok || u >= W - 2) && u0 >= 0) {
+        strip(u0, u - 1);
+        u0 = -1;
+      }
+    }
+  }
+
+  // --- faixa leste (sem pista grande): a pista Kids e o bar com varanda no canto nordeste
+  {
+    let uMin = W;
+    for (let u = W - 2; u > W / 2; u -= 0.5) {
+      let free = true;
+      for (let v = 2; v < D - 2 && free; v += 2) free = clearOfTrack(u, v, 1.5);
+      if (!free) break;
+      uMin = u;
+    }
+    if (W - uMin > 16) {
+      // pista Kids: um estádio de 4 m de largura pintado no chão, com linhas brancas e pneus
+      const cu = (uMin + W) / 2, cv = D * 0.55;
+      const ru = (W - uMin) / 2 - 4.5, len = D * 0.55;
+      const ring = (r0: number, r1: number, col: string) => {
+        const N = 48;
+        const pt = (k: number, r: number): V3 => {
+          // meia-volta em cima, reta, meia-volta em baixo, reta
+          const t = (k / N) * 2 * Math.PI;
+          const half = len / 2 - ru;
+          const sgn = Math.sin(t) >= 0 ? 1 : -1;
+          return [cu + Math.cos(t) * r, 0.012, cv + Math.sin(t) * r + sgn * half];
+        };
+        for (let k = 0; k < N; k++) b.face('paint', pt(k, r0), pt(k + 1, r0), pt(k + 1, r1), pt(k, r1), UP, col, [1, 0, 0], [0, 0, 1], [cu, 0, cv], [1, 1, 1, 1], [0, 0, 0, 0], false);
+      };
+      ring(ru - 2, ru + 2, '#3b3d40');
+      ring(ru - 2.1, ru - 2, '#d9d9d4');
+      ring(ru + 2, ru + 2.1, '#d9d9d4');
+      // bar: balcão e varanda por cima (mezanino) no canto nordeste, com guarda de vidro
+      const bu0 = uMin + 1, bu1 = W - 0.4, bv1 = 9;
+      b.box('concrete', (bu0 + bu1) / 2, 3.0, bv1 / 2, bu1 - bu0, 0.3, bv1, 0, '#bdb9b0');
+      for (let u = bu0 + 0.5; u <= bu1; u += 5) b.box('paint', u, 1.45, bv1 - 0.3, 0.3, 2.9, 0.3, 0, STEEL);
+      b.box('glass', (bu0 + bu1) / 2, 3.7, bv1, bu1 - bu0, 1.0, 0.04, 0, '#9fb3bf', undefined, false);
+      b.box('metal', (bu0 + bu1) / 2, 4.22, bv1, bu1 - bu0, 0.06, 0.08, 0, '#c8ccd0');
+      b.box('paint', (bu0 + bu1) / 2, 0.55, bv1 - 2.2, bu1 - bu0 - 4, 1.1, 0.6, 0, '#e8782a');
+      b.box('paint', (bu0 + bu1) / 2, 1.12, bv1 - 2.2, bu1 - bu0 - 3.8, 0.05, 0.75, 0, '#1c1c1c');
+      signs.add('BAR · RECEÇÃO', { bg: '#151515', fg: ORANGE }, [(bu0 + bu1) / 2, 2.4, bv1 - 0.45], [1, 0, 0], [0, 0, 1], 8, 0.9);
+      signs.add('PISTA KIDS', { bg: ORANGE, fg: '#ffffff' }, [W - 0.03, 6.8, cv], [0, 0, 1], [-1, 0, 0], 10, 1.6);
+    }
+  }
+
+  // --- por fora: faixa grande com o nome na fachada leste (a que dá para a reta de fora) e
+  //     na sul, por cima do portão, e uma pala sobre a entrada das boxes
+  signs.add('KARTÓDROMO MONTIJO', { bg: '#151515', fg: ORANGE }, [W + T + 0.04, H - 0.6, D * 0.45], [0, 0, -1], [1, 0, 0], 26, 3.2);
+  signs.add('KARTÓDROMO MONTIJO', { bg: ORANGE, fg: '#151515' }, [W * 0.3, H - 0.4, D + T + 0.04], [1, 0, 0], [0, 0, 1], 22, 2.6);
+  b.box('paint', W * 0.3, 3.4, D + T + 1.5, 14, 0.18, 3, 0, '#2b2d30');
+  for (const du of [-6.5, 6.5]) b.box('metal', W * 0.3 + du, 1.7, D + T + 2.8, 0.12, 3.4, 0.12, 0, '#9da2a8');
+
   g.add(b.build());
   const s = signs.build();
   if (s) g.add(s);
   g.add(doorLight(doors, walls, DOOR_H));
-  void rnd;
   g.position.set(h.at[0], 0, h.at[1]);
   g.rotation.y = hallRotation(h);
-  return g;
+  // os adereços ficam em coordenadas do mundo (escondem-se longe da câmara pela posição)
+  const out = new THREE.Group();
+  out.name = 'pavilhao-parcial';
+  out.add(g);
+  if (spots.length) out.add(buildProps(spots));
+  return out;
 }
 
 /**

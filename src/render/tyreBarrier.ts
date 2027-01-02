@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Track } from '../track/track';
 import { mulberry32 } from './textures';
 import { raceSpeed } from './trackWear';
+import { hallLocal } from '../track/hall';
 
 /**
  * Parede de pneus de um kartódromo, pneu a pneu: pneus de automóvel velhos deitados
@@ -113,6 +114,13 @@ function beltMask(track: Track, sign: 1 | -1): Uint8Array {
   const n = track.count;
   // pista coberta: tela em toda a volta, dos dois lados (paredes lisas, o kart desliza nelas)
   if (track.def.venue?.indoor) return new Uint8Array(n).fill(1);
+  // pavilhão parcial: dentro, blocos de PVC (sem tela); fora, a volta toda se `belt: 'all'`
+  const hall = track.def.venue?.hall;
+  if (track.def.venue?.barriers?.belt === 'all') {
+    const m = new Uint8Array(n).fill(1);
+    if (hall) for (let i = 0; i < n; i++) if (inHallAt(track, i, sign)) m[i] = 0;
+    return m;
+  }
   const ds = track.length / n;
   const { line, v } = raceSpeed(track);
   let vmax = 0;
@@ -135,12 +143,29 @@ function beltMask(track: Track, sign: 1 | -1): Uint8Array {
   return mask;
 }
 
+/** a parede do lado `sign` na amostra `i` está dentro do pavilhão parcial (TrackVenue.hall) */
+function inHallAt(track: Track, i: number, sign: 1 | -1): boolean {
+  const h = track.def.venue?.hall;
+  if (!h) return false;
+  const off = (track.barrierAt(i, sign) + track.disc.track.barrierRadius) * sign;
+  const [u, v] = hallLocal(h, track.px[i] + track.leftX(i) * off, track.pz[i] + track.leftZ(i) * off);
+  return u > 0 && u < h.w && v > 0 && v < h.d;
+}
+
 export function buildTyreWall(track: Track, sign: 1 | -1, shadowGeo: THREE.BufferGeometry): THREE.Group {
   const g = new THREE.Group();
   g.name = sign > 0 ? 'tyre-wall-left' : 'tyre-wall-right';
   const rnd = mulberry32(sign > 0 ? 71 : 73);
   // encostados: um pouco menos que o diâmetro (os pneus deformam-se e ficam apertados)
-  const cols = wallColumns(track, sign, D * 0.97);
+  const all = wallColumns(track, sign, D * 0.97);
+  // pavilhão parcial: dentro dele a parede é de blocos de PVC
+  const hall = !!track.def.venue?.hall;
+  const cols = hall ? all.filter((c) => !inHallAt(track, c.i, sign)) : all;
+  if (hall) {
+    const pvc = buildPvcWall(track, sign);
+    if (pvc) g.add(pvc);
+  }
+  const redWhite = track.def.venue?.barriers?.tyres === 'redWhite';
   const LEVELS = 3;
   const tex = tyreTexture();
   // borracha velha ao sol: albedo ~0,035, mate; a tinta (branco ~0,7, vermelho) um pouco menos rugosa
@@ -159,7 +184,8 @@ export function buildTyreWall(track: Track, sign: 1 | -1, shadowGeo: THREE.Buffe
   cols.forEach((c, k) => {
     // colunas pintadas: 6 pretas, uma branca, uma vermelha (como a textura antiga, ~4,8 m)
     const p = k % 8;
-    const base = p === 6 ? white : p === 7 ? red : black;
+    // vermelho e branco: colunas alternadas de dois pneus, como no Montijo
+    const base = redWhite ? (Math.floor(k / 2) % 2 ? white : red) : p === 6 ? white : p === 7 ? red : black;
     const y0 = track.py[c.i];
     let y = y0;
     for (let lv = 0; lv < LEVELS; lv++) {
@@ -306,4 +332,72 @@ function buildBelt(track: Track, sign: 1 | -1): THREE.Mesh | null {
   mesh.receiveShadow = true;
   mesh.name = 'tyre-wall-belt';
   return mesh;
+}
+
+/**
+ * Barreira de PVC de um pavilhão (TrackVenue.hall): blocos ocos de plástico de ~1,2 m,
+ * encaixados uns nos outros, alternadamente laranja e cinzentos, com uma fita de LED azul
+ * a todo o comprimento em cima (fotos do Montijo, 2022). Ocupam o volume da física (a face
+ * na barreira, 2 · barrierRadius de fundo).
+ */
+function buildPvcWall(track: Track, sign: 1 | -1): THREE.Group | null {
+  const L = 1.2;
+  const H = 0.7;
+  const R = track.disc.track.barrierRadius;
+  const cols = wallColumns(track, sign, L).filter((c) => inHallAt(track, c.i, sign));
+  if (cols.length === 0) return null;
+  const g = new THREE.Group();
+  g.name = 'pvc-wall';
+  // bloco com os cantos chanfrados (perfil em trapézio: mais largo em baixo)
+  const shape = new THREE.Shape();
+  const d = 2 * R;
+  shape.moveTo(-d / 2, 0);
+  shape.lineTo(d / 2, 0);
+  shape.lineTo(d / 2 - 0.05, H - 0.06);
+  shape.lineTo(d / 2 - 0.1, H);
+  shape.lineTo(-d / 2 + 0.1, H);
+  shape.lineTo(-d / 2 + 0.05, H - 0.06);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: L - 0.04, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1 });
+  geo.translate(0, 0, -(L - 0.04) / 2);
+  // plástico rotomoldado: acetinado
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.55 });
+  const blocks = new THREE.InstancedMesh(geo, mat, cols.length);
+  const led = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.025, L), new THREE.MeshBasicMaterial({ color: '#3d8bff' }), cols.length);
+  const orange = new THREE.Color('#e06a22');
+  const grey = new THREE.Color('#7d8287');
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const col = new THREE.Color();
+  const rnd = mulberry32(sign > 0 ? 41 : 43);
+  cols.forEach((c, k) => {
+    const nx = cols[(k + 1) % cols.length];
+    const pv = cols[(k - 1 + cols.length) % cols.length];
+    // rumo da parede (entre os vizinhos); nas pontas de um troço, o da pista
+    let dx = nx.x - pv.x;
+    let dz = nx.z - pv.z;
+    if (Math.hypot(dx, dz) > 3 * L) {
+      dx = track.tx[c.i];
+      dz = track.tz[c.i];
+    }
+    q.setFromAxisAngle(up, Math.atan2(dx, dz));
+    const y = track.py[c.i];
+    m.compose(new THREE.Vector3(c.x, y, c.z), q, new THREE.Vector3(1, 1, 1));
+    blocks.setMatrixAt(k, m);
+    col.copy(k % 2 ? grey : orange).multiplyScalar(0.92 + rnd() * 0.12);
+    blocks.setColorAt(k, col);
+    m.compose(new THREE.Vector3(c.x, y + H + 0.012, c.z), q, new THREE.Vector3(1, 1, 1));
+    led.setMatrixAt(k, m);
+  });
+  for (const im of [blocks, led]) {
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    g.add(im);
+  }
+  blocks.castShadow = true;
+  blocks.receiveShadow = true;
+  led.name = 'led';
+  return g;
 }

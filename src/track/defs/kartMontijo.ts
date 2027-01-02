@@ -125,5 +125,18 @@ export const KART_MONTIJO: TrackDef = {
     // pavilhão (OSM 1154888322), ~100 × 101 m, rodado ~15°: a pista entra e sai pelas duas
     // portas da parede sul
     hall: { at: PAV_O, dir: PAV_E, w: MONTIJO_HALL.w, d: MONTIJO_HALL.d, height: 8 },
+    // dentro, blocos de PVC (hallPartial/tyreBarrier); fora, pneus vermelhos e brancos com tela
+    barriers: { tyres: 'redWhite', belt: 'all' },
+    // armazéns e pavilhões industriais à volta (OSM): o pano de fundo das fotos
+    buildings: [
+      { pts: [[207.8, 115.5],[222.7, 172.4],[260.0, 162.7],[245.1, 105.9]], height: 8, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1248793535
+      { pts: [[271.0, 131.9],[277.7, 156.7],[305.6, 149.3],[301.3, 134.9],[296.0, 136.6],[293.2, 126.5],[285.5, 128.5]], height: 6, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1298891460
+      { pts: [[246.8, -68.2],[296.5, 49.5],[259.1, 66.9],[254.8, 56.7],[234.7, 64.6],[215.1, 18.3],[235.3, 10.2],[230.6, 1.2],[250.5, -6.6],[226.4, -60.0]], height: 9, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1408576769
+      { pts: [[71.0, -71.7],[100.2, -81.4],[97.7, -88.4],[91.1, -86.5],[77.2, -126.2],[53.9, -118.0]], height: 7, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1408576770
+      { pts: [[48.8, -131.9],[66.1, -137.4],[62.7, -147.6],[55.9, -145.5],[47.2, -168.9],[36.4, -165.7]], height: 6, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1408576771
+      { pts: [[21.6, -48.3],[22.5, -46.1],[10.2, -42.4],[8.1, -44.5],[6.4, -50.9],[-2.5, -57.6],[-10.3, -81.8],[-12.6, -89.2],[6.0, -95.4]], height: 7, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1575546540
+      { pts: [[6.0, -95.4],[5.0, -97.9],[2.9, -104.0],[-16.0, -98.4],[-12.6, -89.2]], height: 4, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1575546541
+      { pts: [[-16.0, -98.4],[-22.2, -96.9],[-24.5, -96.3],[-19.5, -78.6],[-10.3, -81.8],[-12.6, -89.2]], height: 4, kind: 'shed', roof: '#9aa0a4', wall: '#c9c6bd' }, // OSM 1575546542
+    ],
   },
 };

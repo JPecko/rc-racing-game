@@ -8,6 +8,7 @@ import { FX } from './fx/settings';
 import { type EnvPlan, TREE_MODELS, onVenue } from './layout';
 import { patchSurfaceMaterial } from './surfaceShader';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
+import { hallInside } from '../track/hall';
 
 const GRASS = '#4c7a2a';
 
@@ -577,6 +578,8 @@ function buildGrassTufts(track: Track, plan: EnvPlan, barrierR: number): THREE.I
     if (lat < edge + 0.06) return false;
     // margem de asfalto: nada de relva antes da barreira
     if (track.pavedMargin && lat < track.barrierAt(q.index, q.lateral > 0 ? 1 : -1) + 2 * barrierR + 0.06) return false;
+    // pavilhão parcial: chão de betão, sem relva
+    if (plan.hall && hallInside(plan.hall, x, z, 0.01) > 0) return false;
     return !plan.keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r);
   };
   // densos junto às barreiras, onde ninguém corta a relva

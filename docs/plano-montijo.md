@@ -400,3 +400,21 @@ do kart-test.
 - **Margem de dentro**: voltou a 1,2 m. Com 1 m, o bot roçava a barreira na saída da
   última curva.
 - **Volta ao teclado**: 1:10.4, sem toques.
+
+### Fase 4: vestir a pista (2027-01-02)
+
+- **Barreiras dentro** (`tyreBarrier.ts`, `buildPvcWall`): blocos de PVC de 1,2 m,
+  alternadamente laranja e cinzentos, com fita de LED azul em cima. Ocupam o volume da física
+  e são escolhidos sozinhos para as paredes dentro de `venue.hall`.
+- **Barreiras fora** (`venue.barriers`): pneus em colunas vermelhas e brancas
+  (`tyres: 'redWhite'`) e tela de borracha na volta toda (`belt: 'all'`).
+- **Pilares** interiores com proteção de espuma laranja.
+- **Boxes**: faixa ciano entre a reta da meta e a parede norte, com karts de aluguer parados.
+- **Faixa leste**: a pista Kids pintada no chão e o bar com mezanino e guarda de vidro no
+  canto nordeste.
+- **Por fora**:
+  - faixa "KARTÓDROMO MONTIJO" na fachada leste, a que dá para a reta de fora, e outra por
+    cima do portão sul, com uma pala;
+  - 8 armazéns industriais à volta, a partir do OSM, como pano de fundo.
+- **Ainda não feito**: a ilha de pneus da chicane, os pórticos da autoestrada e os postes
+  de alta tensão.
