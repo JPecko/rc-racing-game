@@ -30,6 +30,12 @@ export interface TrackDef {
    * da curva (ver `Track.barrierAt`).
    */
   runoff?: { width: number; surface: SurfaceId };
+  /**
+   * Distância mínima entre as bordas do asfalto de dois troços não adjacentes (m), no lugar
+   * da regra da disciplina (`rules.sectionGap`, 6 m no kart: relva e parede de pneus).
+   * Pistas cobertas com os troços separados só por margem e barreira usam menos.
+   */
+  sectionGap?: number;
   /** recinto (kart): edifícios, pisos pavimentados, bancada e paddock, em coordenadas do mundo */
   venue?: TrackVenue;
   defaultSurface: SurfaceId;

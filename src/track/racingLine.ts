@@ -33,7 +33,16 @@ export function computeRacingLine(track: Track, margin = 0.35, iterations = 600)
   const k = track.disc.kart;
   const clear = k ? k.halfWidth + 0.6 + Math.max(0, k.halfLength - 0.93) * 5 : 1.3;
   const wall = track.disc.id === 'kart' ? track.barrierHalf - clear : Infinity;
-  const lim = Math.min(track.halfWidth - margin, wall);
+  // margem de asfalto até à barreira (pistas cobertas como o Montijo): a barreira de cada
+  // amostra, que encolhe entre troços próximos e no interior das curvas apertadas
+  // (Track.barrierAt). Com escapatória de relva fica a regra geral: o kart não vai à relva.
+  const perSample = track.disc.id === 'kart' && track.def.runoff?.surface === 'asphalt';
+  const limL = new Float64Array(n);
+  const limR = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    limL[i] = Math.min(track.halfWidth - margin, perSample ? track.barrierAt(i, 1) - clear : wall);
+    limR[i] = Math.min(track.halfWidth - margin, perSample ? track.barrierAt(i, -1) - clear : wall);
+  }
   const off = new Float64Array(n);
   // vizinhos a ±1,2 m no RC; à escala da disciplina (kart: ±4,8 m), senão a trajetória
   // de uma pista larga fica aos solavancos onde encosta às bordas
@@ -50,7 +59,7 @@ export function computeRacingLine(track: Track, margin = 0.35, iterations = 600)
       const mx = (ax + bx) / 2 - track.px[i];
       const mz = (az + bz) / 2 - track.pz[i];
       const target = mx * track.leftX(i) + mz * track.leftZ(i);
-      off[i] = Math.max(-lim, Math.min(lim, off[i] + (target - off[i]) * 0.5));
+      off[i] = Math.max(-limR[i], Math.min(limL[i], off[i] + (target - off[i]) * 0.5));
     }
   }
   return lineFromOffset(track, off);

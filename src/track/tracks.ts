@@ -7,6 +7,7 @@ import { KART_TESTE } from './defs/kartTeste';
 import { KART_PALMELA } from './defs/kartPalmela';
 import { KART_KIRO } from './defs/kartKiro';
 import { KART_INDOOR } from './defs/kartIndoor';
+import { KART_MONTIJO } from './defs/kartMontijo';
 import { defFromCustom, geometryHash, isCustomId } from './customFormat';
 import { listCustomTracks, onCustomTracksChanged } from './customTracks';
 
@@ -20,7 +21,7 @@ export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
  * Pistas de kart: no contra-relógio e na competição, num grupo à parte
  * ("Kart"); uma competição corre-se toda com o mesmo veículo.
  */
-export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA, KART_KIRO, KART_INDOOR];
+export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA, KART_KIRO, KART_INDOOR, KART_MONTIJO];
 
 /** os dois karts: o 125 ao ar livre e o elétrico das pistas cobertas */
 export type KartKind = '125' | 'electric';

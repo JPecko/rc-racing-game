@@ -358,7 +358,7 @@ export function validateTrack(def: TrackDef, opts: { track?: Track; deep?: boole
   // escapatória conta o asfalto: a escapatória encolhe sozinha onde dois troços se
   // aproximam (fica uma parede de pneus a meio, Track.barrierAt), por isso basta
   // que sobre sectionGap entre as bordas para a relva e as paredes
-  const clearance = (track.barrierHalf > hw ? 2 * hw : bw) + R.sectionGap;
+  const clearance = (track.barrierHalf > hw ? 2 * hw : bw) + (def.sectionGap ?? R.sectionGap);
   const { close } = closeSections(track, clearance);
   for (const c of close) {
     const at: [number, number] = [+((track.px[c.a] + track.px[c.b]) / 2).toFixed(2), +((track.pz[c.a] + track.pz[c.b]) / 2).toFixed(2)];
