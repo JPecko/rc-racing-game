@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { addGlobalUniforms } from './shadowUniforms';
 import { LAMP_PHOTOMETRY, lampRange, type HallInfo } from './hallLight';
+import { UNIT } from './atmosphere';
 
 /**
  * Código partilhado pelos shaders de todos os materiais iluminados para a luz dos
@@ -27,10 +28,16 @@ import { LAMP_PHOTOMETRY, lampRange, type HallInfo } from './hallLight';
  *  [2] x, y: passo em u e em v (m), z, w: número de lâmpadas em u e em v
  *  [3] x: altura da face, y: n (cos^n), z: raio da fonte (m), w: meio comprimento do tubo (0 = não é tubo)
  *  [4] rgb: I0 × cor (unidades da cena), a: 1 / alcance
- *  [5] x: tubo ao longo de v (0/1), y, z: vizinhança em u e em v (lâmpadas para cada lado)
+ *  [5] x: tubo ao longo de v (0/1), y, z: vizinhança em u e em v (lâmpadas para cada lado),
+ *      w: sombras das luminárias (0/1: as cascatas estão na vertical — fx/csmCascades.ts)
+ *  [6] x: número de luminárias extra (fora da grelha: as réguas do túnel)
+ * `HL.extra` (vec4 ×3 por luminária extra, até `MAX_EXTRA`): como [1..4] para uma só —
+ *  posição + n, I0·cor + raio, eixo do tubo (x, z) + meio comprimento + 1/alcance
  */
+export const MAX_EXTRA = 8;
 export const HL = {
   info: new Float32Array(32),
+  extra: new Float32Array(MAX_EXTRA * 12),
 };
 
 let installed = false;
@@ -43,7 +50,7 @@ export function installHallShader(): void {
   chunks.lights_pars_begin = PARS + chunks.lights_pars_begin;
   chunks.lights_fragment_begin = EMIT + chunks.lights_fragment_begin + LAMPS;
   HL.info[0] = 1;
-  addGlobalUniforms({ hlInfo: { value: HL.info } });
+  addGlobalUniforms({ hlInfo: { value: HL.info }, hlExtra: { value: HL.extra } });
 }
 
 /** resultado do carregamento (para a depuração e os testes) */
@@ -79,12 +86,25 @@ export function uploadHallLamps(info: HallInfo | null, lum = 0, tint: [number, n
   const tubeAlongV = l.sv0 > l.su0;
   I.set([l.y, ph.n, ph.tube ? Math.min(l.su0, l.sv0) / 2 : ph.radius, ph.tube ? Math.max(l.su0, l.sv0) / 2 : 0], 12);
   I.set([I0 * tint[0], I0 * tint[1], I0 * tint[2], 1 / range], 16);
-  I.set([tubeAlongV ? 1 : 0, ku, kv, 0], 20);
+  I[20] = tubeAlongV ? 1 : 0;
+  I[21] = ku;
+  I[22] = kv;
+  // luminárias extra (túnel), com a luminância delas
+  const ex = (info.extras ?? []).slice(0, MAX_EXTRA);
+  ex.forEach(({ lamp, cdm2, range: r }, i) => {
+    const p = LAMP_PHOTOMETRY[lamp.kind];
+    const i0 = cdm2 * UNIT * lamp.sx * lamp.sz;
+    const half = p.tube ? Math.max(lamp.sx, lamp.sz) / 2 : 0;
+    const ax = lamp.sx >= lamp.sz ? [Math.cos(lamp.rot), -Math.sin(lamp.rot)] : [Math.sin(lamp.rot), Math.cos(lamp.rot)];
+    HL.extra.set([lamp.x, lamp.y, lamp.z, p.n, i0 * tint[0], i0 * tint[1], i0 * tint[2], p.tube ? Math.min(lamp.sx, lamp.sz) / 2 : p.radius, ax[0], ax[1], half, 1 / r], i * 12);
+  });
+  I[24] = ex.length;
   return { lamps: l.nu * l.nv, ku, kv, range };
 }
 
 const PARS = /* glsl */ `
 uniform vec4 hlInfo[ 8 ];
+uniform vec4 hlExtra[ ${MAX_EXTRA * 3} ];
 `;
 
 /** emissivos com a escala da exposição (no início do bloco da luz: o emissivo já está calculado) */
@@ -96,8 +116,56 @@ const EMIT = /* glsl */ `
 `;
 
 /** a grelha de luminárias (no fim do bloco das luzes diretas do three) */
+/**
+ * Uma luminária (no meio do bloco das luzes: usa as variáveis do three — material,
+ * geometryNormal, reflectedLight — por isso é uma macro e não uma função)
+ *  toL: do ponto à luminária (mundo), I0C: I0·cor, NEXP: n, INVR: 1/alcance, RAD: raio da
+ *  fonte, TUBE: meio eixo do tubo (mundo; 0 = não é tubo), VIS: visibilidade (sombra)
+ */
+const LAMP_MACRO = [
+  '#define HL_LAMP( toL0, I0C, NEXP, INVR, RAD, TUBE, VIS ) {',
+  '	vec3 toL = toL0;',
+  '	if ( toL.y > 0.0 ) {',
+  '		float d2 = dot( toL, toL );',
+  '		float d = sqrt( d2 );',
+  '		float q = d * ( INVR );',
+  '		float win = saturate( 1.0 - q * q * q * q );',
+  '		win *= win;',
+  '		if ( win > 0.0 ) {',
+  '			float cosE = toL.y / d;',
+  '			vec3 col = ( I0C ) * ( pow( cosE, NEXP ) * win * ( VIS ) / max( d2, 0.25 ) );',
+  '			vec3 Lr = toL;',
+  '			vec3 tb = TUBE;',
+  '			if ( dot( tb, tb ) > 0.0 ) {',
+  '				vec3 L0 = toL - tb;',
+  '				vec3 Ld = 2.0 * tb;',
+  '				float rl0 = dot( hlR, L0 ), rld = dot( hlR, Ld ), l0ld = dot( L0, Ld ), ld2 = dot( Ld, Ld );',
+  '				float tt = ( rl0 * rld - l0ld ) / max( ld2 - rld * rld, 1e-4 );',
+  '				Lr = L0 + Ld * saturate( tt );',
+  '			}',
+  '			vec3 ctr = dot( Lr, hlR ) * hlR - Lr;',
+  '			Lr += ctr * saturate( ( RAD ) / max( length( ctr ), 1e-4 ) );',
+  '			float dr = length( Lr );',
+  '			IncidentLight hlLight;',
+  '			hlLight.color = col;',
+  '			hlLight.visible = true;',
+  '			hlLight.direction = normalize( ( viewMatrix * vec4( Lr / dr, 0.0 ) ).xyz );',
+  '			HL_DIRECT( hlLight, ( RAD ) / ( 2.0 * dr ) );',
+  '		}',
+  '	}',
+  '}',
+].join(' \\\n');
+
+/** a grelha de luminárias e as extra (no fim do bloco das luzes diretas do three) */
 const LAMPS = /* glsl */ `
 #if defined( RE_Direct ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) ) && ! defined( HL_NO_LAMPS )
+	#ifdef STANDARD
+		// rugosidade alargada pelo tamanho aparente da fonte (energia de uma fonte pequena)
+		#define HL_DIRECT( L, WIDEN ) { PhysicalMaterial hlMat = material; hlMat.roughness = sqrt( saturate( hlMat.roughness * hlMat.roughness + ( WIDEN ) ) ); RE_Direct( L, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, hlMat, reflectedLight ); }
+	#else
+		#define HL_DIRECT( L, WIDEN ) RE_Direct( L, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	#endif
+	${LAMP_MACRO}
 	if ( hlInfo[ 0 ].y > 0.5 ) {
 		vec3 hlP = cameraPosition + ( vec4( geometryPosition, 0.0 ) * viewMatrix ).xyz;
 		vec3 hlN = ( vec4( geometryNormal, 0.0 ) * viewMatrix ).xyz;
@@ -112,61 +180,39 @@ const LAMPS = /* glsl */ `
 		ivec2 hlMax = ivec2( hlInfo[ 2 ].zw ) - 1;
 		int hlKu = int( hlInfo[ 5 ].y );
 		int hlKv = int( hlInfo[ 5 ].z );
-		float hlInvRange = hlInfo[ 4 ].a;
 		float hlY = hlInfo[ 3 ].x;
-		float hlNexp = hlInfo[ 3 ].y;
-		float hlRad = hlInfo[ 3 ].z;
-		float hlHalf = hlInfo[ 3 ].w;
-		vec3 hlTube = ( hlInfo[ 5 ].x > 0.5 ? hlAv : hlAu ) * hlHalf;
-		for ( int di = - 3; di <= 3; di ++ ) {
-			if ( di < - hlKu || di > hlKu ) continue;
-			int ii = hlC.x + di;
-			if ( ii < 0 || ii > hlMax.x ) continue;
-			for ( int dj = - 3; dj <= 3; dj ++ ) {
-				if ( dj < - hlKv || dj > hlKv ) continue;
-				int jj = hlC.y + dj;
-				if ( jj < 0 || jj > hlMax.y ) continue;
-				vec2 lxz = hlInfo[ 1 ].xy + float( ii ) * hlInfo[ 2 ].x * hlAu.xz + float( jj ) * hlInfo[ 2 ].y * hlAv.xz;
-				vec3 toL = vec3( lxz.x, hlY, lxz.y ) - hlP;
-				if ( toL.y <= 0.0 ) continue;
-				float d2 = dot( toL, toL );
-				float d = sqrt( d2 );
-				float q = d * hlInvRange;
-				float win = saturate( 1.0 - q * q * q * q );
-				win *= win;
-				if ( win <= 0.0 ) continue;
-				// intensidade: cos^n do ângulo com a vertical (a luminária está virada para baixo)
-				float cosE = toL.y / d;
-				vec3 col = hlInfo[ 4 ].rgb * pow( cosE, hlNexp ) * win / max( d2, 0.25 );
-				// ponto representativo: no tubo, o ponto do segmento mais perto do raio refletido
-				vec3 Lr = toL;
-				if ( hlHalf > 0.0 ) {
-					vec3 L0 = toL - hlTube;
-					vec3 Ld = 2.0 * hlTube;
-					float rl0 = dot( hlR, L0 ), rld = dot( hlR, Ld ), l0ld = dot( L0, Ld ), ld2 = dot( Ld, Ld );
-					float tt = ( rl0 * rld - l0ld ) / max( ld2 - rld * rld, 1e-4 );
-					Lr = L0 + Ld * saturate( tt );
+		vec3 hlTube = ( hlInfo[ 5 ].x > 0.5 ? hlAv : hlAu ) * hlInfo[ 3 ].w;
+		// sombra: a visibilidade das cascatas verticais (já calculada no ciclo do "sol", que lá
+		// dentro não ilumina); a penumbra larga é a do conjunto das luminárias
+		float hlVis = 1.0;
+		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS >= 3
+			if ( hlInfo[ 5 ].w > 0.5 ) hlVis = csmLastVis;
+		#endif
+		if ( hlVis > 0.0 ) {
+			for ( int di = - 3; di <= 3; di ++ ) {
+				if ( di < - hlKu || di > hlKu ) continue;
+				int ii = hlC.x + di;
+				if ( ii < 0 || ii > hlMax.x ) continue;
+				for ( int dj = - 3; dj <= 3; dj ++ ) {
+					if ( dj < - hlKv || dj > hlKv ) continue;
+					int jj = hlC.y + dj;
+					if ( jj < 0 || jj > hlMax.y ) continue;
+					vec2 lxz = hlInfo[ 1 ].xy + float( ii ) * hlInfo[ 2 ].x * hlAu.xz + float( jj ) * hlInfo[ 2 ].y * hlAv.xz;
+					HL_LAMP( vec3( lxz.x, hlY, lxz.y ) - hlP, hlInfo[ 4 ].rgb, hlInfo[ 3 ].y, hlInfo[ 4 ].a, hlInfo[ 3 ].z, hlTube, hlVis )
 				}
-				// esfera (raio da fonte): o ponto da esfera mais perto do raio refletido
-				vec3 ctr = dot( Lr, hlR ) * hlR - Lr;
-				float lctr = length( ctr );
-				Lr += ctr * saturate( hlRad / max( lctr, 1e-4 ) );
-				float dr = length( Lr );
-				IncidentLight hlLight;
-				hlLight.color = col;
-				hlLight.visible = true;
-				hlLight.direction = normalize( ( viewMatrix * vec4( Lr / dr, 0.0 ) ).xyz );
-				#ifdef STANDARD
-					// rugosidade alargada pelo tamanho aparente da fonte (energia de uma fonte pequena)
-					PhysicalMaterial hlMat = material;
-					float a0 = hlMat.roughness * hlMat.roughness;
-					hlMat.roughness = sqrt( saturate( a0 + hlRad / ( 2.0 * dr ) ) );
-					RE_Direct( hlLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, hlMat, reflectedLight );
-				#else
-					RE_Direct( hlLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-				#endif
 			}
 		}
+		// luminárias extra (o túnel: por baixo da ponte, sem a sombra das cascatas verticais)
+		int hlNx = int( hlInfo[ 6 ].x );
+		for ( int e = 0; e < ${MAX_EXTRA}; e ++ ) {
+			if ( e >= hlNx ) break;
+			vec4 ea = hlExtra[ e * 3 ];
+			vec4 eb = hlExtra[ e * 3 + 1 ];
+			vec4 ec = hlExtra[ e * 3 + 2 ];
+			HL_LAMP( ea.xyz - hlP, eb.rgb, ea.w, ec.w, eb.w, vec3( ec.x, 0.0, ec.y ) * ec.z, 1.0 )
+		}
 	}
+	#undef HL_LAMP
+	#undef HL_DIRECT
 #endif
 `;

@@ -8,6 +8,7 @@ import { installToneMapping } from './toneMapping';
 import { HALL, HALL_REBUILD, INDOOR, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
 import { buildHallEnvironment } from './hallEnv';
 import { HL, installHallShader, uploadHallLamps, type LampUpload } from './hallShader';
+import { setShadowOverhead } from '../fx/csmCascades';
 import { ADAPT_KEY_SCALE } from '../post/eyeAdaptation';
 
 /**
@@ -244,10 +245,21 @@ export class LightRig {
     return this.hall ? this.mix : 0;
   }
 
+  /**
+   * Sombras das luminárias: num pavilhão inteiro sempre, num parcial com a câmara dentro
+   * (passada a meio da porta). Aí as cascatas ficam na vertical e o sol apaga-se (a sombra
+   * vertical deixava-o entrar pela cobertura); lá fora, pela porta, fica a luz do céu.
+   */
+  private get overhead(): boolean {
+    return !!this.hall && (this.hall.kind === 'full' || this.mix >= 0.5);
+  }
+
   private applyMix(): void {
     const f = this.hall ? this.mix : 0;
-    // o sol: num pavilhão inteiro é noite
-    this.sun.intensity = this.hall?.kind === 'full' ? 0 : this.sunBase;
+    const over = this.overhead;
+    this.sun.intensity = over ? 0 : this.sunBase;
+    setShadowOverhead(over && this.hall ? this.hall.lattice.y - 0.35 : null);
+    HL.info[23] = over ? 1 : 0;
     if (!this.hall || !this.hallEnv) {
       this.scene.environment = this.skyEnv;
       this.scene.environmentIntensity = T.iblIntensity.value;

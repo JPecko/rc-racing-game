@@ -19,6 +19,46 @@ export const SHADOW_TUNE = {
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
 export const SUN_UP = new THREE.Vector3().crossVectors(SUN_RIGHT, SUN_DIR).normalize();
 
+/**
+ * Direção das sombras em tempo real (mapa do carro e cascatas) e a base do espaço da luz.
+ * Ao ar livre é o sol. Dentro de um pavilhão (light/hallLight.ts) passa a vertical — as
+ * luminárias estão por cima — e a câmara da sombra fica logo abaixo delas (`ceiling`): o
+ * teto, as asnas e as próprias luminárias não tapam nada, mas a ponte tapa o túnel.
+ */
+export const SHADOW_DIR = SUN_DIR.clone();
+export const SHADOW_RIGHT = SUN_RIGHT.clone();
+export const SHADOW_UP = SUN_UP.clone();
+export const SHADOW_FRAME = {
+  /** altura máxima da câmara da sombra (m); Infinity ao ar livre */
+  ceiling: Infinity,
+  /** vetor "cima" da câmara da sombra (a do three, (0,1,0), não serve com a luz na vertical) */
+  camUp: new THREE.Vector3(0, 1, 0),
+};
+
+/** sombras do sol (null) ou das luminárias de um pavilhão, com a câmara da sombra abaixo de `ceiling` */
+export function setShadowOverhead(ceiling: number | null): void {
+  if (ceiling == null) {
+    SHADOW_DIR.copy(SUN_DIR);
+    SHADOW_RIGHT.copy(SUN_RIGHT);
+    SHADOW_UP.copy(SUN_UP);
+    SHADOW_FRAME.ceiling = Infinity;
+    SHADOW_FRAME.camUp.set(0, 1, 0);
+    return;
+  }
+  // a base tem de ser a da câmara da sombra (lookAt com up = (0, 0, −1)): x = (1,0,0), y = (0,0,−1)
+  SHADOW_DIR.set(0, 1, 0);
+  SHADOW_RIGHT.set(1, 0, 0);
+  SHADOW_UP.set(0, 0, -1);
+  SHADOW_FRAME.ceiling = ceiling;
+  SHADOW_FRAME.camUp.set(0, 0, -1);
+}
+
+/** distância da câmara da sombra ao centro, limitada pelo teto (pavilhão) */
+export function shadowLift(center: THREE.Vector3, want: number): number {
+  if (!Number.isFinite(SHADOW_FRAME.ceiling)) return want;
+  return Math.max(0.5, Math.min(want, SHADOW_FRAME.ceiling - center.y));
+}
+
 /** até onde há sombras em tempo real (m a partir da câmara); o nevoeiro começa aos 70 m */
 export const CSM_FAR = 180;
 /**
@@ -97,20 +137,23 @@ export class CameraCascade {
 
     const shadow = this.light.shadow;
     const texel = (2 * r) / shadow.mapSize.x;
-    const sr = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
-    const su = Math.round(c.dot(SUN_UP) / texel) * texel;
-    const sd = Math.round(c.dot(SUN_DIR) * 2) / 2;
-    c.copy(SUN_RIGHT).multiplyScalar(sr).addScaledVector(SUN_UP, su).addScaledVector(SUN_DIR, sd);
+    const sr = Math.round(c.dot(SHADOW_RIGHT) / texel) * texel;
+    const su = Math.round(c.dot(SHADOW_UP) / texel) * texel;
+    const sd = Math.round(c.dot(SHADOW_DIR) * 2) / 2;
+    c.copy(SHADOW_RIGHT).multiplyScalar(sr).addScaledVector(SHADOW_UP, su).addScaledVector(SHADOW_DIR, sd);
+    const lift = shadowLift(c, r + CASTER_MARGIN);
     this.light.target.position.copy(c);
-    this.light.position.copy(c).addScaledVector(SUN_DIR, r + CASTER_MARGIN);
+    this.light.position.copy(c).addScaledVector(SHADOW_DIR, lift);
     this.light.target.updateMatrixWorld();
     this.light.updateMatrixWorld();
 
     const sc = shadow.camera;
+    sc.up.copy(SHADOW_FRAME.camUp);
     sc.left = sc.bottom = -r;
     sc.right = sc.top = r;
-    sc.near = 1;
-    sc.far = 2 * r + CASTER_MARGIN + 10;
+    // num pavilhão a câmara fica logo abaixo das luminárias: o plano próximo encostado a ela
+    sc.near = Number.isFinite(SHADOW_FRAME.ceiling) ? 0.05 : 1;
+    sc.far = lift + r + 10;
     sc.updateProjectionMatrix();
     // desvios proporcionais ao texel (ver SHADOW_TUNE)
     shadow.normalBias = SHADOW_TUNE.normalBias.value * texel;

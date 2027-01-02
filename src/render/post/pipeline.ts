@@ -11,6 +11,7 @@ import { createMotionBlur } from './motionBlur';
 import { createCockpitLight } from './cockpitLight';
 import { createAdaptiveOutputPass, EyeAdaptationPass, LIGHT_DEBUG } from './eyeAdaptation';
 import { LightBuffers } from '../light/aoPass';
+import { SHADOW_DIR } from '../fx/csmCascades';
 
 /**
  * Desenha a cena no alvo próprio (HDR, MSAA, profundidade fixa para os
@@ -102,7 +103,8 @@ export class PostPipeline {
     }
     this.composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }));
     if (screenLight) {
-      this.lights = new LightBuffers(renderer, scene, camera, sunDir, { ao: FX.ssao, contact: FX.contactShadows, ssr: FX.ssr });
+      // as sombras de contacto seguem a luz que faz sombra (o sol, ou as luminárias de um pavilhão)
+      this.lights = new LightBuffers(renderer, scene, camera, SHADOW_DIR, { ao: FX.ssao, contact: FX.contactShadows, ssr: FX.ssr });
       this.composer.addPass(this.lights.prePass);
     }
     this.composer.addPass(new ScenePass(scene, camera, this.target, this.lights));

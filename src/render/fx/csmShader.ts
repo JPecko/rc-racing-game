@@ -122,6 +122,10 @@ const CSM_FUNCTIONS = /* glsl */ `
 	uniform vec4 csmInfo[ ${CSM_LIGHTS} ];
 	uniform vec4 csmSun;
 
+	// a última visibilidade calculada (a grelha de luminárias dos pavilhões reaproveita-a:
+	// light/hallShader.ts — lá dentro as cascatas são verticais, as das luminárias)
+	float csmLastVis = 1.0;
+
 	// depuração (?lightbuf=shadow|cascades): lidos no fim do aomap_fragment
 	float csmDbgShadow = 1.0;
 	vec3 csmDbgCascade = vec3( 1.0 );
@@ -237,6 +241,7 @@ const CSM_FUNCTIONS = /* glsl */ `
 		s *= lbContactShadow();
 		#endif
 		csmDbgShadow = s;
+		csmLastVis = s;
 		return s;
 	}
 

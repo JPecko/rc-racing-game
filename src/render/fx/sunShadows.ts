@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { Track } from '../../track/track';
-import { SUN_DIR } from '../sky';
-import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SHADOW_TUNE, shadowMapSizes, SUN_RIGHT, SUN_UP, writeCsmInfo } from './csmCascades';
+import { type CameraCascade, cameraCascades, enableFarCasters, setCascadeRanges, SHADOW_DIR, SHADOW_FRAME, SHADOW_RIGHT, SHADOW_TUNE, SHADOW_UP, shadowLift, shadowMapSizes, writeCsmInfo } from './csmCascades';
 import { CSM_SUN, installCsmShaderChunks } from './csmShader';
 import { FX, loadGraphicsLevel } from './settings';
 import { tune } from '../kart/tuning';
@@ -14,6 +13,12 @@ const SOFT = {
   on: tune('luz · sombras', 'penumbra física (0/1)', 1, 0, 1, 1),
   sunDeg: tune('luz · sombras', 'diâmetro do sol (°)', 0.53, 0, 3, 0.01),
   searchM: tune('luz · sombras', 'obstáculo mais longe (m)', 20, 2, 60, 0.5),
+};
+
+/** sombras das luminárias de um pavilhão (light/hallLight.ts): a luz vem de uma grelha de fontes por cima */
+const HALL_SHADOW = {
+  spreadDeg: tune('luz · pavilhão', 'sombras: tamanho aparente das luminárias (°)', 24, 2, 60, 0.5),
+  searchM: tune('luz · pavilhão', 'sombras: obstáculo mais longe (m)', 5, 1, 20, 0.25),
 };
 
 /** ?lightbuf=shadow|cascades: só a visibilidade do sol / as cascatas a cores (csmShader.ts) */
@@ -152,16 +157,25 @@ export class SunShadows {
       shadow.radius = this.baseRadius;
     }
     const c = this.center.copy(tight ? cockpit : focus);
-    const r = Math.round(c.dot(SUN_RIGHT) / texel) * texel;
-    const u = Math.round(c.dot(SUN_UP) / texel) * texel;
-    const d = c.dot(SUN_DIR);
-    c.copy(SUN_RIGHT).multiplyScalar(r).addScaledVector(SUN_UP, u).addScaledVector(SUN_DIR, d);
+    const r = Math.round(c.dot(SHADOW_RIGHT) / texel) * texel;
+    const u = Math.round(c.dot(SHADOW_UP) / texel) * texel;
+    const d = c.dot(SHADOW_DIR);
+    c.copy(SHADOW_RIGHT).multiplyScalar(r).addScaledVector(SHADOW_UP, u).addScaledVector(SHADOW_DIR, d);
+    const hall = Number.isFinite(SHADOW_FRAME.ceiling);
+    const lift = shadowLift(c, this.lift);
     this.sun.target.position.copy(c);
-    this.sun.position.copy(c).addScaledVector(SUN_DIR, this.lift);
+    this.sun.position.copy(c).addScaledVector(SHADOW_DIR, lift);
+    sc.up.copy(SHADOW_FRAME.camUp);
+    const near = hall ? 0.05 : 1;
+    if (sc.near !== near) {
+      sc.near = near;
+      sc.updateProjectionMatrix();
+    }
     if (this.cascades.length) {
       writeCsmInfo(0, texel, sc.far - sc.near, tight ? COCKPIT_RADIUS.value * 0.6 : SHADOW_TUNE.minRadius.value);
-      CSM_SUN[0] = THREE.MathUtils.degToRad(SOFT.sunDeg.value);
-      CSM_SUN[1] = SOFT.searchM.value;
+      // num pavilhão a "fonte" é o conjunto das luminárias por cima: penumbra muito mais larga
+      CSM_SUN[0] = THREE.MathUtils.degToRad(hall ? HALL_SHADOW.spreadDeg.value : SOFT.sunDeg.value);
+      CSM_SUN[1] = hall ? HALL_SHADOW.searchM.value : SOFT.searchM.value;
       CSM_SUN[2] = FX.softShadows && SOFT.on.value > 0.5 ? 1 : 0;
       CSM_SUN[3] = LIGHTBUF === 'shadow' ? 1 : LIGHTBUF === 'cascades' ? 2 : 0;
       this.sun.shadow.needsUpdate = true;

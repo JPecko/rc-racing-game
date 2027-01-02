@@ -143,3 +143,14 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   das luminárias). Corrigido: o brilho do sol na viseira (câmara de bordo) usava uma cor
   branca fixa quando o sol estava apagado — era a "neblina" por cima da pista; raios de sol e
   brilho na viseira apagam-se dentro dos pavilhões (`INDOOR.mix`).
+- **Fase 3 — sombras.** Dentro de um pavilhão as sombras em tempo real (mapa do carro/cockpit
+  e as duas cascatas) passam a verticais (`fx/csmCascades.ts: setShadowOverhead`), com a câmara
+  da sombra logo abaixo das luminárias (o teto, as asnas e as luminárias não tapam; a ponte tapa
+  o túnel). A penumbra física usa o tamanho aparente do conjunto das luminárias (24°, obstáculo
+  até 5 m: sombra do kart nítida junto aos pneus, suave à volta). A grelha do shader reaproveita
+  a visibilidade já calculada no ciclo do "sol" (`csmLastVis`; o sol não ilumina lá dentro). No
+  Montijo, a sombra passa a vertical e o sol apaga-se quando a câmara passa a meio da porta. As
+  sombras de contacto seguem a mesma direção. O túnel tem luz própria: as réguas do teto são
+  luminárias extra no shader (até 8, 12 kcd/m², alcance 7 m); a faixa escura pintada no chão do
+  túnel deixou de ser usada no pavilhão. Nota: `?lightbuf=` (depuração das sombras) fica branco
+  dentro dos pavilhões (a exposição interior é ~90× a de fora).

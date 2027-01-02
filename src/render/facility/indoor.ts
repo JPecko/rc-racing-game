@@ -7,6 +7,7 @@ import { buildCrowd, type Spectator } from './crowd';
 import { buildProps, type PropSpot } from './props';
 import { SignAtlas } from './signs';
 import { attachHallInfo, fullHallInfo, lampMaterial } from '../light/hallLight';
+import { TUNNEL_LAMP_CDM2, tunnelLightSpots } from '../bridge';
 
 type Hall = NonNullable<EnvPlan['indoor']>;
 
@@ -192,6 +193,8 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
   const s = signs.build();
   if (s) g.add(s);
   g.add(buildProps(spots));
+  // o túnel debaixo da ponte: as réguas do teto são a luz lá dentro (as do pavilhão ficam tapadas)
+  info.extras = tunnelLightSpots(track, track.disc.track.barrierRadius).map((lamp) => ({ lamp, cdm2: TUNNEL_LAMP_CDM2, range: 7 }));
   attachHallInfo(g, info);
   return g;
 }

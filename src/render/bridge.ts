@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { type Crossing, type Track, type TrackQuery } from '../track/track';
 import { canvasTexture, makeCanvas, mulberry32 } from './textures';
+import { emitterMaterial, type HallLamp } from './light/hallLight';
+import { FX } from './fx/settings';
 
 /**
  * Cruzamento em dois níveis (figura de 8): a ponte do troço de cima (tabuleiro
@@ -94,9 +96,37 @@ export function buildCrossings(track: Track, barrierR: number): THREE.Group {
   // guardas de aço galvanizado: metal (F0 do zinco ~0,6), baço
   const m3 = metal.mesh(new THREE.MeshStandardMaterial({ color: '#bfc2c4', roughness: 0.5, metalness: 1 }));
   m3.castShadow = true;
-  const m4 = lights.mesh(new THREE.MeshBasicMaterial({ color: '#fff1c8' }));
-  g.add(m1, m2, m3, m4, ...shade);
+  // réguas LED com luminância física (num pavilhão iluminam o túnel: light/hallShader.ts)
+  const m4 = lights.mesh(emitterMaterial('#fff1c8', TUNNEL_LAMP_CDM2));
+  // num pavilhão com sombras das luminárias o túnel já fica escuro de verdade (sem a faixa pintada)
+  const realShade = FX.csm && !!track.def.venue?.indoor;
+  g.add(m1, m2, m3, m4, ...(realShade ? [] : shade));
   return g;
+}
+
+/** luminância das réguas do teto do túnel (cd/m²) */
+export const TUNNEL_LAMP_CDM2 = 12000;
+
+/**
+ * As réguas do teto dos túneis (as mesmas de `buildTunnel`) como luminárias — num pavilhão
+ * são a luz do túnel (a ponte tapa as do pavilhão). Puro.
+ */
+export function tunnelLightSpots(track: Track, barrierR: number): HallLamp[] {
+  void barrierR;
+  const d = DIMS[track.disc.id === 'kart' ? 'kart' : 'rc'];
+  const n = track.count;
+  const out: HallLamp[] = [];
+  for (const c of track.crossings) {
+    const path: number[] = [];
+    for (let i = c.tunnelFrom; i !== c.tunnelTo; i = (i + 1) % n) path.push(i);
+    const roofBottom = c.upperY - 0.03 - d.roof;
+    const step = Math.max(1, Math.round(d.lightStep / (track.length / n)));
+    for (let k = Math.floor(step / 2); k < path.length; k += step) {
+      const i = path[k];
+      out.push({ x: track.px[i], y: roofBottom - d.lightW * 0.2, z: track.pz[i], sx: 2 * d.lightT, sz: 2 * d.lightW, rot: Math.atan2(-track.tz[i], track.tx[i]), kind: 'tube' });
+    }
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ ponte */

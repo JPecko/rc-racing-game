@@ -99,6 +99,11 @@ export interface HallInfo {
   /** a grelha das luminárias e as mesmas uma a uma */
   lattice: LampLattice;
   lamps: HallLamp[];
+  /**
+   * luminárias fora da grelha, com luminância própria (cd/m²): as réguas do túnel, por baixo
+   * da ponte (sem sombra; no máximo `MAX_EXTRA` — hallShader.ts)
+   */
+  extras?: { lamp: HallLamp; cdm2: number; range: number }[];
 }
 
 /** quanto a câmara está dentro de um pavilhão (0–1), posto pela LightRig em cada frame: os efeitos do sol (brilho na viseira, raios de sol) apagam-se lá dentro */
