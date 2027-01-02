@@ -44,9 +44,9 @@ const ghostsButton = (c: Competition) =>
 const lapsLabel = (n: number) => `${n} ${n === 1 ? 'volta' : 'voltas'}`;
 
 /** kart de uma tentativa (competições de kart): etiqueta curta ao lado do piloto */
-const KART_TAGS: Record<string, string> = { '125': '125', electric: 'Elétrico' };
+const KART_TAGS: Record<string, string> = { '125': '125', electric: 'Elétrico', rental: 'Aluguer' };
 const kartTag = (r: RunResult | null | undefined) =>
-  r?.kart && KART_TAGS[r.kart] ? ` <small class="kart-tag${r.kart === 'electric' ? ' e' : ''}">${KART_TAGS[r.kart]}</small>` : '';
+  r?.kart && KART_TAGS[r.kart] ? ` <small class="kart-tag${r.kart === 'electric' || r.kart === 'rental' ? ' e' : ''}">${KART_TAGS[r.kart]}</small>` : '';
 
 function timeOrDnf(r: RunResult | null | undefined): string {
   if (!r) return '<span class="muted">—</span>';
@@ -88,8 +88,8 @@ export function handoverHtml(c: Competition, ghostCount: number, error?: string,
       <div><small>Vez de</small><strong>${esc(p.name)}</strong></div>
       ${
         kart
-          ? `<div class="kart-pick" role="group" aria-label="Kart desta manga"><small>Kart</small>${(['125', 'electric'] as const)
-              .map((k) => `<button type="button" data-act="kart" data-kart="${k}" aria-pressed="${k === kart}" class="${k === kart ? 'on' : ''}">${k === '125' ? 'Kart 125' : 'Kart elétrico'}</button>`)
+          ? `<div class="kart-pick" role="group" aria-label="Kart desta manga"><small>Kart</small>${(['125', 'electric', 'rental'] as const)
+              .map((k) => `<button type="button" data-act="kart" data-kart="${k}" aria-pressed="${k === kart}" class="${k === kart ? 'on' : ''}">${k === '125' ? 'Kart 125' : k === 'electric' ? 'Kart elétrico' : 'Aluguer'}</button>`)
               .join('')}</div>`
           : ''
       }

@@ -23,14 +23,14 @@ export const TRACKS: TrackDef[] = [QUINTA_DO_PO, PISTA_2, PISTA_3, GRAND_SLAM];
  */
 export const KART_TRACKS: TrackDef[] = [KART_TESTE, KART_PALMELA, KART_KIRO, KART_INDOOR, KART_MONTIJO];
 
-/** os dois karts: o 125 ao ar livre e o elétrico das pistas cobertas */
-export type KartKind = '125' | 'electric';
-export const KART_KINDS: readonly KartKind[] = ['125', 'electric'];
+/** os karts: o 125 ao ar livre, o elétrico das pistas cobertas e o elétrico de aluguer (Montijo) */
+export type KartKind = '125' | 'electric' | 'rental';
+export const KART_KINDS: readonly KartKind[] = ['125', 'electric', 'rental'];
 /** sufixo do id da pista corrida com o outro kart (recordes e fantasmas à parte) */
-const KIND_SUFFIX: Record<KartKind, string> = { '125': '~125', electric: '~eletrico' };
+const KIND_SUFFIX: Record<KartKind, string> = { '125': '~125', electric: '~eletrico', rental: '~aluguer' };
 
 /** o kart de origem de uma pista de kart (o elétrico no indoor, o 125 nas outras) */
-export const kartKindOf = (def: TrackDef): KartKind => (def.kart === 'electric' ? 'electric' : '125');
+export const kartKindOf = (def: TrackDef): KartKind => def.kart ?? '125';
 
 const variants = new Map<string, TrackDef>();
 /**
@@ -43,23 +43,23 @@ export function kartVariant(def: TrackDef, kind: KartKind): TrackDef {
   const id = def.id + KIND_SUFFIX[kind];
   let v = variants.get(id);
   if (!v) {
-    v = { ...def, id, kart: kind === 'electric' ? 'electric' : undefined };
+    v = { ...def, id, kart: kind === '125' ? undefined : kind };
     variants.set(id, v);
   }
   return v;
 }
 
 /** nomes dos karts nos menus */
-export const KART_KIND_LABELS: Record<KartKind, string> = { '125': 'Kart 125', electric: 'Kart elétrico' };
+export const KART_KIND_LABELS: Record<KartKind, string> = { '125': 'Kart 125', electric: 'Kart elétrico', rental: 'Kart de aluguer' };
 
 /** a pista de origem de uma pista de kart (a própria, ou aquela de que é a versão com o outro kart) */
 export function kartBase(def: TrackDef): TrackDef {
   return KART_TRACKS.find((t) => t.id === def.id || def.id.startsWith(t.id + '~')) ?? def;
 }
 
-/** todas as pistas de kart com os dois karts (ids que o online e as competições aceitam) */
+/** todas as pistas de kart com todos os karts (ids que o online e as competições aceitam) */
 export function kartTrackChoices(): TrackDef[] {
-  return KART_TRACKS.flatMap((d) => [d, kartVariant(d, kartKindOf(d) === '125' ? 'electric' : '125')]);
+  return KART_TRACKS.flatMap((d) => [d, ...KART_KINDS.filter((k) => k !== kartKindOf(d)).map((k) => kartVariant(d, k))]);
 }
 
 /** a primeira pista (a dos testes de física e da condução afinada) */

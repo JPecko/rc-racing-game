@@ -18,7 +18,7 @@
  *  - volta ao teclado na pista de teste e em Palmela: completa, sem bater, e
  *    travar ganha a quem vai sempre a fundo (mediana das voltas).
  */
-import { Kart, KART_125, KART_ELECTRIC, type KartParams } from '../src/physics/kart';
+import { Kart, KART_125, KART_ELECTRIC, KART_RENTAL, type KartParams } from '../src/physics/kart';
 import { KART } from '../src/discipline/kart';
 import { collideWithBarriers, type BarrierContact } from '../src/physics/collision';
 import { applySlope } from '../src/physics/slope';
@@ -252,7 +252,11 @@ function rolling(v: number, noLift = false): Kart {
 
   // fácil de conduzir (utilizador: no indoor o elétrico deve ser uma vantagem, não dar pião):
   // gás a fundo com o volante virado (parado, a sair de curvas lentas, a rolar) e travar a fundo em curva
-  const E = KART_ELECTRIC;
+  spinScenarios(KART_ELECTRIC, 'elétrico');
+}
+
+/** cenários de pião de um kart elétrico: gás a fundo virado, curvas lentas, travar em curva */
+function spinScenarios(E: KartParams, label: string) {
   const spun = (k: Kart, secs: number, input: { throttle: number; brake: number; steer: number }) => {
     for (let t = 0; t < secs && k.speed > 0.5; t += dt) {
       k.step(dt, input, S);
@@ -287,7 +291,22 @@ function rolling(v: number, noLift = false): Kart {
       for (let t = 0; t < 1; t += dt) k.step(dt, { throttle: 0.5, brake: 0, steer }, S);
       if (spun(k, 2, { throttle: 0, brake: 1, steer })) spins.push(`travar em curva ${v}/${steer}`);
     }
-  check(spins.length === 0, `elétrico sem pião (gás a fundo virado, curvas lentas, travar em curva): ${spins.length ? spins.join(', ') : 'nunca'}`);
+  check(spins.length === 0, `${label} sem pião (gás a fundo virado, curvas lentas, travar em curva): ${spins.length ? spins.join(', ') : 'nunca'}`);
+}
+
+/* ---------- kart de aluguer (Montijo): ~62 km/h, arranque mais manso, sem pião ---------- */
+{
+  console.log('kart de aluguer');
+  const k = new Kart(KART_RENTAL);
+  let t50 = Infinity;
+  for (let t = 0; t < 30; t += dt) {
+    k.step(dt, { throttle: 1, brake: 0, steer: 0 }, S);
+    if (t50 === Infinity && k.forwardSpeed * 3.6 >= 50) t50 = t;
+  }
+  const vmax = k.forwardSpeed * 3.6;
+  check(vmax >= 60 && vmax <= 65, `velocidade máxima do aluguer ${vmax.toFixed(1)} km/h (60–65)`);
+  check(t50 >= 3.3 && t50 <= 4.2, `0–50 km/h do aluguer em ${t50.toFixed(2)} s (3,3–4,2)`);
+  spinScenarios(KART_RENTAL, 'aluguer');
 }
 
 /* ---------- volta ao teclado na pista de teste ---------- */
@@ -295,7 +314,7 @@ type Strategy = 'travar' | 'rails';
 function keyboardLap(def: TrackDef, strategy: Strategy) {
   const track = new Track(def);
   // o kart da pista (as pistas cobertas correm com o elétrico)
-  const car = new Kart(def.kart === 'electric' ? { ...KART_ELECTRIC, ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') } : P);
+  const car = new Kart(def.kart === 'electric' || def.kart === 'rental' ? { ...(def.kart === 'rental' ? KART_RENTAL : KART_ELECTRIC), ...JSON.parse(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? '{}') } : P);
   const timer = new LapTimer(track);
   const sampler = new WheelSurfaceSampler(track);
   const q: TrackQuery = { index: 0, lateral: 0, distance: 0 };
@@ -382,7 +401,7 @@ const KEYBOARD_TRACKS: [TrackDef, number, number][] = [
   // 618 m cobertos em dois pisos (rampa de ~11 %, ponte por cima do túnel, ganchos de ~9 m)
   [KART_INDOOR, 35, 60],
   // ~860 m, metade coberta: troços paralelos a ~10 m, ganchos de ~5,3 m, duas retas de ~85 m fora
-  [KART_MONTIJO, 45, 85],
+  [KART_MONTIJO, 68, 82],
   // o elétrico ao ar livre (o kart escolhe-se em qualquer pista): 100 km/h de máxima
   [kartVariant(KART_PALMELA, 'electric'), 60, 100],
 ];

@@ -86,7 +86,7 @@ export interface SetupState {
 export type KartChoice = 'track' | KartKind;
 export const KART_CHOICE_LABELS: Record<KartChoice, string> = { track: 'O de cada pista', ...KART_KIND_LABELS };
 /** ordem no menu (as chaves numéricas, como '125', viriam primeiro num objeto) */
-const KART_CHOICES: KartChoice[] = ['track', '125', 'electric'];
+const KART_CHOICES: KartChoice[] = ['track', '125', 'electric', 'rental'];
 
 /** a pista de origem (lista das mangas) de um id com ou sem o sufixo do kart */
 const baseId = (id: unknown): unknown => {
@@ -191,7 +191,7 @@ export function saveSetup(s: SetupState): void {
 /** o kart sugerido de uma competição já feita (as antigas tinham o kart na pista das mangas) */
 function kartOfCompetition(c: Competition): KartChoice {
   const k = c.config.kart;
-  if (k === 'track' || k === '125' || k === 'electric') return k;
+  if (k === 'track' || k === '125' || k === 'electric' || k === 'rental') return k;
   const defs = Array.from({ length: c.config.heats }, (_, h) => trackById(heatTrack(c, h).id)).filter((d) => d?.discipline === 'kart');
   if (!defs.length) return 'track';
   const kinds = defs.map((d) => kartKindOf(d!));

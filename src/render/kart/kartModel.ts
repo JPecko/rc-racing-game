@@ -6,7 +6,7 @@ import { TYRE_V } from './kartTextures';
 import { KitBuilder, L, M, V3, alignY, bent, hose, pipe, polyHole, rod, smooth, smoothPath, weldBead, type FxFn, type Look } from './kit';
 import { AXES, loft, orientOutward } from './shapes';
 import { buildSteeringWheel } from './dash/wheelModel';
-import { addBumperRing, addElectricPack, addMotor } from './electric';
+import { addBumperRing, addElectricPack, addMotor, addRentalParts } from './electric';
 import { PANEL_H, nassauPanel, noseBaseH, noseBaseShell, panelZ, rearH, noseSpineBlack, noseSpineShell, noseWingBlack, noseWingShell, panelBlack, podBlack, podShell, rearBlack, rearBumperShell, type BlackFn } from './bodywork';
 
 /**
@@ -602,6 +602,7 @@ export function buildKart(p: KartParams): KartGeometry {
   if (p.electric) {
     addBumperRing(ch, railZ, y0);
     addElectricPack(ch, V3(EO.x, EO.y + 0.095, 0.285 + 0.17 * 0.55));
+    if (p.rental) addRentalParts(ch, y0);
   }
 
   // base de alumínio, charneira e pino da mola das fixações rápidas do nariz (metal: vão no lote do chassis)

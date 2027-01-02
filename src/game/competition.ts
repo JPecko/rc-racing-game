@@ -119,7 +119,7 @@ export interface CompetitionConfig {
   points?: PointsSystem;
   /**
    * Kart: o sugerido a cada piloto antes de correr ('track' = o de cada pista, '125',
-   * 'electric'); cada piloto pode trocar em cada manga. Em falta = o de cada pista.
+   * 'electric' / 'rental'); cada piloto pode trocar em cada manga. Em falta = o de cada pista.
    */
   kart?: string;
 }
@@ -132,7 +132,7 @@ export interface RunResult {
   laps: number[];
   /** melhor volta da tentativa (s) */
   bestLap: number | null;
-  /** kart com que correu ('125' / 'electric'; só nas competições de kart) */
+  /** kart com que correu ('125' / 'electric' / 'rental'; só nas competições de kart) */
   kart?: string;
 }
 

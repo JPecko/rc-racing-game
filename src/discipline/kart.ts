@@ -1,4 +1,4 @@
-import { KART_125, KART_ELECTRIC, Kart, type KartParams } from '../physics/kart';
+import { KART_125, KART_ELECTRIC, KART_RENTAL, Kart, type KartParams } from '../physics/kart';
 import { SURFACES, type Surface, type SurfaceId } from '../physics/surfaces';
 import type { Discipline } from './types';
 
@@ -193,4 +193,19 @@ export const KART_E: Discipline = {
   audio: { ...KART.audio, voice: 'electric', motorPitch: 0.55 },
   // pneus mais duros e mais peso: um pouco menos de g em curva e a travar
   rules: { ...KART.rules, speedLimits: kartSpeedLimits(KART_ELECTRIC, 15.5, 7.5) },
+};
+
+/**
+ * Kart elétrico de aluguer (TrackDef.kart = 'rental', Montijo): a mesma disciplina, o
+ * veículo de aluguer — mais pesado, limitado a ~62 km/h, pneus duros, zumbido mais grave.
+ */
+export const KART_R: Discipline = {
+  ...KART,
+  label: 'Kart de aluguer',
+  createVehicle: () => new Kart(kartParams(KART_RENTAL)),
+  kart: KART_RENTAL,
+  fx: { ...KART.fx, exhaust: null },
+  audio: { ...KART.audio, voice: 'electric', motorPitch: 0.42 },
+  // pneus duros e muito peso: menos g em curva e a travar
+  rules: { ...KART.rules, speedLimits: kartSpeedLimits(KART_RENTAL, 13.5, 7) },
 };

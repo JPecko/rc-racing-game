@@ -48,6 +48,11 @@ export interface KartParams {
    */
   electric?: boolean;
   /**
+   * Kart elétrico de aluguer (Montijo, à imagem dos Sodi): o modelo leva banco de costas
+   * altas, arco de segurança e para-choques de aluguer (render/kart/electric.ts).
+   */
+  rental?: boolean;
+  /**
    * Controlo de tração do controlador do motor elétrico: corta o binário quando as rodas
    * de trás patinam mais do que esta razão de escorregamento, ou quando a traseira escorrega
    * de lado mais do que `tractionAngle` (rad). Em falta = sem controlo (o 125).
@@ -906,4 +911,40 @@ export const KART_ELECTRIC: KartParams = {
   // controlo de tração: corta a partir de 8 % de patinagem ou de ~6° de traseira a escorregar
   tractionSlip: 0.08,
   tractionAngle: 0.1,
+};
+
+/**
+ * Kart elétrico de aluguer (Montijo; referência: o Sodi RSX2): 186 kg só o kart, com as
+ * baterias, e o piloto por cima. O motor tem binário desde parado mas vem limitado como num
+ * aluguer: ~62 km/h de máxima e 0–50 km/h em ~3,7 s (o elétrico da pista coberta faz 2,3 s).
+ * Pneus de aluguer duros: menos aderência do que os outros dois, a soltar-se mais cedo e aos
+ * poucos (a traseira menos presa do que no elétrico, mais do que no 125). Sem controlo de
+ * tração (um aluguer não o tem); travão atrás, forte para o peso.
+ */
+export const KART_RENTAL: KartParams = {
+  ...KART_ELECTRIC,
+  rental: true,
+  mass: 240,
+  inertia: 80,
+  halfLength: 1.05,
+  halfWidth: 0.9,
+  // ~28 N·m até 4800 rpm, depois a cair até ao limitador (7000 rpm ≈ 62 km/h)
+  torqueCurve: [
+    [0, 28],
+    [4800, 28],
+    [5800, 21],
+    [6500, 14.5],
+    [6900, 8.5],
+    [7000, 0],
+  ],
+  gearRatio: (7000 / (60 / (2 * Math.PI))) / (62 / 3.6 / 0.14),
+  engineBrake: 4,
+  throttleRate: 10,
+  brakeTorque: 300,
+  tireMu: 1.7,
+  frontGrip: 0.88,
+  rearGrip: 1.5,
+  tractionSlip: undefined,
+  tractionAngle: undefined,
+  tractionSpeed: undefined,
 };

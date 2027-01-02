@@ -186,3 +186,28 @@ export function addMotor(en: KitBuilder, c: THREE.Vector3, latheZ: (p: [number, 
   for (const dx of [-0.045, 0.045]) en.add(rb(0.03, 0.08, 0.13, 0.004), MOTOR, M(c.x + dx, c.y - 0.06, c.z + z0 + len / 2));
   return term;
 }
+
+const RENTAL_SEAT: Look = { c: '#151618', r: 0.5, m: 0, l: L.PLASTIC, wear: 0.7, rub: 0.3 };
+const ROLLBAR: Look = { c: '#18191b', r: 0.35, m: 0.2, l: L.PAINT, wear: 0.6 };
+const PAD: Look = { c: '#1c1c1e', r: 0.8, m: 0, l: L.RUBBER, wear: 0.4 };
+
+/**
+ * Kart de aluguer (KartParams.rental, à imagem dos Sodi): banco de plástico preto de costas
+ * altas, com apoio de cabeça almofadado, e arco de segurança preto atrás do banco, preso às
+ * longarinas de trás e escorado ao chassis.
+ */
+export function addRentalParts(ch: KitBuilder, y0: number): void {
+  // costas altas: o prolongamento do banco até à altura dos ombros, ligeiramente inclinado
+  ch.add(rb(0.035, 0.34, 0.38, 0.015), RENTAL_SEAT, M(-0.445, 0.69, 0, 0, 0, 0.2));
+  // abas laterais das costas (seguram os ombros)
+  for (const s of [-1, 1]) ch.add(rb(0.09, 0.26, 0.025, 0.01), RENTAL_SEAT, M(-0.415, 0.68, s * 0.19, 0, s * 0.35, 0.2));
+  // apoio de cabeça
+  ch.add(rb(0.05, 0.13, 0.22, 0.03), PAD, M(-0.43, 0.87, 0, 0, 0, 0.2));
+  // arco de segurança: um "U" invertido de tubo atrás do banco
+  const X = -0.53;
+  const hoop = [V3(X + 0.04, y0 + 0.02, 0.25), V3(X, 0.55, 0.24), V3(X - 0.02, 0.92, 0.2), V3(X - 0.02, 0.98, 0.1), V3(X - 0.02, 0.98, -0.1), V3(X - 0.02, 0.92, -0.2), V3(X, 0.55, -0.24), V3(X + 0.04, y0 + 0.02, -0.25)];
+  ch.add(hose(hoop, 0.016, 40, 10), ROLLBAR);
+  // escoras para trás (ao para-choques de trás) e travessa a meia altura
+  for (const s of [-1, 1]) ch.add(rod(V3(X - 0.01, 0.7, s * 0.23), V3(-0.85, y0 + 0.03, s * 0.3), 0.011, 8), ROLLBAR);
+  ch.add(rod(V3(X, 0.55, 0.24), V3(X, 0.55, -0.24), 0.012, 8), ROLLBAR);
+}

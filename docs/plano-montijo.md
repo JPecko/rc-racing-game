@@ -418,3 +418,24 @@ do kart-test.
   - 8 armazéns industriais à volta, a partir do OSM, como pano de fundo.
 - **Ainda não feito**: a ilha de pneus da chicane, os pórticos da autoestrada e os postes
   de alta tensão.
+
+### Fase 5: kart elétrico de aluguer (2027-01-02)
+
+- **Física** (`KART_RENTAL`, em `physics/kart.ts`):
+  - 240 kg com o piloto;
+  - 28 N·m até às 4800 rpm e limitador às 7000 rpm, o que dá **61,4 km/h** de máxima e
+    **0–50 km/h em 3,6 s**;
+  - pneus duros (`tireMu` 1,7, traseira 1,5: solta-se mais cedo do que o elétrico, menos do
+    que o 125);
+  - sem controlo de tração; travão de 300 N·m atrás.
+- **Disciplina** `KART_R`: zumbido elétrico mais grave (`motorPitch` 0,42) e perfil do bot
+  mais lento.
+- **Terceiro kart** (`KartKind 'rental'`, sufixo `~aluguer`): nos menus de pista, no
+  contra-relógio, na competição (escolha por manga) e no online. Passa a ser o kart
+  predefinido no Montijo.
+- **Modelo**: o do elétrico (para-choques em anel) com banco de plástico de costas altas,
+  apoio de cabeça e arco de segurança preto escorado.
+- **Testes** (kart-test): máxima 60–65 km/h, 0–50 km/h em 3,3–4,2 s e os cenários de pião
+  do elétrico, sem nenhum pião.
+- **Volta ao teclado no Montijo**: **1:15.7**, sem toques. O alvo é 68–82 s; o recorde real é
+  1:09.35 e um amador fez 1:17.9.

@@ -89,10 +89,10 @@ export const KART_MONTIJO: TrackDef = {
   id: 'kart-montijo',
   name: 'Kartódromo do Montijo',
   discipline: 'kart',
-  // até haver o kart de aluguer (fase 5), o elétrico das pistas cobertas
-  kart: 'electric',
+  // kart elétrico de aluguer, à imagem dos Sodi da pista (os outros escolhem-se no campo "Kart")
+  kart: 'rental',
   width: 7,
-  // margem de asfalto entre a linha branca e a barreira (afinada por troço na fase 2)
+  // margem de asfalto entre a linha branca e a barreira
   // margens de asfalto até à barreira (fotos de 2022): dentro ~1–1,2 m pintado de ciano; fora
   // mais largas, com corretores pintados (blocos vermelhos e brancos). A pista sai pela
   // porta leste a 0,241 da volta e volta a entrar pela porta oeste a 0,604.
