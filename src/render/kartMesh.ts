@@ -412,6 +412,11 @@ export class KartMesh {
     this.envMap = texture;
     for (const m of this.reflective) {
       if (m.envMap !== texture) m.envMap = texture;
+      // a sonda própria é captada do veículo: sem a projeção na caixa do pavilhão (light/hallShader.ts)
+      if (texture && !m.defines?.HL_OWN_ENV) {
+        m.defines = { ...m.defines, HL_OWN_ENV: '' };
+        m.needsUpdate = true;
+      }
       m.envMapIntensity = intensity;
       if (toggled) m.needsUpdate = true;
     }

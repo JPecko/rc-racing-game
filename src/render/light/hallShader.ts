@@ -41,7 +41,22 @@ export const HL = {
   info: new Float32Array(32),
   extra: new Float32Array(MAX_EXTRA * 12),
   occ: new Float32Array(MAX_OCC * 8),
+  /**
+   * caixa do ambiente do pavilhão (box projection): [0] centro x, z, cos, sen da rotação;
+   * [1] meia largura, meia profundidade, y do chão, y do teto; [2] ponto da captura, w: ligada
+   */
+  box: new Float32Array(12),
 };
+
+/** a caixa do ambiente do pavilhão (hallEnv.ts) para a projeção dos reflexos; `null` desliga */
+export function setHallEnvBox(info: HallInfo | null, eye?: { x: number; y: number; z: number }): void {
+  const B = HL.box;
+  if (!info || !eye) {
+    B[11] = 0;
+    return;
+  }
+  B.set([info.cx, info.cz, Math.cos(info.rot), Math.sin(info.rot), info.w / 2, info.d / 2, 0, (info.eaves + info.ridge) / 2, eye.x, eye.y, eye.z, 1]);
+}
 
 let installed = false;
 
@@ -51,6 +66,14 @@ export function installHallShader(): void {
   installed = true;
   const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
   chunks.lights_pars_begin = PARS + chunks.lights_pars_begin;
+  // reflexos do ambiente do pavilhão projetados na caixa dele (paralaxe certa das paredes e do chão)
+  const env = chunks.envmap_physical_pars_fragment;
+  const rv = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
+  if (env.includes(rv)) {
+    chunks.envmap_physical_pars_fragment = BOX_PARS + env.replace(rv, rv + '\n\t\t\t#ifndef HL_OWN_ENV\n\t\t\treflectVec = hlBoxProject( reflectVec, roughness );\n\t\t\t#endif');
+  } else {
+    console.warn('[luz] envmap_physical_pars_fragment inesperado: sem projeção na caixa do pavilhão');
+  }
   chunks.lights_fragment_begin = EMIT + chunks.lights_fragment_begin + LAMPS;
   // luz indireta tapada pelos volumes grandes (hallGI.ts): a difusa e os reflexos do ambiente
   const maps = chunks.lights_fragment_maps;
@@ -64,7 +87,7 @@ export function installHallShader(): void {
     console.warn('[luz] lights_fragment_maps inesperado: GI do pavilhão desligada');
   }
   HL.info[0] = 1;
-  addGlobalUniforms({ hlInfo: { value: HL.info }, hlExtra: { value: HL.extra }, hlOcc: { value: HL.occ } });
+  addGlobalUniforms({ hlInfo: { value: HL.info }, hlExtra: { value: HL.extra }, hlOcc: { value: HL.occ }, hlBox: { value: HL.box } });
 }
 
 /** resultado do carregamento (para a depuração e os testes) */
@@ -116,6 +139,33 @@ export function uploadHallLamps(info: HallInfo | null, lum = 0, tint: [number, n
   uploadOccluders(info.occluders, I, HL.occ);
   return { lamps: l.nu * l.nv, ku, kv, range };
 }
+
+/** a projeção na caixa (antes do `envmap_physical_pars_fragment`, que vem antes das luzes) */
+const BOX_PARS = /* glsl */ `
+#define HL_BOXP
+uniform vec4 hlBox[ 3 ];
+// posição do fragmento no mundo (escrita no início de lights_fragment_maps, para a projeção na caixa)
+vec3 hlBoxP = vec3( 0.0 );
+// direção refletida (mundo) → direção do ponto da captura até onde o raio bate na caixa do pavilhão
+vec3 hlBoxProject( vec3 r, float rough ) {
+	if ( hlBox[ 2 ].w < 0.5 ) return r;
+	vec2 cs = hlBox[ 0 ].zw;
+	vec3 p = hlBoxP - vec3( hlBox[ 0 ].x, 0.0, hlBox[ 0 ].y );
+	vec3 pl = vec3( p.x * cs.x - p.z * cs.y, p.y, p.x * cs.y + p.z * cs.x );
+	vec3 bmax = vec3( hlBox[ 1 ].x, hlBox[ 1 ].w, hlBox[ 1 ].y );
+	vec3 bmin = vec3( - hlBox[ 1 ].x, hlBox[ 1 ].z, - hlBox[ 1 ].y );
+	if ( any( greaterThan( pl, bmax ) ) || any( lessThan( pl, bmin ) ) ) return r;
+	vec3 rl = vec3( r.x * cs.x - r.z * cs.y, r.y, r.x * cs.y + r.z * cs.x );
+	rl = ( vec3( greaterThanEqual( rl, vec3( 0.0 ) ) ) * 2.0 - 1.0 ) * max( abs( rl ), vec3( 1e-5 ) );
+	vec3 tf = max( ( bmax - pl ) / rl, ( bmin - pl ) / rl );
+	float t = min( min( tf.x, tf.y ), tf.z );
+	vec3 e = hlBox[ 2 ].xyz - vec3( hlBox[ 0 ].x, 0.0, hlBox[ 0 ].y );
+	vec3 el = vec3( e.x * cs.x - e.z * cs.y, e.y, e.x * cs.y + e.z * cs.x );
+	vec3 dl = normalize( pl + rl * t - el );
+	vec3 dw = vec3( dl.x * cs.x + dl.z * cs.y, dl.y, - dl.x * cs.y + dl.z * cs.x );
+	return normalize( mix( dw, r, rough * rough ) );
+}
+`;
 
 const PARS = /* glsl */ `
 uniform vec4 hlInfo[ 8 ];

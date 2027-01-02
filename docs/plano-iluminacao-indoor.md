@@ -169,3 +169,14 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   - Custo medido no Chrome headless, com a máquina carregada: ~11 % no kart-indoor. Quase
     não depende do número de caixas (12 ou 23), por isso ficam 13: é o peso do próprio
     shader. A rever na fase 8.
+- **Fase 5 — reflexos.** O ambiente do pavilhão é projetado na caixa dele (*box projection*,
+  `hallShader.ts: hlBoxProject`). O raio refletido vai até às paredes, ao chão ou ao teto, e
+  lê-se o cubo na direção do ponto de captura até aí. Os reflexos das paredes, dos painéis e
+  do chão ficam no sítio certo e deslizam quando o kart anda, nos materiais de todos e no
+  Médio.
+  - Nas rugosidades altas volta ao reflexo normal (mistura por rugosidade²).
+  - A sonda dinâmica do veículo do jogador (Alto) é captada do próprio veículo e fica sem
+    projeção (`HL_OWN_ENV`).
+  - As luminárias continuam fora do cubo e da sonda, de propósito: o brilho de cada uma
+    vem da grelha analítica, com a forma e a posição certas, sem aparecer a dobrar.
+  - O SSR não precisou de mudanças.

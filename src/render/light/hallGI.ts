@@ -141,6 +141,9 @@ float hlFace( vec3 L, vec3 H, vec3 N ) {
 /** a mesma conta em GLSL (no início de `lights_fragment_maps`); define `float hlGIVis` (1 fora dos pavilhões) */
 export const GI_GLSL = /* glsl */ `
 	float hlGIVis = 1.0;
+	#ifdef HL_BOXP
+	hlBoxP = cameraPosition + ( vec4( geometryPosition, 0.0 ) * viewMatrix ).xyz;
+	#endif
 	#if ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) ) && ! defined( HL_NO_LAMPS )
 	if ( hlInfo[ 0 ].y > 0.5 && hlInfo[ 6 ].y > 0.5 ) {
 		vec3 gN = normalize( ( vec4( geometryNormal, 0.0 ) * viewMatrix ).xyz );

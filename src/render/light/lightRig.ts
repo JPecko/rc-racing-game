@@ -13,7 +13,7 @@ import { HALL_GI } from './hallGI';
 function hallSignature(): string {
   return [...HALL_REBUILD, HALL_GI.on, HALL_GI.floor, HALL_GI.offset].map((p) => p.value).join(',');
 }
-import { HL, installHallShader, uploadHallLamps, type LampUpload } from './hallShader';
+import { HL, installHallShader, setHallEnvBox, uploadHallLamps, type LampUpload } from './hallShader';
 import { setShadowOverhead } from '../fx/csmCascades';
 import { ADAPT_KEY_SCALE } from '../post/eyeAdaptation';
 
@@ -266,6 +266,7 @@ export class LightRig {
     this.sun.intensity = over ? 0 : this.sunBase;
     setShadowOverhead(over && this.hall ? this.hall.lattice.y - 0.35 : null);
     HL.info[23] = over ? 1 : 0;
+    setHallEnvBox(f >= 0.5 && this.hallEnv ? this.hall : null, this.hallEye);
     if (!this.hall || !this.hallEnv) {
       this.scene.environment = this.skyEnv;
       this.scene.environmentIntensity = T.iblIntensity.value;
@@ -299,6 +300,7 @@ export class LightRig {
     this.doorBoost = Math.min(2, (0.3 * this.sunLux) / Math.max(1, lux) / 60);
     this.hallEnv?.dispose();
     const eye = new THREE.Vector3(info.cx, 1.2, info.cz);
+    this.hallEye = eye;
     this.hallEnv = buildHallEnvironment(this.renderer, info, rad, lum * UNIT, tint, eye);
     this.hallLum = lum;
     if (this.summary) this.summary.hallLampCdM2 = Math.round(lum);
@@ -311,6 +313,8 @@ export class LightRig {
   /** a grelha de luminárias carregada (depuração) */
   lampUpload: LampUpload | null = null;
   private hallEnv: THREE.WebGLRenderTarget | null = null;
+  /** ponto de onde o ambiente do pavilhão foi captado (projeção na caixa) */
+  private hallEye = new THREE.Vector3();
   private hallSig = '';
   private hallTint: [number, number, number] = [1, 1, 1];
   private hallHaze = 0;
