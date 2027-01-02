@@ -30,7 +30,8 @@
     "kart-test": "tsx scripts/kart-test.ts",
     "kerb-test": "tsx scripts/kerb-test.ts",
     "ground-damage-test": "tsx scripts/ground-damage-test.ts",
-    "online-test": "tsx scripts/online-test.ts"
+    "online-test": "tsx scripts/online-test.ts",
+    "hall-light-test": "tsx scripts/hall-light-test.ts"
   },
   "repository": {
     "type": "git",

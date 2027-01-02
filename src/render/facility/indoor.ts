@@ -6,7 +6,7 @@ import { FacBuilder, type V3 } from './builder';
 import { buildCrowd, type Spectator } from './crowd';
 import { buildProps, type PropSpot } from './props';
 import { SignAtlas } from './signs';
-import { attachHallInfo, lampMaterial, type HallLamp } from '../light/hallLight';
+import { attachHallInfo, fullHallInfo, lampMaterial } from '../light/hallLight';
 
 type Hall = NonNullable<EnvPlan['indoor']>;
 
@@ -106,25 +106,24 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
     g.add(m);
   }
 
-  // --- luminárias LED penduradas (corpo escuro, face de baixo a acender)
+  // --- luminárias: campânulas LED ("UFO", Ø 0,45 m) numa grelha de ~8 m, penduradas das
+  // madres a ~0,8 m abaixo do banzo das asnas; a luz delas é a grelha do shader (hallShader.ts)
+  const info = fullHallInfo(hall.hall, H);
+  const LAMP_Y = info.lattice.y + 0.02;
+  const hallLamps = info.lamps;
   const lamps: THREE.Matrix4[] = [];
-  const hallLamps: HallLamp[] = [];
-  for (let k = 0; k < bays; k++) {
-    const x = x0 + ((x1 - x0) * (k + 0.5)) / bays;
-    for (let p = 1; p < panels; p += 2) {
-      const z = z0 + (span * p) / panels;
-      if (skyZ.some((sz) => Math.abs(sz - z) < skyW)) continue;
-      b.box('paint', x, H - 0.55, z, 1.3, 0.12, 0.5, 0, '#2d3034', undefined, false);
-      b.cyl('metal', x, H - 0.25, z, 0.015, 0.5, '#9da2a8', 0, 0, 0, 6, false);
-      lamps.push(new THREE.Matrix4().makeTranslation(x, H - 0.62, z));
-      hallLamps.push({ x, y: H - 0.63, z, sx: 1.2, sz: 0.42, rot: 0, kind: 'ledBay' });
-    }
+  for (const l of hallLamps) {
+    // corpo (dissipador) e cabo
+    b.cyl('paint', l.x, LAMP_Y + 0.1, l.z, 0.24, 0.18, '#25282c', 0, 0, 0, 12, false);
+    b.cyl('metal', l.x, LAMP_Y + 0.2 + (H - LAMP_Y) / 2, l.z, 0.012, H - LAMP_Y, '#9da2a8', 0, 0, 0, 6, false);
+    lamps.push(new THREE.Matrix4().makeTranslation(l.x, LAMP_Y, l.z));
   }
   {
-    const geo = new THREE.BoxGeometry(1.2, 0.02, 0.42);
+    const geo = new THREE.CylinderGeometry(0.22, 0.22, 0.02, 20);
     const mat = lampMaterial();
     const im = new THREE.InstancedMesh(geo, mat, lamps.length);
     lamps.forEach((m, i) => im.setMatrixAt(i, m));
+    im.userData.noReflection = true;
     im.name = 'luminarias';
     g.add(im);
   }
@@ -193,20 +192,7 @@ export function buildIndoorHall(track: Track, hall: Hall): THREE.Group {
   const s = signs.build();
   if (s) g.add(s);
   g.add(buildProps(spots));
-  attachHallInfo(g, {
-    kind: 'full',
-    cx: (x0 + x1) / 2,
-    cz: (z0 + z1) / 2,
-    rot: 0,
-    w: x1 - x0,
-    d: z1 - z0,
-    eaves: H,
-    ridge: RIDGE,
-    wallBand: 2.4,
-    cct: 4500,
-    albedo: { floor: 0.14, wallLow: 0.05, wallHigh: 0.65, ceiling: 0.7 },
-    lamps: hallLamps,
-  });
+  attachHallInfo(g, info);
   return g;
 }
 

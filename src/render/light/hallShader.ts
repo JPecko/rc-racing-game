@@ -1,17 +1,36 @@
 import * as THREE from 'three';
 import { addGlobalUniforms } from './shadowUniforms';
+import { LAMP_PHOTOMETRY, lampRange, type HallInfo } from './hallLight';
 
 /**
  * Código partilhado pelos shaders de todos os materiais iluminados para a luz dos
  * pavilhões (hallLight.ts), instalado de uma vez no `ShaderChunk` como o AO e as
  * cascatas (sem mexer em materiais).
  *
- * `HL.info` (vec4 ×4), escrito pela LightRig em cada frame:
- *  [0] x: escala dos emissivos (ecrãs, painéis, LEDs afinados para a exposição de dia;
- *      com a câmara mais aberta de um pavilhão ficariam estourados — 0 conta como 1)
+ * **Grelha de luminárias.** O three só tem iluminação *forward*: 200 luzes normais
+ * entravam todas no shader de todos os materiais. Aqui as luminárias de um pavilhão
+ * estão numa grelha regular (`LampLattice`) e cada fragmento encontra as vizinhas só
+ * com contas — passa para o referencial da grelha, arredonda para a lâmpada mais perto e
+ * soma as de um quadrado de (2k+1)² à volta — sem texturas (o material do asfalto já usa
+ * as 16 unidades de textura todas). Cada luminária:
+ *  - I(θ) = I0·cos^n θ virada para baixo, inverso do quadrado e uma janela de alcance
+ *    suave (não há saltos);
+ *  - difusa e especular pelo `RE_Direct` do próprio material (GGX do three);
+ *  - fonte com tamanho (Karis, "representative point"): o ponto da esfera — ou do tubo,
+ *    nas réguas fluorescentes — mais perto do raio refletido, e a rugosidade alargada pelo
+ *    tamanho aparente. Os brilhos na carenagem, no capacete e no volante têm a forma e o
+ *    tamanho da luminária e não piscam em superfícies lisas.
+ *
+ * `HL.info` (vec4 ×8), escrito pela LightRig:
+ *  [0] x: escala dos emissivos (0 conta como 1), y: luminárias ligadas (0/1)
+ *  [1] xy: origem da grelha (lâmpada 0,0; x, z do mundo), zw: cos, sen da rotação
+ *  [2] x, y: passo em u e em v (m), z, w: número de lâmpadas em u e em v
+ *  [3] x: altura da face, y: n (cos^n), z: raio da fonte (m), w: meio comprimento do tubo (0 = não é tubo)
+ *  [4] rgb: I0 × cor (unidades da cena), a: 1 / alcance
+ *  [5] x: tubo ao longo de v (0/1), y, z: vizinhança em u e em v (lâmpadas para cada lado)
  */
 export const HL = {
-  info: new Float32Array(16),
+  info: new Float32Array(32),
 };
 
 let installed = false;
@@ -21,15 +40,133 @@ export function installHallShader(): void {
   if (installed) return;
   installed = true;
   const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
-  chunks.lights_fragment_begin = /* glsl */ `
+  chunks.lights_pars_begin = PARS + chunks.lights_pars_begin;
+  chunks.lights_fragment_begin = EMIT + chunks.lights_fragment_begin + LAMPS;
+  HL.info[0] = 1;
+  addGlobalUniforms({ hlInfo: { value: HL.info } });
+}
+
+/** resultado do carregamento (para a depuração e os testes) */
+export interface LampUpload {
+  lamps: number;
+  /** vizinhança lida por fragmento: (2ku+1)·(2kv+1) lâmpadas */
+  ku: number;
+  kv: number;
+  range: number;
+}
+
+/**
+ * Passa as luminárias do pavilhão aos shaders: `lum` = luminância das faces (unidades da
+ * cena), `tint` = cor (luminância 1). `null` desliga.
+ */
+export function uploadHallLamps(info: HallInfo | null, lum = 0, tint: [number, number, number] = [1, 1, 1]): LampUpload | null {
+  const I = HL.info;
+  if (!info || !info.lattice.nu || !info.lattice.nv) {
+    I[1] = 0;
+    return null;
+  }
+  const l = info.lattice;
+  const ph = LAMP_PHOTOMETRY[l.kind];
+  const range = lampRange(info);
+  const I0 = lum * l.su0 * l.sv0;
+  // vizinhança: as lâmpadas a menos do alcance na horizontal (contando com o piso mais alto)
+  const reach = Math.sqrt(Math.max(range * range - Math.max(0, l.y - info.floorTop) ** 2, 1));
+  const ku = Math.min(3, Math.ceil(reach / l.su));
+  const kv = Math.min(3, Math.ceil(reach / l.sv));
+  I[1] = 1;
+  I.set([l.ox, l.oz, Math.cos(l.rot), Math.sin(l.rot)], 4);
+  I.set([l.su, l.sv, l.nu, l.nv], 8);
+  const tubeAlongV = l.sv0 > l.su0;
+  I.set([l.y, ph.n, ph.tube ? Math.min(l.su0, l.sv0) / 2 : ph.radius, ph.tube ? Math.max(l.su0, l.sv0) / 2 : 0], 12);
+  I.set([I0 * tint[0], I0 * tint[1], I0 * tint[2], 1 / range], 16);
+  I.set([tubeAlongV ? 1 : 0, ku, kv, 0], 20);
+  return { lamps: l.nu * l.nv, ku, kv, range };
+}
+
+const PARS = /* glsl */ `
+uniform vec4 hlInfo[ 8 ];
+`;
+
+/** emissivos com a escala da exposição (no início do bloco da luz: o emissivo já está calculado) */
+const EMIT = /* glsl */ `
 	{
 		float hlEmit = hlInfo[ 0 ].x;
 		totalEmissiveRadiance *= hlEmit > 0.0 ? hlEmit : 1.0;
 	}
-` + chunks.lights_fragment_begin;
-  chunks.lights_pars_begin = /* glsl */ `
-uniform vec4 hlInfo[ 4 ];
-` + chunks.lights_pars_begin;
-  HL.info[0] = 1;
-  addGlobalUniforms({ hlInfo: { value: HL.info } });
-}
+`;
+
+/** a grelha de luminárias (no fim do bloco das luzes diretas do three) */
+const LAMPS = /* glsl */ `
+#if defined( RE_Direct ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) ) && ! defined( HL_NO_LAMPS )
+	if ( hlInfo[ 0 ].y > 0.5 ) {
+		vec3 hlP = cameraPosition + ( vec4( geometryPosition, 0.0 ) * viewMatrix ).xyz;
+		vec3 hlN = ( vec4( geometryNormal, 0.0 ) * viewMatrix ).xyz;
+		vec3 hlV = ( vec4( geometryViewDir, 0.0 ) * viewMatrix ).xyz;
+		vec3 hlR = reflect( - hlV, hlN );
+		vec2 hlCS = hlInfo[ 1 ].zw;
+		vec3 hlAu = vec3( hlCS.x, 0.0, - hlCS.y );
+		vec3 hlAv = vec3( hlCS.y, 0.0, hlCS.x );
+		vec2 hlRel = hlP.xz - hlInfo[ 1 ].xy;
+		vec2 hlUV = vec2( dot( hlRel, hlAu.xz ), dot( hlRel, hlAv.xz ) ) / hlInfo[ 2 ].xy;
+		ivec2 hlC = ivec2( floor( hlUV + 0.5 ) );
+		ivec2 hlMax = ivec2( hlInfo[ 2 ].zw ) - 1;
+		int hlKu = int( hlInfo[ 5 ].y );
+		int hlKv = int( hlInfo[ 5 ].z );
+		float hlInvRange = hlInfo[ 4 ].a;
+		float hlY = hlInfo[ 3 ].x;
+		float hlNexp = hlInfo[ 3 ].y;
+		float hlRad = hlInfo[ 3 ].z;
+		float hlHalf = hlInfo[ 3 ].w;
+		vec3 hlTube = ( hlInfo[ 5 ].x > 0.5 ? hlAv : hlAu ) * hlHalf;
+		for ( int di = - 3; di <= 3; di ++ ) {
+			if ( di < - hlKu || di > hlKu ) continue;
+			int ii = hlC.x + di;
+			if ( ii < 0 || ii > hlMax.x ) continue;
+			for ( int dj = - 3; dj <= 3; dj ++ ) {
+				if ( dj < - hlKv || dj > hlKv ) continue;
+				int jj = hlC.y + dj;
+				if ( jj < 0 || jj > hlMax.y ) continue;
+				vec2 lxz = hlInfo[ 1 ].xy + float( ii ) * hlInfo[ 2 ].x * hlAu.xz + float( jj ) * hlInfo[ 2 ].y * hlAv.xz;
+				vec3 toL = vec3( lxz.x, hlY, lxz.y ) - hlP;
+				if ( toL.y <= 0.0 ) continue;
+				float d2 = dot( toL, toL );
+				float d = sqrt( d2 );
+				float q = d * hlInvRange;
+				float win = saturate( 1.0 - q * q * q * q );
+				win *= win;
+				if ( win <= 0.0 ) continue;
+				// intensidade: cos^n do ângulo com a vertical (a luminária está virada para baixo)
+				float cosE = toL.y / d;
+				vec3 col = hlInfo[ 4 ].rgb * pow( cosE, hlNexp ) * win / max( d2, 0.25 );
+				// ponto representativo: no tubo, o ponto do segmento mais perto do raio refletido
+				vec3 Lr = toL;
+				if ( hlHalf > 0.0 ) {
+					vec3 L0 = toL - hlTube;
+					vec3 Ld = 2.0 * hlTube;
+					float rl0 = dot( hlR, L0 ), rld = dot( hlR, Ld ), l0ld = dot( L0, Ld ), ld2 = dot( Ld, Ld );
+					float tt = ( rl0 * rld - l0ld ) / max( ld2 - rld * rld, 1e-4 );
+					Lr = L0 + Ld * saturate( tt );
+				}
+				// esfera (raio da fonte): o ponto da esfera mais perto do raio refletido
+				vec3 ctr = dot( Lr, hlR ) * hlR - Lr;
+				float lctr = length( ctr );
+				Lr += ctr * saturate( hlRad / max( lctr, 1e-4 ) );
+				float dr = length( Lr );
+				IncidentLight hlLight;
+				hlLight.color = col;
+				hlLight.visible = true;
+				hlLight.direction = normalize( ( viewMatrix * vec4( Lr / dr, 0.0 ) ).xyz );
+				#ifdef STANDARD
+					// rugosidade alargada pelo tamanho aparente da fonte (energia de uma fonte pequena)
+					PhysicalMaterial hlMat = material;
+					float a0 = hlMat.roughness * hlMat.roughness;
+					hlMat.roughness = sqrt( saturate( a0 + hlRad / ( 2.0 * dr ) ) );
+					RE_Direct( hlLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, hlMat, reflectedLight );
+				#else
+					RE_Direct( hlLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+				#endif
+			}
+		}
+	}
+#endif
+`;

@@ -130,3 +130,16 @@ perseguição, no túnel, na porta do Montijo), tempo de frame, e os testes da �
   adaptação do olho com a referência escalada. Clarabóias fechadas (placas escuras). Fita LED
   das barreiras com luminância física (900 cd/m²). Luminárias: kart-indoor 4500 K, Montijo
   (réguas) 5800 K, ~45 kcd/m² para 500 lx.
+- **Fase 2 — luminárias.** Em vez de textura (o material do asfalto já usa as 16 unidades de
+  textura), as luminárias de cada pavilhão são uma grelha regular (`LampLattice`) e o shader
+  encontra as vizinhas só com contas (`hallShader.ts`: ku × kv lâmpadas à volta, janela de
+  alcance suave, cos^n, inverso do quadrado, ponto representativo de Karis para esferas e tubos,
+  rugosidade alargada pelo tamanho da fonte). kart-indoor: 264 campânulas LED Ø 0,45 m a ~8 m
+  (250 kcd/m²); Montijo: 425 réguas de 1,5 m a 6 × 4 m (27 kcd/m²). O IBL do pavilhão passou a
+  ser só a luz indireta (sem as luminárias: não há luz a dobrar) e as luminárias saíram da
+  sonda de reflexos (o brilho delas é o do shader). `fullHallInfo`/`partialHallInfo` são puras
+  (construtores e testes usam as mesmas). Novo `hall-light-test` (no CI): 500 lx ± 15 %,
+  Emin/Emed 0,91 (indoor), 0,69 (Montijo), 0,82 (Montijo interior); na ponte ~2× (mais perto
+  das luminárias). Corrigido: o brilho do sol na viseira (câmara de bordo) usava uma cor
+  branca fixa quando o sol estava apagado — era a "neblina" por cima da pista; raios de sol e
+  brilho na viseira apagam-se dentro dos pavilhões (`INDOOR.mix`).

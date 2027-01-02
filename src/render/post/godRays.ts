@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { PostContext, PostEffect } from './types';
+import { INDOOR } from '../light/hallLight';
 
 /** resolução dos alvos intermédios em relação ao ecrã (1/4: os raios são difusos, não precisam de mais) */
 const SCALE = 0.25;
@@ -257,7 +258,8 @@ class GodRaysPass extends Pass {
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
     const cam = this.ctx.camera;
     this.maskMat.uniforms.invProj.value.copy(cam.projectionMatrixInverse);
-    const target = this.sunTarget();
+    // dentro de um pavilhão não há sol no ar (a cobertura tapa-o)
+    const target = this.sunTarget() * (1 - INDOOR.mix);
     this.fade += (target - this.fade) * Math.min(1, this.dt * 6);
     const visible = this.fade > 0.003;
 

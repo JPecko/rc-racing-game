@@ -5,10 +5,11 @@ import type { HallAlbedo, HallInfo } from './hallLight';
  * Mapa de ambiente (IBL) de um pavilhão: em vez da sala genérica do three
  * (`RoomEnvironment`, igual em todo o lado), uma caixa com as medidas do pavilhão, o chão,
  * as paredes (bloco escuro em baixo, painel claro em cima) e o teto com a radiância que têm
- * de facto (luz recebida × albedo / π) e as luminárias no sítio certo, com a luminância
- * física. Passa pelo PMREM a partir de um ponto do pavilhão (à altura do capacete): os
- * reflexos das luminárias na carroçaria, na viseira e no chão ficam com a forma, a posição
- * e o brilho delas, e o chão escuro devolve pouca luz às faces viradas para baixo.
+ * de facto (luz recebida × albedo / π). Passa pelo PMREM a partir de um ponto do pavilhão
+ * (à altura do capacete). É só a luz INDIRETA (o que as superfícies devolvem): as
+ * luminárias não estão aqui — a luz delas e os brilhos nas superfícies são a grelha do
+ * shader (hallShader.ts), com a posição certa para cada ponto (não há luz a dobrar). O chão
+ * escuro devolve pouca luz às faces viradas para baixo.
  *
  * Tudo em unidades da cena (`MeshBasicMaterial` com cor linear = radiância).
  */
@@ -16,7 +17,7 @@ export function buildHallEnvironment(
   renderer: THREE.WebGLRenderer,
   info: HallInfo,
   rad: HallAlbedo,
-  lampLum: number,
+  _lampLum: number,
   tint: [number, number, number],
   eye: THREE.Vector3,
 ): THREE.WebGLRenderTarget {
@@ -68,18 +69,6 @@ export function buildHallEnvironment(
     hi.rotation.y = ry;
     box.add(hi);
   }
-  // luminárias (no mundo), um pouco abaixo da face real para não se esconderem no teto
-  const lampMat = basic(lampLum, tint);
-  for (const l of info.lamps) {
-    const m = new THREE.Mesh(plane(l.sx, l.sz), lampMat);
-    m.rotation.set(Math.PI / 2, 0, 0);
-    const holder = new THREE.Group();
-    holder.position.set(l.x, l.y, l.z);
-    holder.rotation.y = l.rot;
-    holder.add(m);
-    scene.add(holder);
-  }
-
   const pmrem = new THREE.PMREMGenerator(renderer);
   const rt = pmrem.fromScene(scene, 0, 0.1, Math.max(w, d) * 1.5, { position: eye });
   pmrem.dispose();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { tune } from '../kart/tuning';
 import { FX } from '../fx/settings';
+import { INDOOR } from '../light/hallLight';
 import type { PostContext, PostEffect, PostFrame } from './types';
 
 /** amostras da oclusão e passos das sombras de contacto (fixos no shader) */
@@ -191,11 +192,13 @@ export function createCockpitLight(ctx: PostContext): PostEffect {
   const size = ctx.renderer.getDrawingBufferSize(new THREE.Vector2());
   u.resolution.value.copy(size);
   pass.enabled = false;
-  // o sol da cena (cor e intensidade físicas, da LightRig): a primeira direcional que ilumina
+  // o sol da cena (cor e intensidade físicas, da LightRig): a primeira direcional (as cascatas
+  // vêm depois dela); num pavilhão inteiro fica com intensidade 0 — escolhê-la só pela
+  // intensidade deixava a cor de série (branca) e a viseira "brilhava" lá dentro
   let sun: THREE.DirectionalLight | null = null;
   ctx.scene.traverse((o) => {
     const l = o as THREE.DirectionalLight;
-    if (!sun && l.isDirectionalLight && l.intensity > 0) sun = l;
+    if (!sun && l.isDirectionalLight) sun = l;
   });
   const general = FX.ssao || FX.contactShadows;
   return {
@@ -206,7 +209,9 @@ export function createCockpitLight(ctx: PostContext): PostEffect {
       ctx.camera.updateMatrixWorld();
       u.sunView.value.copy(ctx.sunDir).transformDirection(ctx.camera.matrixWorldInverse);
       const sl = sun as THREE.DirectionalLight | null;
-      if (sl) u.sunColor.value.copy(sl.color).multiplyScalar(sl.intensity / GLARE_SUN_REF);
+      // dentro de um pavilhão a cobertura tapa o sol
+      if (sl) u.sunColor.value.copy(sl.color).multiplyScalar((sl.intensity / GLARE_SUN_REF) * (1 - INDOOR.mix));
+      else u.sunColor.value.setRGB(0, 0, 0);
       const k = general ? P.withScreenLight.value : 1;
       u.aoStrength.value = P.aoStrength.value * k;
       u.aoRadius.value = P.aoRadius.value;

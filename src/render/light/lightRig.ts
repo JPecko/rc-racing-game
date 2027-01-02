@@ -5,9 +5,9 @@ import { buildSkyTable, DEFAULT_ATMOSPHERE, EV_BASE, luminance, sunLight, UNIT, 
 import { CLASSIC_FOG, installAerialPerspective } from './aerial';
 import { afternoonHourFor } from './solar';
 import { installToneMapping } from './toneMapping';
-import { HALL, HALL_REBUILD, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
+import { HALL, HALL_REBUILD, INDOOR, lampLuminanceFor, lampTint, setLampRadiance, surfaceRadiance, type HallInfo } from './hallLight';
 import { buildHallEnvironment } from './hallEnv';
-import { HL, installHallShader } from './hallShader';
+import { HL, installHallShader, uploadHallLamps, type LampUpload } from './hallShader';
 import { ADAPT_KEY_SCALE } from '../post/eyeAdaptation';
 
 /**
@@ -221,6 +221,7 @@ export class LightRig {
     this.hallEnv?.dispose();
     this.hallEnv = null;
     this.hall = info;
+    if (!info) uploadHallLamps(null);
     this.mix = info?.kind === 'full' ? 1 : 0;
     if (info) this.buildHall();
     this.applyMix();
@@ -272,6 +273,7 @@ export class LightRig {
     const tint = lampTint(info);
     this.hallTint = tint;
     setLampRadiance(lum * UNIT, tint);
+    this.lampUpload = uploadHallLamps(info, lum * UNIT, tint);
     const rad = surfaceRadiance(info, lux);
     // a neblina dispersa a luz média do pavilhão (chão e paredes): ~ E/π × um albedo médio
     this.hallHaze = (lux * 0.12 * UNIT) / Math.PI;
@@ -283,11 +285,13 @@ export class LightRig {
     this.hallLum = lum;
     if (this.summary) this.summary.hallLampCdM2 = Math.round(lum);
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('lightdebug')) {
-      console.log('LUZ pavilhão', JSON.stringify({ kind: info.kind, lamps: info.lamps.length, lux, lampCdM2: Math.round(lum), cct: info.cct }));
+      console.log('LUZ pavilhão', JSON.stringify({ kind: info.kind, lamps: info.lamps.length, lux, lampCdM2: Math.round(lum), cct: info.cct, grid: this.lampUpload }));
     }
   }
 
   private hall: HallInfo | null = null;
+  /** a grelha de luminárias carregada (depuração) */
+  lampUpload: LampUpload | null = null;
   private hallEnv: THREE.WebGLRenderTarget | null = null;
   private hallSig = '';
   private hallTint: [number, number, number] = [1, 1, 1];
@@ -305,6 +309,7 @@ export class LightRig {
   update(): void {
     this.renderer.toneMappingExposure = this.exposure();
     // a adaptação do olho mede a luz relativa à exposição da câmara (dentro: muito menos luz)
+    INDOOR.mix = this.hall ? this.mix : 0;
     const dEv = this.ev100() - T.ev100.value;
     ADAPT_KEY_SCALE.value = Math.pow(2, dEv);
     // emissivos (afinados para o dia): dentro ficam mais fortes do que lá fora, mas não 80×

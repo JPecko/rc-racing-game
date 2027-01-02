@@ -35,6 +35,7 @@ jobs:
       - run: npm run kart-test
       - run: npm run kerb-test
       - run: npm run ground-damage-test
+      - run: npm run hall-light-test
       - run: npm run competition-test
       - run: npm run race-test
       - run: npm run online-test

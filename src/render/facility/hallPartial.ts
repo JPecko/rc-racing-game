@@ -5,7 +5,7 @@ import { FacBuilder, type V3 } from './builder';
 import { SignAtlas } from './signs';
 import { buildProps, type PropSpot } from './props';
 import { canvasTexture, makeCanvas, mulberry32 } from '../textures';
-import { attachHallInfo, lampMaterial, type HallLamp } from '../light/hallLight';
+import { attachHallInfo, lampMaterial, partialHallInfo } from '../light/hallLight';
 
 /**
  * Pavilhão por onde só passa parte da pista (TrackVenue.hall), como no Montijo:
@@ -161,24 +161,25 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
   }
 
   // --- luminárias (réguas fluorescentes, luz fria) em filas ao longo de u
+  // grelha regular (hallLight.partialHallInfo): o shader encontra as vizinhas só com contas
+  const info = partialHallInfo(h);
+  const { nu, nv, sv } = info.lattice;
   const lamps: THREE.Matrix4[] = [];
-  const hallLamps: HallLamp[] = [];
-  const rotY = hallRotation(h);
-  for (let k = 0; k < bays; k++) {
-    const u = (W * (k + 0.5)) / bays;
-    for (let v = 6; v < span - 3; v += 8) {
-      if (skyV.some((sv) => Math.abs(sv - v) < skyW)) continue;
+  for (let i = 0; i < nu; i++) {
+    const u = (W * (i + 0.5)) / nu;
+    for (let j = 0; j < nv; j++) {
+      const v = (j + 0.5) * sv;
       b.box('paint', u, H - 0.5, v, 1.6, 0.1, 0.35, 0, '#2d3034', undefined, false);
       b.cyl('metal', u, H - 0.22, v, 0.012, 0.45, '#9da2a8', 0, 0, 0, 6, false);
       lamps.push(new THREE.Matrix4().makeTranslation(u, H - 0.56, v));
-      const [wx, wz] = hallWorld(h, u, v);
-      hallLamps.push({ x: wx, y: H - 0.57, z: wz, sx: 1.5, sz: 0.28, rot: rotY, kind: 'tube' });
     }
   }
   {
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.02, 0.28), lampMaterial(), lamps.length);
     lamps.forEach((m, i) => im.setMatrixAt(i, m));
     im.name = 'luminarias';
+    // a luz e os brilhos delas são a grelha do shader (hallShader.ts): fora dos reflexos
+    im.userData.noReflection = true;
     g.add(im);
   }
 
@@ -294,21 +295,7 @@ export function buildPartialHall(track: Track, h: HallDef): THREE.Group {
   out.name = 'pavilhao-parcial';
   out.add(g);
   if (spots.length) out.add(buildProps(spots));
-  const [cx, cz] = hallWorld(h, W / 2, D / 2);
-  attachHallInfo(out, {
-    kind: 'partial',
-    cx,
-    cz,
-    rot: rotY,
-    w: W,
-    d: D,
-    eaves: H,
-    ridge: RIDGE,
-    wallBand: 2.4,
-    cct: 5800,
-    albedo: { floor: 0.16, wallLow: 0.05, wallHigh: 0.6, ceiling: 0.7 },
-    lamps: hallLamps,
-  });
+  attachHallInfo(out, info);
   return out;
 }
 
